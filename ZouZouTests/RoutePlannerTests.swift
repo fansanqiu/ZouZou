@@ -126,17 +126,6 @@ struct RoutePlannerTests {
         #expect(position.distanceToNextStepMeters == position.distanceRemainingMeters)
     }
 
-    @Test func buildsFallbackStepsForLegacyFavorite() {
-        let coordinates = (0..<20).map { Coordinate(latitude: 0, longitude: Double($0) * 0.0001) }
-            + (1..<20).map { Coordinate(latitude: -Double($0) * 0.0001, longitude: 0.0019) }
-
-        let steps = NavigationGeometry.fallbackSteps(for: coordinates, activity: .running)
-
-        #expect(steps.first?.shapeIndex == 0)
-        #expect(steps.contains { $0.instruction == "右转" })
-        #expect(steps.last?.instruction == "已到达目的地")
-    }
-
     @Test func validatesNavigationStartRadius() {
         let origin = Coordinate(latitude: 0, longitude: 0)
         #expect(NavigationGeometry.canStart(
@@ -292,37 +281,28 @@ struct RoutePlannerTests {
     }
 
     @MainActor
-    @Test func loadsAndDeletesPersistedFavoriteSnapshot() throws {
+    @Test func deletesLegacyFavoritesFileOnLaunch() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let file = directory.appending(path: "favorites.json")
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("[]".utf8).write(to: file)
 
-        let route = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: coordinates(row: 0))
-        let favorite = FavoriteRoute(
-            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
-            route: route,
-            origin: Coordinate(latitude: 31.23, longitude: 121.47),
-            destination: Place(
-                id: "bund",
-                name: "外滩",
-                subtitle: "上海",
-                coordinate: Coordinate(latitude: 31.24, longitude: 121.49)
-            ),
-            activity: .running,
-            pace: Pace(activity: .running, value: 6),
-            targetDurationSeconds: 1_800
-        )
-        try JSONEncoder().encode([favorite]).write(to: file)
+        let model = PlannerModel(legacyFavoritesURL: file)
 
-        let model = PlannerModel(favoritesURL: file)
-        #expect(model.favorites == [favorite])
-        model.showFavorite(favorite)
-        #expect(model.selectedRoute == route)
-        #expect(model.displayedFavorite?.origin == favorite.origin)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(model.errorMessage == nil)
+    }
 
-        model.deleteFavorite(favorite)
-        #expect(PlannerModel(favoritesURL: file).favorites.isEmpty)
+    @MainActor
+    @Test func launchesWithoutErrorWhenNoLegacyFavoritesFile() {
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString)
+            .appending(path: "favorites.json")
+
+        let model = PlannerModel(legacyFavoritesURL: file)
+
+        #expect(model.errorMessage == nil)
     }
 
     private func coordinates(row: Int) -> [Coordinate] {

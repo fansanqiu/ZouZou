@@ -24,8 +24,6 @@ struct ContentView: View {
     @State private var navigation = NavigationController()
     @State private var manualOrigin: Coordinate?
     @State private var mapSelectionTarget: MapSelectionTarget?
-    @State private var showingFavorites = false
-    @State private var favoritePendingDeletion: FavoriteRoute?
     @State private var isWideLayout = false
     @AppStorage("publicServiceConsent") private var hasConsent = false
     @State private var showingConsent = false
@@ -43,15 +41,14 @@ struct ContentView: View {
 
     private var origin: Coordinate? { manualOrigin ?? location.coordinate }
     private var mapOrigin: Coordinate? {
-        navigation.origin ?? model.displayedFavorite?.origin ?? (model.plan == nil ? origin : model.planOrigin)
+        navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
     }
     private var mapDestination: Coordinate? {
-        navigation.destination?.coordinate ?? model.displayedFavorite?.destination.coordinate
+        navigation.destination?.coordinate
             ?? (model.plan == nil ? model.selectedPlace?.coordinate : model.planDestination?.coordinate)
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
-        if let favorite = model.displayedFavorite { return [favorite.route] }
         return model.plan?.routes ?? []
     }
     private var mapSelectedRouteID: UUID? {
@@ -104,7 +101,6 @@ struct ContentView: View {
             if isActive { isFollowingUser = true }
         }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
-        .sensoryFeedback(.selection, trigger: model.favorites.count)
         .sensoryFeedback(.selection, trigger: mapPickCount)
         .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
         .sensoryFeedback(trigger: navigation.state) { old, new in
@@ -176,30 +172,17 @@ struct ContentView: View {
         .onChange(of: model.plan?.recommendedRouteID) { _, id in
             if id != nil, sheetDetent == .large { sheetDetent = .medium }
         }
-        .onChange(of: model.displayedFavorite?.id) { _, id in
-            if id != nil { sheetDetent = .medium }
-        }
         .onChange(of: mapSelectionTarget) { _, target in
             sheetDetent = target == nil ? .medium : Self.peekDetent
         }
         .onChange(of: focusedField) { _, field in
             if field == .destination { sheetDetent = .large }
         }
-        .sheet(isPresented: $showingFavorites) { favoritesSheet }
         .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
     }
 
     @ToolbarContentBuilder
     private var plannerToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                showingFavorites = true
-            } label: {
-                Label("收藏路线", systemImage: model.favorites.isEmpty ? "star" : "star.fill")
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .disabled(navigation.isActive)
-        }
         ToolbarItemGroup(placement: .keyboard) {
             Spacer()
             Button("完成") { focusedField = nil }
@@ -429,9 +412,7 @@ struct ContentView: View {
             durationAndPaceSection
             destinationSection
 
-            if let favorite = model.displayedFavorite {
-                favoritePreviewSection(favorite)
-            } else if let plan = model.plan {
+            if let plan = model.plan {
                 resultSection(plan)
             }
         }
@@ -440,7 +421,6 @@ struct ContentView: View {
         .scrollContentBackground(isWideLayout ? .automatic : .hidden)
         .scrollDismissesKeyboard(.interactively)
         .animation(motion, value: model.plan?.recommendedRouteID)
-        .animation(motion, value: model.displayedFavorite?.id)
         .animation(motion, value: model.selectedRouteID)
         .animation(motion, value: model.isSearching)
         .animation(motion, value: model.searchResults.map(\.id))
@@ -591,43 +571,29 @@ struct ContentView: View {
         Section {
             ForEach(plan.routes) { route in
                 let isSelected = model.selectedRouteID == route.id
-                HStack(alignment: .center) {
-                    Button { model.selectRoute(route) } label: {
-                        HStack(alignment: .top) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                .contentTransition(.symbolEffect(.replace))
-                            VStack(alignment: .leading) {
-                                Text(route.id == plan.recommendedRouteID ? "推荐路线" : "备选路线")
-                                    .font(.headline)
-                                Text("\(duration(route.durationSeconds)) · \(formatDistance(route.distanceMeters))")
-                                    .font(.subheadline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                Text("\(deltaDescription(route.durationSeconds)) · \(detourDescription(route.detourRatio))")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(routeAccessibilityLabel(route, plan: plan))
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-                    Button {
-                        model.toggleFavorite(route)
-                    } label: {
-                        Image(systemName: model.isFavorite(route) ? "star.fill" : "star")
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(model.isFavorite(route) ? .yellow : .secondary)
+                Button { model.selectRoute(route) } label: {
+                    HStack(alignment: .top) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                             .contentTransition(.symbolEffect(.replace))
-                            .frame(minWidth: 44, minHeight: 44)
+                        VStack(alignment: .leading) {
+                            Text(route.id == plan.recommendedRouteID ? "推荐路线" : "备选路线")
+                                .font(.headline)
+                            Text("\(duration(route.durationSeconds)) · \(formatDistance(route.distanceMeters))")
+                                .font(.subheadline)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Text("\(deltaDescription(route.durationSeconds)) · \(detourDescription(route.detourRatio))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(model.isFavorite(route) ? "取消收藏" : "收藏路线")
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(routeAccessibilityLabel(route, plan: plan))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
 
             Button {
@@ -650,17 +616,6 @@ struct ContentView: View {
             if let explanation = planExplanation(plan) {
                 Text(explanation)
             }
-        }
-    }
-
-    private func favoritePreviewSection(_ favorite: FavoriteRoute) -> some View {
-        Section("已载入收藏路线") {
-            Label(favorite.title, systemImage: "star.fill")
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(.primary)
-            LabeledContent("距离", value: formatDistance(favorite.route.distanceMeters))
-            LabeledContent("路线类型", value: detourDescription(favorite.route.detourRatio))
-            Button("返回路线规划") { model.clearPlan() }
         }
     }
 
@@ -707,70 +662,6 @@ struct ContentView: View {
         .animation(motion, value: model.navigationContext == nil)
     }
 
-    // MARK: - Favorites
-
-    private var favoritesSheet: some View {
-        NavigationStack {
-            Group {
-                if model.favorites.isEmpty {
-                    ContentUnavailableView(
-                        "还没有收藏路线",
-                        systemImage: "star",
-                        description: Text("规划路线后，点按星标即可收藏。")
-                    )
-                } else {
-                    List {
-                        ForEach(model.favorites) { favorite in
-                            Button {
-                                model.showFavorite(favorite)
-                                showingFavorites = false
-                            } label: {
-                                VStack(alignment: .leading) {
-                                    Text(favorite.title)
-                                        .foregroundStyle(.primary)
-                                    Text(favorite.savedAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions {
-                                Button("删除", systemImage: "trash", role: .destructive) {
-                                    favoritePendingDeletion = favorite
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("收藏路线")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showingFavorites = false }
-                }
-            }
-            .confirmationDialog(
-                "删除这条收藏路线？",
-                isPresented: Binding(
-                    get: { favoritePendingDeletion != nil },
-                    set: { if !$0 { favoritePendingDeletion = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let favorite = favoritePendingDeletion {
-                    Button("删除", role: .destructive) {
-                        model.deleteFavorite(favorite)
-                        favoritePendingDeletion = nil
-                    }
-                }
-                Button("取消", role: .cancel) { favoritePendingDeletion = nil }
-            }
-        }
-    }
-
     // MARK: - Actions
 
     private var errorText: String {
@@ -803,7 +694,7 @@ struct ContentView: View {
     }
 
     private func selectRouteOnMap(_ id: UUID) {
-        guard !navigation.isActive, model.displayedFavorite == nil,
+        guard !navigation.isActive,
               let route = model.plan?.routes.first(where: { $0.id == id }) else { return }
         model.selectRoute(route)
     }
