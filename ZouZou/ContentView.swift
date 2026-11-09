@@ -356,6 +356,21 @@ struct ContentView: View {
                 .accessibilityElement(children: .combine)
                 .animation(motion, value: navigation.distanceRemaining)
 
+                TimelineView(.periodic(from: navigation.startedAt ?? .now, by: 1)) { context in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("已运动")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(formatElapsed(navigation.elapsedTime(at: context.date)))
+                            .font(.headline)
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .combine)
+
                 Spacer(minLength: 0)
 
                 if !isFollowingUser {
@@ -386,14 +401,7 @@ struct ContentView: View {
 
     private var navigationActions: some View {
         HStack(spacing: 12) {
-            if navigation.state == .navigating {
-                Button("暂停", systemImage: "pause.fill") { navigation.pause() }
-                    .buttonStyle(.glass)
-            } else if navigation.state == .paused {
-                Button("继续", systemImage: "play.fill") { navigation.resume() }
-                    .buttonStyle(.glassProminent)
-            }
-            Button(navigation.state == .arrived ? "完成" : "结束", systemImage: "xmark", role: .destructive) {
+            Button(navigation.state == .arrived ? "完成" : "停止", systemImage: "xmark", role: .destructive) {
                 navigation.stop()
             }
             .buttonStyle(.glassProminent)
@@ -405,7 +413,6 @@ struct ContentView: View {
         switch navigation.state {
         case .idle: "导航"
         case .navigating: "导航中"
-        case .paused: "导航已暂停"
         case .rerouting: "正在重新规划"
         case .arrived: "已到达"
         }
@@ -414,7 +421,6 @@ struct ContentView: View {
     private var navigationSymbol: String {
         switch navigation.state {
         case .idle, .navigating: "location.north.fill"
-        case .paused: "pause.circle.fill"
         case .rerouting: "arrow.triangle.branch"
         case .arrived: "flag.checkered"
         }
@@ -838,6 +844,14 @@ struct ContentView: View {
     private func routeAccessibilityLabel(_ route: RouteCandidate, plan: RoutePlan) -> String {
         let kind = route.id == plan.recommendedRouteID ? "推荐路线" : "备选路线"
         return "\(kind)，\(duration(route.durationSeconds))，\(formatDistance(route.distanceMeters))，\(deltaDescription(route.durationSeconds))，\(detourDescription(route.detourRatio))"
+    }
+
+    private func formatElapsed(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        let hours = total / 3600, minutes = total / 60 % 60, secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%02d:%02d", minutes, secs)
     }
 
     private func formatDistance(_ meters: Double) -> String {

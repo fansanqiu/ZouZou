@@ -6,7 +6,6 @@ import Observation
 enum NavigationState: Equatable, Sendable {
     case idle
     case navigating
-    case paused
     case rerouting
     case arrived
 }
@@ -162,9 +161,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var activity: Activity?
     @ObservationIgnored private var pace: Pace?
     @ObservationIgnored private var targetDuration: TimeInterval = 0
-    @ObservationIgnored private var startedAt: Date?
-    @ObservationIgnored private var pausedAt: Date?
-    @ObservationIgnored private var pausedDuration: TimeInterval = 0
+    private(set) var startedAt: Date?
     @ObservationIgnored private var progressShapeIndex = 0
     @ObservationIgnored private var nextStepIndex = 0
     @ObservationIgnored private var promptLevel = 0
@@ -222,8 +219,6 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             activity: context.activity
         )
         startedAt = now
-        pausedAt = nil
-        pausedDuration = 0
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
@@ -240,24 +235,6 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         speak(steps.first?.instruction ?? "开始导航")
     }
 
-    func pause(now: Date = .now) {
-        guard state == .navigating else { return }
-        state = .paused
-        pausedAt = now
-        if usesSystemServices { locationManager.stopUpdatingLocation() }
-        speaker.pauseSpeaking(at: .word)
-    }
-
-    func resume(now: Date = .now) {
-        guard state == .paused else { return }
-        if let pausedAt { pausedDuration += now.timeIntervalSince(pausedAt) }
-        self.pausedAt = nil
-        state = .navigating
-        if usesSystemServices { locationManager.startUpdatingLocation() }
-        if speaker.isPaused { speaker.continueSpeaking() }
-        speak("继续导航")
-    }
-
     func stop() {
         rerouteTask?.cancel()
         rerouteTask = nil
@@ -267,6 +244,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         state = .idle
+        startedAt = nil
         route = nil
         origin = nil
         destination = nil
@@ -340,11 +318,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func reroute(from location: Coordinate, now: Date) {
-        guard rerouteTask == nil, let destination, let activity, let pace, let startedAt else { return }
+        guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
         speak("已偏离路线，正在重新规划")
-        let remainingTarget = max(60, targetDuration - elapsedTime(at: now, startedAt: startedAt))
+        let remainingTarget = max(60, targetDuration - elapsedTime(at: now))
         rerouteTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -390,9 +368,10 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         speak("已到达目的地")
     }
 
-    private func elapsedTime(at now: Date, startedAt: Date) -> TimeInterval {
-        let activePause = pausedAt.map { now.timeIntervalSince($0) } ?? 0
-        return max(0, now.timeIntervalSince(startedAt) - pausedDuration - activePause)
+    /// 已运动时长：开始导航至今的实际时间，未开始时为 0。
+    func elapsedTime(at now: Date = .now) -> TimeInterval {
+        guard let startedAt else { return 0 }
+        return max(0, now.timeIntervalSince(startedAt))
     }
 
     private func configureAudio() {

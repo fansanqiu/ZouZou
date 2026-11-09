@@ -186,17 +186,87 @@ struct RoutePlannerTests {
             currentLocation: origin,
             now: startedAt
         )
-        controller.pause(now: startedAt.addingTimeInterval(60))
-        controller.resume(now: startedAt.addingTimeInterval(120))
-
         let offRoute = Coordinate(latitude: 0.001, longitude: 0)
-        controller.update(location: offRoute, now: startedAt.addingTimeInterval(180))
-        controller.update(location: offRoute, now: startedAt.addingTimeInterval(181))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(120))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(121))
         await controller.waitForReroute()
 
+        // 600 s target − 121 s actually elapsed since start
         #expect(await recorder.targetDuration == 479)
         #expect(controller.route == rerouted)
         #expect(controller.state == .navigating)
+    }
+
+    @MainActor
+    @Test func reportsElapsedTimeSinceNavigationStart() {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(id: "d", name: "终点", subtitle: "", coordinate: Coordinate(latitude: 0, longitude: 0.002))
+        let route = RouteCandidate(distanceMeters: 222, durationSeconds: 600, coordinates: [origin, destination.coordinate])
+        let controller = NavigationController(usesSystemServices: false)
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(controller.elapsedTime(at: startedAt) == 0)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 600
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(754)) == 754)
+    }
+
+    @MainActor
+    @Test func stopResetsStateAndSilencesLaterLocationUpdates() {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(id: "d", name: "终点", subtitle: "", coordinate: Coordinate(latitude: 0, longitude: 0.003))
+        let route = RouteCandidate(
+            distanceMeters: 334,
+            durationSeconds: 180,
+            coordinates: [
+                origin,
+                Coordinate(latitude: 0, longitude: 0.001),
+                Coordinate(latitude: 0, longitude: 0.002),
+                destination.coordinate
+            ],
+            navigationSteps: [
+                NavigationStep(shapeIndex: 0, instruction: "开始导航"),
+                NavigationStep(shapeIndex: 2, instruction: "右转"),
+                NavigationStep(shapeIndex: 3, instruction: "已到达目的地")
+            ]
+        )
+        let controller = NavigationController(usesSystemServices: false)
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 180
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+
+        controller.stop()
+
+        #expect(controller.state == .idle)
+        #expect(!controller.isActive)
+        #expect(controller.route == nil)
+        #expect(controller.destination == nil)
+        #expect(controller.distanceRemaining == 0)
+        #expect(controller.distanceToNextStep == nil)
+        #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(60)) == 0)
+        let spokenBefore = controller.lastSpokenText
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0003))
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0019))
+        #expect(controller.lastSpokenText == spokenBefore)
     }
 
     @MainActor
