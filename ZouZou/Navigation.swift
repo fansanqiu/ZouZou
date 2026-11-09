@@ -61,33 +61,6 @@ enum NavigationGeometry {
         )
     }
 
-    static func fallbackSteps(for coordinates: [Coordinate], activity: Activity) -> [NavigationStep] {
-        guard coordinates.count > 1 else { return [] }
-        var steps = [NavigationStep(
-            shapeIndex: 0,
-            instruction: "开始\(activity.title)导航，沿路线前进"
-        )]
-        var lastStepIndex = 0
-
-        if coordinates.count > 10 {
-            for index in 5..<(coordinates.count - 5) {
-                guard distance(from: coordinates[lastStepIndex], to: coordinates[index]) >= 30 else { continue }
-                let incoming = bearing(from: coordinates[index - 5], to: coordinates[index])
-                let outgoing = bearing(from: coordinates[index], to: coordinates[index + 5])
-                let turn = normalizedAngle(outgoing - incoming)
-                if abs(turn) >= 40 {
-                    steps.append(NavigationStep(
-                        shapeIndex: index,
-                        instruction: turn > 0 ? "右转" : "左转"
-                    ))
-                    lastStepIndex = index
-                }
-            }
-        }
-        steps.append(NavigationStep(shapeIndex: coordinates.count - 1, instruction: "已到达目的地"))
-        return steps
-    }
-
     private static func cumulativeDistances(_ coordinates: [Coordinate]) -> [Double] {
         var result = Array(repeating: 0.0, count: coordinates.count)
         for index in 1..<coordinates.count {
@@ -113,23 +86,6 @@ enum NavigationGeometry {
     private static func distance(from start: Coordinate, to end: Coordinate) -> Double {
         CLLocation(latitude: start.latitude, longitude: start.longitude)
             .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
-    }
-
-    private static func bearing(from start: Coordinate, to end: Coordinate) -> Double {
-        let latitude1 = start.latitude * .pi / 180
-        let latitude2 = end.latitude * .pi / 180
-        let longitudeDelta = (end.longitude - start.longitude) * .pi / 180
-        return atan2(
-            sin(longitudeDelta) * cos(latitude2),
-            cos(latitude1) * sin(latitude2) - sin(latitude1) * cos(latitude2) * cos(longitudeDelta)
-        ) * 180 / .pi
-    }
-
-    private static func normalizedAngle(_ angle: Double) -> Double {
-        var result = angle.truncatingRemainder(dividingBy: 360)
-        if result > 180 { result -= 360 }
-        if result < -180 { result += 360 }
-        return result
     }
 }
 
@@ -217,10 +173,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         activity = context.activity
         pace = context.pace
         targetDuration = context.targetDurationSeconds
-        steps = context.route.navigationSteps ?? NavigationGeometry.fallbackSteps(
-            for: context.route.coordinates,
-            activity: context.activity
-        )
+        steps = context.route.navigationSteps ?? []
         startedAt = now
         pausedAt = nil
         pausedDuration = 0
@@ -367,10 +320,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private func applyRerouted(_ newRoute: RouteCandidate, origin: Coordinate, activity: Activity) {
         route = newRoute
         self.origin = origin
-        steps = newRoute.navigationSteps ?? NavigationGeometry.fallbackSteps(
-            for: newRoute.coordinates,
-            activity: activity
-        )
+        steps = newRoute.navigationSteps ?? []
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0

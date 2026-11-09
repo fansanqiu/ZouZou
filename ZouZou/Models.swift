@@ -105,41 +105,6 @@ struct RouteCandidate: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-struct FavoriteRoute: Codable, Identifiable, Equatable, Sendable {
-    let id: UUID
-    let savedAt: Date
-    let route: RouteCandidate
-    let origin: Coordinate
-    let destination: Place
-    let activity: Activity
-    let pace: Pace
-    let targetDurationSeconds: TimeInterval
-
-    init(
-        id: UUID = UUID(),
-        savedAt: Date = .now,
-        route: RouteCandidate,
-        origin: Coordinate,
-        destination: Place,
-        activity: Activity,
-        pace: Pace,
-        targetDurationSeconds: TimeInterval
-    ) {
-        self.id = id
-        self.savedAt = savedAt
-        self.route = route
-        self.origin = origin
-        self.destination = destination
-        self.activity = activity
-        self.pace = pace
-        self.targetDurationSeconds = targetDurationSeconds
-    }
-
-    var title: String {
-        "\(activity.title) · \(Int((route.durationSeconds / 60).rounded())) 分钟 · \(destination.name)"
-    }
-}
-
 struct NavigationContext: Sendable {
     let route: RouteCandidate
     let origin: Coordinate

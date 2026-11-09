@@ -16,42 +16,28 @@ final class PlannerModel {
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
     private(set) var planDestination: Place?
-    var favorites: [FavoriteRoute] = []
-    var displayedFavorite: FavoriteRoute?
     var isSearching = false
     var isPlanning = false
     var errorMessage: String?
 
     private let photon = PhotonService()
     private let planner = RoutePlanner()
-    private let favoritesURL: URL
     private var recentRouteSignatures: [String] = []
-    private var favoritesFileIsReadable = true
 
-    init(favoritesURL: URL? = nil) {
-        self.favoritesURL = favoritesURL ?? FileManager.default
+    /// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。
+    init(legacyFavoritesURL: URL? = nil) {
+        let url = legacyFavoritesURL ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "ZouZou/favorites.json")
-        loadFavorites()
+        try? FileManager.default.removeItem(at: url)
     }
 
     var selectedRoute: RouteCandidate? {
-        if let displayedFavorite { return displayedFavorite.route }
         guard let plan else { return nil }
         return plan.routes.first(where: { $0.id == selectedRouteID }) ?? plan.recommended
     }
 
     var navigationContext: NavigationContext? {
-        if let favorite = displayedFavorite {
-            return NavigationContext(
-                route: favorite.route,
-                origin: favorite.origin,
-                destination: favorite.destination,
-                activity: favorite.activity,
-                pace: favorite.pace,
-                targetDurationSeconds: favorite.targetDurationSeconds
-            )
-        }
         guard let route = selectedRoute,
               let origin = planOrigin,
               let destination = planDestination,
@@ -138,7 +124,6 @@ final class PlannerModel {
             planOrigin = origin
             planDestination = selectedPlace
             selectedRouteID = result.recommendedRouteID
-            displayedFavorite = nil
             for route in result.routes {
                 let signature = RoutePlanner.routeSignature(for: route)
                 recentRouteSignatures.removeAll { $0 == signature }
@@ -152,12 +137,7 @@ final class PlannerModel {
         }
     }
 
-    func isFavorite(_ route: RouteCandidate) -> Bool {
-        favorites.contains { $0.route.id == route.id }
-    }
-
     func selectRoute(_ route: RouteCandidate) {
-        displayedFavorite = nil
         selectedRouteID = route.id
     }
 
@@ -165,68 +145,5 @@ final class PlannerModel {
         plan = nil
         planOrigin = nil
         planDestination = nil
-        displayedFavorite = nil
-    }
-
-    func toggleFavorite(_ route: RouteCandidate) {
-        if let index = favorites.firstIndex(where: { $0.route.id == route.id }) {
-            favorites.remove(at: index)
-            saveFavorites()
-            return
-        }
-        guard let origin = planOrigin,
-              let destination = planDestination,
-              let activity,
-              let pace,
-              let durationMinutes else {
-            errorMessage = "缺少这条路线的起终点或配速信息。"
-            return
-        }
-        favorites.insert(FavoriteRoute(
-            route: route,
-            origin: origin,
-            destination: destination,
-            activity: activity,
-            pace: pace,
-            targetDurationSeconds: TimeInterval(durationMinutes * 60)
-        ), at: 0)
-        saveFavorites()
-    }
-
-    func showFavorite(_ favorite: FavoriteRoute) {
-        displayedFavorite = favorite
-        selectedRouteID = favorite.route.id
-    }
-
-    func deleteFavorite(_ favorite: FavoriteRoute) {
-        favorites.removeAll { $0.id == favorite.id }
-        if displayedFavorite?.id == favorite.id { displayedFavorite = nil }
-        saveFavorites()
-    }
-
-    private func loadFavorites() {
-        guard FileManager.default.fileExists(atPath: favoritesURL.path) else { return }
-        do {
-            favorites = try JSONDecoder().decode([FavoriteRoute].self, from: Data(contentsOf: favoritesURL))
-        } catch {
-            favoritesFileIsReadable = false
-            errorMessage = "收藏文件无法读取，原文件已保留。"
-        }
-    }
-
-    private func saveFavorites() {
-        guard favoritesFileIsReadable else {
-            errorMessage = "收藏文件无法读取，本次更改未写入磁盘。"
-            return
-        }
-        do {
-            try FileManager.default.createDirectory(
-                at: favoritesURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try JSONEncoder().encode(favorites).write(to: favoritesURL, options: .atomic)
-        } catch {
-            errorMessage = "收藏保存失败：\(error.localizedDescription)"
-        }
     }
 }
