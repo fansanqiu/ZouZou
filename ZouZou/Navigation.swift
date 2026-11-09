@@ -91,6 +91,7 @@ enum NavigationGeometry {
     }
 }
 
+/// 重算器：返回从起点到终点的一条路线。`targetDuration` 为 0 表示剩余目标时长已用完，只要直达路线。
 typealias NavigationRerouter = @Sendable (
     _ origin: Coordinate,
     _ destination: Coordinate,
@@ -130,6 +131,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var majorDeviationUpdates = 0
     @ObservationIgnored private var onRouteUpdates = 0
     @ObservationIgnored private var lastGuidanceAt: Date?
+    @ObservationIgnored private var guidingBackSince: Date?
     @ObservationIgnored private var lastRerouteAt: Date?
     @ObservationIgnored private var rerouteTask: Task<Void, Never>?
 
@@ -220,6 +222,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         majorDeviationUpdates = 0
         onRouteUpdates = 0
         lastGuidanceAt = nil
+        guidingBackSince = nil
         distanceFromRoute = nil
     }
 
@@ -265,11 +268,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             offRouteUpdates += 1
             onRouteUpdates = 0
             majorDeviationUpdates = offset > NavigationGeometry.majorDeviationDistance ? majorDeviationUpdates + 1 : 0
-            // ponytail: transitional >200 m reroute kept until ticket 11 replaces it.
-            if majorDeviationUpdates >= 2,
+            let guidedTooLong = guidingBackSince.map { now.timeIntervalSince($0) >= 120 } ?? false
+            if majorDeviationUpdates >= 2 || guidedTooLong,
                lastRerouteAt.map({ now.timeIntervalSince($0) >= 30 }) ?? true {
                 reroute(from: location, now: now)
-            } else if offRouteUpdates >= 2, majorDeviationUpdates == 0 {
+            } else if offRouteUpdates >= 2 {
                 guideBack(distance: offset, now: now)
             }
             return
@@ -282,6 +285,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             state = .navigating
             onRouteUpdates = 0
             lastGuidanceAt = nil
+            guidingBackSince = nil
             speak("已回到路线")
             return
         }
@@ -289,6 +293,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func guideBack(distance: Double, now: Date) {
+        if state != .guidingBack { guidingBackSince = now }
         state = .guidingBack
         if let lastGuidanceAt, now.timeIntervalSince(lastGuidanceAt) < 30 { return }
         lastGuidanceAt = now
@@ -319,19 +324,24 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         state = .rerouting
         lastRerouteAt = now
         speak("已偏离路线，正在重新规划")
-        let remainingTarget = max(60, targetDuration - elapsedTime(at: now))
+        // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
+        let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
         rerouteTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let newRoute = try await rerouter(location, destination.coordinate, activity, pace, remainingTarget)
                 guard !Task.isCancelled, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)
-                speak("路线已更新。\(steps.first?.instruction ?? "继续沿路线前进")")
+                if remainingTarget == 0 {
+                    speak("已超出计划时长，改为最快路线")
+                } else {
+                    speak("路线已更新。\(steps.first?.instruction ?? "继续沿路线前进")")
+                }
             } catch is CancellationError {
             } catch {
                 guard state == .rerouting else { return }
-                state = .navigating
-                resetDeviation()
+                state = .guidingBack
+                if guidingBackSince == nil { guidingBackSince = now }
                 errorMessage = "路线重算失败：\(error.localizedDescription)"
                 speak("路线重算失败，请返回原路线")
             }
