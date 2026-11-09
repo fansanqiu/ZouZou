@@ -20,8 +20,10 @@ final class PlannerModel {
     var isPlanning = false
     var errorMessage: String?
 
-    /// 定位状态作为输入，由视图层根据定位适配器写入。
-    var locationState: LocationState
+    /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
+    var locationState: LocationState {
+        didSet { if locationState.kind != oldValue.kind { clearPlan() } }
+    }
 
     private let placeSearch: any PlaceSearching
     private let planner: RoutePlanner
@@ -76,6 +78,7 @@ final class PlannerModel {
 
     var canPlan: Bool {
         activity != nil && pace != nil && selectedPlace != nil && durationMinutes != nil && !isPlanning
+            && origin != nil
     }
 
     func chooseActivity(_ value: Activity) {
@@ -114,8 +117,8 @@ final class PlannerModel {
         }
     }
 
-    func createPlan(from origin: Coordinate?, refreshing: Bool = false) async {
-        guard let origin else { errorMessage = AppError.locationUnavailable.localizedDescription; return }
+    func createPlan(refreshing: Bool = false) async {
+        guard let origin else { errorMessage = locationPrompt ?? AppError.locationUnavailable.localizedDescription; return }
         guard let destination = selectedPlace?.coordinate,
               let activity,
               let pace,
@@ -160,5 +163,39 @@ final class PlannerModel {
         plan = nil
         planOrigin = nil
         planDestination = nil
+    }
+
+    // MARK: - 定位与起点
+
+    /// 起点：只取当前精确定位。
+    var origin: Coordinate? {
+        if case .precise(let coordinate) = locationState { return coordinate }
+        return nil
+    }
+
+    /// 起点区提示；未决定和精确位置时不显示。
+    var locationPrompt: String? {
+        switch locationState {
+        case .denied, .restricted: "需要定位权限才能规划路线"
+        case .approximate: "需要开启精确位置"
+        case .notDetermined, .precise: nil
+        }
+    }
+
+    /// 是否显示"前往设置"按钮。
+    var offersLocationSettings: Bool { locationPrompt != nil }
+}
+
+private extension LocationState {
+    enum Kind { case notDetermined, denied, restricted, approximate, precise }
+
+    var kind: Kind {
+        switch self {
+        case .notDetermined: .notDetermined
+        case .denied: .denied
+        case .restricted: .restricted
+        case .approximate: .approximate
+        case .precise: .precise
+        }
     }
 }
