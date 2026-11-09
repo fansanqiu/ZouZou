@@ -477,11 +477,11 @@ struct ContentView: View {
         Section("运动方式") {
             Picker("运动方式", selection: Binding(
                 get: { model.activity },
-                set: { if let activity = $0 { model.chooseActivity(activity) } }
+                set: { model.chooseActivity($0) }
             )) {
                 ForEach(Activity.allCases) { activity in
                     Label(activity.title, systemImage: activity.symbol)
-                        .tag(Optional(activity))
+                        .tag(activity)
                 }
             }
             .pickerStyle(.segmented)
@@ -503,16 +503,13 @@ struct ContentView: View {
                 }
             }
 
-            if let activity = model.activity {
-                Menu {
-                    ForEach(paces(for: activity), id: \.value) { pace in
-                        Button(pace.label) { model.choosePace(pace) }
-                    }
-                } label: {
-                    LabeledContent("配速或速度") {
-                        Text(model.pace?.label ?? "请选择")
-                            .foregroundStyle(model.pace == nil ? .secondary : .primary)
-                    }
+            Menu {
+                ForEach(Pace.options(for: model.activity), id: \.value) { pace in
+                    Button(pace.label) { model.choosePace(pace) }
+                }
+            } label: {
+                LabeledContent("配速或速度") {
+                    Text(model.pace.label)
                 }
             }
         } header: {
@@ -715,15 +712,6 @@ struct ContentView: View {
     }
 
     // MARK: - Formatting
-
-    private func paces(for activity: Activity) -> [Pace] {
-        switch activity {
-        case .running:
-            return stride(from: 4.0, through: 10.0, by: 0.25).map { Pace(activity: activity, value: $0) }
-        case .cycling:
-            return stride(from: 10.0, through: 35.0, by: 1.0).map { Pace(activity: activity, value: $0) }
-        }
-    }
 
     private func duration(_ seconds: TimeInterval) -> String {
         "\(Int((seconds / 60).rounded())) 分钟"

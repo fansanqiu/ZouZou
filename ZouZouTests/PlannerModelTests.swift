@@ -106,7 +106,76 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    // MARK: - 默认值与记忆
+
+    @Test func firstLaunchDefaultsToCyclingAtEighteenAndRunningAtSixMinutes() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+
+        #expect(model.activity == .cycling)
+        #expect(model.pace == Pace(activity: .cycling, value: 18))
+
+        model.chooseActivity(.running)
+
+        #expect(model.pace == Pace(activity: .running, value: 6))
+    }
+
+    @Test func restoresActivityAndPaceAfterRelaunch() {
+        let preferences = isolatedPreferences()
+        let first = makeBareModel(preferences: preferences)
+        first.chooseActivity(.running)
+        first.choosePace(Pace(activity: .running, value: 5.25))
+
+        let relaunched = makeBareModel(preferences: preferences)
+
+        #expect(relaunched.activity == .running)
+        #expect(relaunched.pace == Pace(activity: .running, value: 5.25))
+    }
+
+    @Test func switchingActivityRestoresThatActivitysLastPace() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+        model.choosePace(Pace(activity: .cycling, value: 25))
+        model.chooseActivity(.running)
+        model.choosePace(Pace(activity: .running, value: 7.5))
+
+        model.chooseActivity(.cycling)
+        #expect(model.pace == Pace(activity: .cycling, value: 25))
+
+        model.chooseActivity(.running)
+        #expect(model.pace == Pace(activity: .running, value: 7.5))
+    }
+
+    @Test func fallsBackToInitialDefaultsWhenRememberedValuesAreOutOfOptions() {
+        let preferences = isolatedPreferences()
+        preferences.set("swimming", forKey: "activity")
+        preferences.set(18.5, forKey: "pace.cycling")
+        preferences.set(3.0, forKey: "pace.running")
+
+        let model = makeBareModel(preferences: preferences)
+        #expect(model.activity == .cycling)
+        #expect(model.pace == Pace(activity: .cycling, value: 18))
+
+        model.chooseActivity(.running)
+        #expect(model.pace == Pace(activity: .running, value: 6))
+    }
+
     // MARK: - Helpers
+
+    private func isolatedPreferences() -> UserDefaults {
+        UserDefaults(suiteName: "PlannerModelTests.\(UUID().uuidString)")!
+    }
+
+    /// 只注入偏好存储，不做任何选择，用于观察默认值与记忆。
+    private func makeBareModel(preferences: UserDefaults) -> PlannerModel {
+        PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: preferences,
+            legacyFavoritesURL: FileManager.default.temporaryDirectory
+                .appending(path: UUID().uuidString)
+                .appending(path: "favorites.json")
+        )
+    }
+
 
     private func makeModel(
         routes: StubRouteProvider,
