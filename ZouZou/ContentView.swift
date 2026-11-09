@@ -1,17 +1,6 @@
 import SwiftUI
 
 struct ContentView: View {
-    /// 地图选点只用于终点。
-    private enum MapSelectionTarget {
-        case destination
-
-        var instruction: String { "点按地图选择终点" }
-    }
-
-    private enum InputField {
-        case destination
-    }
-
     /// Lowest sheet height: title bar, one row and the primary button stay reachable.
     private static let peekDetent = PresentationDetent.height(200)
     private static let mapSpace = "map"
@@ -19,11 +8,12 @@ struct ContentView: View {
     @State private var model = PlannerModel()
     @State private var location = LocationService()
     @State private var navigation = NavigationController()
-    @State private var mapSelectionTarget: MapSelectionTarget?
+    /// 地图选点只用于终点。
+    @State private var isPickingDestinationOnMap = false
     @State private var isWideLayout = false
     @AppStorage("publicServiceConsent") private var hasConsent = false
     @State private var showingConsent = false
-    @FocusState private var focusedField: InputField?
+    @FocusState private var isDestinationFocused: Bool
     @State private var isDurationWheelExpanded = false
 
     @State private var sheetDetent: PresentationDetent = .medium
@@ -96,7 +86,7 @@ struct ContentView: View {
         }
         .task(id: model.destinationQuery) {
             guard hasConsent else { return }
-            await model.search(near: origin)
+            await model.search()
         }
         .onChange(of: navigation.isActive) { _, isActive in
             if isActive { isFollowingUser = true }
@@ -171,11 +161,11 @@ struct ContentView: View {
         .onChange(of: model.plan?.recommendedRouteID) { _, id in
             if id != nil, sheetDetent == .large { sheetDetent = .medium }
         }
-        .onChange(of: mapSelectionTarget) { _, target in
-            sheetDetent = target == nil ? .medium : Self.peekDetent
+        .onChange(of: isPickingDestinationOnMap) { _, picking in
+            sheetDetent = picking ? Self.peekDetent : .medium
         }
-        .onChange(of: focusedField) { _, field in
-            if field == .destination { sheetDetent = .large }
+        .onChange(of: isDestinationFocused) { _, focused in
+            if focused { sheetDetent = .large }
         }
         .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
     }
@@ -208,7 +198,7 @@ struct ContentView: View {
             selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin,
             destination: mapDestination,
-            isSelectingCoordinate: mapSelectionTarget != nil,
+            isSelectingCoordinate: isPickingDestinationOnMap,
             followsUser: navigation.isActive,
             recenterRequest: recenterRequest,
             obscuredTop: obscuredTop,
@@ -219,12 +209,12 @@ struct ContentView: View {
             onFollowChange: { isFollowingUser = $0 }
         )
         .accessibilityLabel("路线地图")
-        .accessibilityHint(mapSelectionTarget?.instruction ?? "显示起点、终点和路线")
+        .accessibilityHint(isPickingDestinationOnMap ? Self.pickDestinationInstruction : "显示起点、终点和路线")
         .ignoresSafeArea(edges: isWideLayout ? [] : .all)
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                if let mapSelectionTarget {
-                    selectionBanner(mapSelectionTarget)
+                if isPickingDestinationOnMap {
+                    selectionBanner
                         .transition(slide(from: .top))
                 }
                 if navigation.isActive {
@@ -247,17 +237,19 @@ struct ContentView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapHeight = $0 }
         .coordinateSpace(.named(Self.mapSpace))
-        .animation(motion, value: mapSelectionTarget)
+        .animation(motion, value: isPickingDestinationOnMap)
         .animation(motion, value: navigation.isActive)
     }
 
-    private func selectionBanner(_ target: MapSelectionTarget) -> some View {
+    private static let pickDestinationInstruction = "点按地图选择终点"
+
+    private var selectionBanner: some View {
         HStack {
-            Label(target.instruction, systemImage: "hand.tap")
+            Label(Self.pickDestinationInstruction, systemImage: "hand.tap")
                 .font(.callout.weight(.semibold))
             Spacer()
             Button {
-                mapSelectionTarget = nil
+                isPickingDestinationOnMap = false
             } label: {
                 Image(systemName: "xmark")
                     .frame(minWidth: 44, minHeight: 44)
@@ -448,7 +440,7 @@ struct ContentView: View {
                     }
                 }
             } else {
-                Label(origin == nil ? "正在获取当前位置" : "当前位置", systemImage: "location.fill")
+                Label(model.originStatus, systemImage: "location.fill")
                     .foregroundStyle(origin == nil ? .secondary : .primary)
             }
         }
@@ -473,7 +465,7 @@ struct ContentView: View {
     private var durationAndPaceSection: some View {
         Section {
             Button {
-                focusedField = nil
+                isDestinationFocused = false
                 withAnimation(motion) { isDurationWheelExpanded.toggle() }
             } label: {
                 LabeledContent("总时长") {
@@ -521,11 +513,11 @@ struct ContentView: View {
             TextField("搜索地点", text: $model.destinationQuery)
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
-                .focused($focusedField, equals: .destination)
+                .focused($isDestinationFocused)
 
             Button {
-                focusedField = nil
-                mapSelectionTarget = .destination
+                isDestinationFocused = false
+                isPickingDestinationOnMap = true
             } label: {
                 Label("在地图上选择", systemImage: "map")
             }
@@ -540,7 +532,7 @@ struct ContentView: View {
                 ForEach(model.searchResults) { place in
                     Button {
                         model.choose(place)
-                        focusedField = nil
+                        isDestinationFocused = false
                     } label: {
                         VStack(alignment: .leading) {
                             Text(place.name)
@@ -633,7 +625,7 @@ struct ContentView: View {
         Group {
             if let context = model.navigationContext {
                 Button {
-                    focusedField = nil
+                    isDestinationFocused = false
                     navigation.start(context: context, currentLocation: origin)
                 } label: {
                     Label("开始语音导航", systemImage: "location.north.circle.fill")
@@ -645,7 +637,7 @@ struct ContentView: View {
                 .accessibilityHint("需要位于路线起点 200 米范围内")
             } else {
                 Button {
-                    focusedField = nil
+                    isDestinationFocused = false
                     Task { await model.createPlan() }
                 } label: {
                     HStack {
@@ -679,19 +671,15 @@ struct ContentView: View {
     }
 
     private func selectCoordinate(_ coordinate: Coordinate) {
-        switch mapSelectionTarget {
-        case .destination:
-            model.choose(Place(
-                id: "map-\(coordinate.latitude)-\(coordinate.longitude)",
-                name: "地图选点",
-                subtitle: String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude),
-                coordinate: coordinate
-            ))
-        case nil:
-            return
-        }
+        guard isPickingDestinationOnMap else { return }
+        model.choose(Place(
+            id: "map-\(coordinate.latitude)-\(coordinate.longitude)",
+            name: "地图选点",
+            subtitle: String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude),
+            coordinate: coordinate
+        ))
         mapPickCount += 1
-        mapSelectionTarget = nil
+        isPickingDestinationOnMap = false
     }
 
     private func selectRouteOnMap(_ id: UUID) {

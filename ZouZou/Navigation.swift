@@ -134,6 +134,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var guidingBackSince: Date?
     @ObservationIgnored private var lastRerouteAt: Date?
     @ObservationIgnored private var rerouteTask: Task<Void, Never>?
+    /// 每次取消或发起重算递增；旧任务结束时只在代数一致时才清理引用、写入状态。
+    @ObservationIgnored private var rerouteGeneration = 0
 
     init(
         usesSystemServices: Bool = true,
@@ -174,6 +176,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             return
         }
 
+        cancelReroute()
         route = context.route
         origin = context.origin
         destination = context.destination
@@ -199,8 +202,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     func stop() {
-        rerouteTask?.cancel()
-        rerouteTask = nil
+        cancelReroute()
         if usesSystemServices {
             locationManager.stopUpdatingLocation()
             speaker.stopSpeaking(at: .immediate)
@@ -215,6 +217,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceToNextStep = nil
         distanceRemaining = 0
         resetDeviation()
+    }
+
+    private func cancelReroute() {
+        rerouteTask?.cancel()
+        rerouteTask = nil
+        rerouteGeneration += 1
     }
 
     private func resetDeviation() {
@@ -326,11 +334,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         speak("已偏离路线，正在重新规划")
         // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
         let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
+        rerouteGeneration += 1
+        let generation = rerouteGeneration
         rerouteTask = Task { [weak self] in
             guard let self else { return }
+            defer { if rerouteGeneration == generation { rerouteTask = nil } }
             do {
                 let newRoute = try await rerouter(location, destination.coordinate, activity, pace, remainingTarget)
-                guard !Task.isCancelled, state == .rerouting else { return }
+                guard rerouteGeneration == generation, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)
                 if remainingTarget == 0 {
                     speak("已超出计划时长，改为最快路线")
@@ -339,13 +350,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 }
             } catch is CancellationError {
             } catch {
-                guard state == .rerouting else { return }
+                guard rerouteGeneration == generation, state == .rerouting else { return }
                 state = .guidingBack
                 if guidingBackSince == nil { guidingBackSince = now }
                 errorMessage = "路线重算失败：\(error.localizedDescription)"
                 speak("路线重算失败，请返回原路线")
             }
-            rerouteTask = nil
         }
     }
 

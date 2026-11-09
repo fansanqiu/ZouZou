@@ -20,7 +20,7 @@ final class PlannerModel {
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
-        didSet { if locationState.kind != oldValue.kind { clearPlan() } }
+        didSet { if !locationState.isSameCase(as: oldValue) { clearPlan() } }
     }
 
     private let placeSearch: any PlaceSearching
@@ -29,13 +29,11 @@ final class PlannerModel {
     let preferences: UserDefaults
     private var recentRouteSignatures: [String] = []
 
-    /// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。
     init(
         planner: RoutePlanner = RoutePlanner(),
         placeSearch: any PlaceSearching = PhotonService(),
         preferences: UserDefaults = .standard,
-        locationState: LocationState = .notDetermined,
-        legacyFavoritesURL: URL? = nil
+        locationState: LocationState = .notDetermined
     ) {
         self.planner = planner
         self.placeSearch = placeSearch
@@ -46,10 +44,6 @@ final class PlannerModel {
         pace = Self.rememberedPace(for: activity, in: preferences)
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
         durationMinutes = TargetDuration.options.first { $0 == storedDuration } ?? TargetDuration.initial
-        let url = legacyFavoritesURL ?? FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "ZouZou/favorites.json")
-        try? FileManager.default.removeItem(at: url)
     }
 
     var selectedRoute: RouteCandidate? {
@@ -103,7 +97,7 @@ final class PlannerModel {
         clearPlan()
     }
 
-    func search(near origin: Coordinate?) async {
+    func search() async {
         let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2, selectedPlace?.name != query else {
             searchResults = []
@@ -124,7 +118,7 @@ final class PlannerModel {
     func createPlan(refreshing: Bool = false) async {
         guard let origin else { errorMessage = locationPrompt ?? AppError.locationUnavailable.localizedDescription; return }
         guard let destination = selectedPlace?.coordinate else {
-            errorMessage = "请完成运动方式、时长、速度和终点。"
+            errorMessage = "请先选择终点。"
             return
         }
         isPlanning = true
@@ -195,20 +189,35 @@ final class PlannerModel {
         }
     }
 
+    /// 起点行文字；有提示（locationPrompt）时不显示。
+    var originStatus: String {
+        switch locationState {
+        case .notDetermined: "等待定位授权"
+        case .precise(.none): "正在获取当前位置"
+        default: "当前位置"
+        }
+    }
+
     /// 是否显示"前往设置"按钮。
     var offersLocationSettings: Bool { locationPrompt != nil }
 }
 
 private extension LocationState {
-    enum Kind { case notDetermined, denied, restricted, approximate, precise }
-
-    var kind: Kind {
-        switch self {
-        case .notDetermined: .notDetermined
-        case .denied: .denied
-        case .restricted: .restricted
-        case .approximate: .approximate
-        case .precise: .precise
+    /// 只比较授权种类，忽略坐标。
+    func isSameCase(as other: LocationState) -> Bool {
+        switch (self, other) {
+        case (.notDetermined, .notDetermined), (.denied, .denied), (.restricted, .restricted),
+             (.approximate, .approximate), (.precise, .precise): true
+        default: false
         }
+    }
+}
+
+/// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。
+enum LegacyFavorites {
+    static func remove(at url: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appending(path: "ZouZou/favorites.json")) {
+        try? FileManager.default.removeItem(at: url)
     }
 }
