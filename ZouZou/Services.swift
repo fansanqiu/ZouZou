@@ -8,19 +8,28 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     private let manager = CLLocationManager()
     private(set) var coordinate: Coordinate?
     private(set) var authorizationStatus: CLAuthorizationStatus
+    private(set) var accuracyAuthorization: CLAccuracyAuthorization
     private(set) var errorMessage: String?
 
-    var isDenied: Bool {
-        authorizationStatus == .denied || authorizationStatus == .restricted
+    /// 定位状态：未决定、已拒绝、受限、模糊位置、精确位置。
+    var state: LocationState {
+        switch authorizationStatus {
+        case .notDetermined: .notDetermined
+        case .denied: .denied
+        case .restricted: .restricted
+        default: accuracyAuthorization == .fullAccuracy ? .precise(coordinate) : .approximate(coordinate)
+        }
     }
 
     override init() {
         authorizationStatus = manager.authorizationStatus
+        accuracyAuthorization = manager.accuracyAuthorization
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
+    /// 未决定时请求"使用期间"权限；已授权时刷新位置。拒绝、受限由规划页面显示提示。
     func request() {
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -28,7 +37,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         case .authorizedAlways, .authorizedWhenInUse:
             manager.requestLocation()
         default:
-            errorMessage = "定位权限不可用，请在地图上选择起点。"
+            break
         }
     }
 
@@ -38,10 +47,9 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationStatus = manager.authorizationStatus
+        accuracyAuthorization = manager.accuracyAuthorization
         if manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
             manager.requestLocation()
-        } else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
-            errorMessage = "定位权限不可用，请在地图上选择起点。"
         }
     }
 

@@ -18,7 +18,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
 
-        await model.createPlan(from: origin)
+        await model.createPlan()
 
         #expect(routes.detourRequestCount == 0)
         #expect(model.plan?.routes.count == 1)
@@ -35,7 +35,7 @@ struct PlannerModelTests {
         )
         let model = makeModel(routes: routes)
 
-        await model.createPlan(from: origin)
+        await model.createPlan()
 
         let distances = Set(model.plan?.routes.map(\.distanceMeters) ?? [])
         #expect(distances.isSuperset(of: [5_000, 5_200]))
@@ -48,7 +48,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .failure(StubError()))
         let model = makeModel(routes: routes)
 
-        await model.createPlan(from: origin)
+        await model.createPlan()
 
         #expect(model.plan == nil)
         #expect(model.errorMessage == "替身路线服务失败")
@@ -62,12 +62,12 @@ struct PlannerModelTests {
     @Test func refreshExcludesRoutesFromPreviousBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
         let model = makeModel(routes: routes)
-        await model.createPlan(from: origin)
+        await model.createPlan()
         #expect(model.plan?.recommended.coordinates == route(row: 1, meters: 5_000).coordinates)
 
         // 同一条最佳路线再次返回，另一条稍差；换一批时应推荐稍差的那条。
         routes.queueDetours([.success(route(row: 1, meters: 5_000)), .success(route(row: 9, meters: 5_500))])
-        await model.createPlan(from: origin, refreshing: true)
+        await model.createPlan(refreshing: true)
 
         #expect(model.plan?.recommended.coordinates == route(row: 9, meters: 5_500).coordinates)
     }
@@ -77,33 +77,77 @@ struct PlannerModelTests {
         let best = route(row: 1, meters: 5_000)
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(best)])
         let model = makeModel(routes: routes)
-        await model.createPlan(from: origin)
+        await model.createPlan()
 
         // 4 次换一批后共 10 条签名，最佳路线仍被排除。
         for batch in 0..<4 {
             routes.queueDetours([.success(route(row: 10 + batch * 2, meters: 5_100)), .success(route(row: 11 + batch * 2, meters: 5_100))])
-            await model.createPlan(from: origin, refreshing: true)
+            await model.createPlan(refreshing: true)
         }
         // 第 5 次：最佳路线仍被排除，批次只有新路线，签名增至 11 条，最早的最佳路线滚出窗口。
         routes.queueDetours([.success(best), .success(route(row: 30, meters: 5_500))])
-        await model.createPlan(from: origin, refreshing: true)
+        await model.createPlan(refreshing: true)
         #expect(model.plan?.recommended.coordinates == route(row: 30, meters: 5_500).coordinates)
 
         // 第 6 次：最佳路线不再被排除，重新成为推荐。
         routes.queueDetours([.success(best), .success(route(row: 31, meters: 5_500))])
-        await model.createPlan(from: origin, refreshing: true)
+        await model.createPlan(refreshing: true)
         #expect(model.plan?.recommended.coordinates == best.coordinates)
     }
 
     @Test func changingDestinationClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan(from: origin)
+        await model.createPlan()
         #expect(model.plan != nil)
 
         model.choose(Place(id: "other", name: "另一个终点", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
 
         #expect(model.plan == nil)
+    }
+
+    @Test(arguments: [
+        (LocationState.notDetermined, nil as String?, false),
+        (.denied, "需要定位权限才能规划路线", true),
+        (.restricted, "需要定位权限才能规划路线", true),
+        (.approximate(Coordinate(latitude: 0, longitude: 0)), "需要开启精确位置", true),
+    ])
+    func cannotPlanWithoutPreciseLocation(state: LocationState, prompt: String?, offersSettings: Bool) async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20, locationState: state)
+
+        #expect(model.canPlan == false)
+        #expect(model.locationPrompt == prompt)
+        #expect(model.offersLocationSettings == offersSettings)
+        await model.createPlan()
+        #expect(model.plan == nil)
+    }
+
+    @Test func canPlanFromPreciseLocationOnly() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20, locationState: .precise(nil))
+        #expect(model.canPlan == false)
+        #expect(model.locationPrompt == nil)
+        #expect(model.offersLocationSettings == false)
+
+        model.locationState = .precise(origin)
+        #expect(model.canPlan == true)
+        await model.createPlan()
+        #expect(model.plan != nil)
+    }
+
+    @Test func locationStateChangeClearsBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.createPlan()
+
+        // 精确位置下坐标更新不算状态变化，批次保留。
+        model.locationState = .precise(Coordinate(latitude: 0.0001, longitude: 0))
+        #expect(model.plan != nil)
+
+        model.locationState = .approximate(origin)
+        #expect(model.plan == nil)
+        #expect(model.canPlan == false)
     }
 
     // MARK: - 默认值与记忆
@@ -180,14 +224,15 @@ struct PlannerModelTests {
     private func makeModel(
         routes: StubRouteProvider,
         durationMinutes: Int = 30,
-        place: Place? = nil
+        place: Place? = nil,
+        locationState: LocationState? = nil
     ) -> PlannerModel {
         let suite = "PlannerModelTests.\(UUID().uuidString)"
         let model = PlannerModel(
             planner: RoutePlanner(routing: routes),
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
-            locationState: .precise(origin),
+            locationState: locationState ?? .precise(origin),
             legacyFavoritesURL: FileManager.default.temporaryDirectory
                 .appending(path: UUID().uuidString)
                 .appending(path: "favorites.json")
