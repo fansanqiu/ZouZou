@@ -20,12 +20,27 @@ final class PlannerModel {
     var isPlanning = false
     var errorMessage: String?
 
-    private let photon = PhotonService()
-    private let planner = RoutePlanner()
+    /// 定位状态作为输入，由视图层根据定位适配器写入。
+    var locationState: LocationState
+
+    private let placeSearch: any PlaceSearching
+    private let planner: RoutePlanner
+    /// 偏好存储；测试时传入独立的 suite。
+    let preferences: UserDefaults
     private var recentRouteSignatures: [String] = []
 
     /// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。
-    init(legacyFavoritesURL: URL? = nil) {
+    init(
+        planner: RoutePlanner = RoutePlanner(),
+        placeSearch: any PlaceSearching = PhotonService(),
+        preferences: UserDefaults = .standard,
+        locationState: LocationState = .notDetermined,
+        legacyFavoritesURL: URL? = nil
+    ) {
+        self.planner = planner
+        self.placeSearch = placeSearch
+        self.preferences = preferences
+        self.locationState = locationState
         let url = legacyFavoritesURL ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "ZouZou/favorites.json")
@@ -92,7 +107,7 @@ final class PlannerModel {
         do {
             try await Task.sleep(for: .milliseconds(350))
             try Task.checkCancellation()
-            searchResults = try await photon.search(query, near: origin)
+            searchResults = try await placeSearch.search(query, near: origin)
         } catch is CancellationError {
         } catch {
             errorMessage = error.localizedDescription
