@@ -298,7 +298,13 @@ struct ContentView: View {
                 }
             }
 
-            if let distance = navigation.distanceToNextStep, navigation.state != .arrived {
+            if navigation.state == .guidingBack, let distance = navigation.distanceFromRoute {
+                Text(formatDistance(distance))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: distance))
+                    .accessibilityLabel("距离路线 \(formatDistance(distance))")
+            } else if let distance = navigation.distanceToNextStep, navigation.state != .arrived {
                 Text(formatDistance(distance))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .monospacedDigit()
@@ -306,7 +312,7 @@ struct ContentView: View {
                     .accessibilityLabel("下一步 \(formatDistance(distance))")
             }
 
-            Text(navigation.currentInstruction)
+            Text(navigation.state == .guidingBack ? "请返回原路线" : navigation.currentInstruction)
                 .font(.title3.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
@@ -317,6 +323,7 @@ struct ContentView: View {
         .padding(.horizontal)
         .padding(.top, 8)
         .animation(motion, value: navigation.distanceToNextStep)
+        .animation(motion, value: navigation.distanceFromRoute)
         .animation(motion, value: navigation.currentInstruction)
         .accessibilityElement(children: .combine)
     }
@@ -396,6 +403,7 @@ struct ContentView: View {
         switch navigation.state {
         case .idle: "导航"
         case .navigating: "导航中"
+        case .guidingBack: "引导返回"
         case .rerouting: "正在重新规划"
         case .arrived: "已到达"
         }
@@ -404,6 +412,7 @@ struct ContentView: View {
     private var navigationSymbol: String {
         switch navigation.state {
         case .idle, .navigating: "location.north.fill"
+        case .guidingBack: "arrow.uturn.backward"
         case .rerouting: "arrow.triangle.branch"
         case .arrived: "flag.checkered"
         }

@@ -175,7 +175,7 @@ struct RoutePlannerTests {
             currentLocation: origin,
             now: startedAt
         )
-        let offRoute = Coordinate(latitude: 0.001, longitude: 0)
+        let offRoute = Coordinate(latitude: 0.003, longitude: 0)
         controller.update(location: offRoute, now: startedAt.addingTimeInterval(120))
         controller.update(location: offRoute, now: startedAt.addingTimeInterval(121))
         await controller.waitForReroute()
@@ -303,6 +303,65 @@ struct RoutePlannerTests {
         #expect(controller.lastSpokenText == "右转")
     }
 
+    @MainActor
+    @Test func minorDeviationGuidesBackWithoutRerouting() async {
+        let (controller, counter, startedAt) = makeGuidanceController()
+        let offRoute = Coordinate(latitude: 0.001, longitude: 0.001)
+
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(10))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(11))
+        await controller.waitForReroute()
+
+        #expect(controller.state == .guidingBack)
+        #expect(controller.lastSpokenText == "已偏离路线，请返回，约 110 米")
+        #expect(await counter.count == 0)
+    }
+
+    @MainActor
+    @Test func guidanceRepeatsAtMostEveryThirtySeconds() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        controller.update(location: Coordinate(latitude: 0.001, longitude: 0.001), now: startedAt.addingTimeInterval(10))
+        controller.update(location: Coordinate(latitude: 0.001, longitude: 0.001), now: startedAt.addingTimeInterval(11))
+
+        let fartherOff = Coordinate(latitude: 0.0015, longitude: 0.001)
+        controller.update(location: fartherOff, now: startedAt.addingTimeInterval(40))
+        #expect(controller.lastSpokenText == "已偏离路线，请返回，约 110 米")
+        controller.update(location: fartherOff, now: startedAt.addingTimeInterval(41))
+        #expect(controller.lastSpokenText == "已偏离路线，请返回，约 170 米")
+        #expect(controller.distanceFromRoute.map { $0 > 160 && $0 < 175 } == true)
+    }
+
+    @MainActor
+    @Test func singleDriftDoesNotStartGuidance() async {
+        let (controller, counter, startedAt) = makeGuidanceController()
+
+        controller.update(location: Coordinate(latitude: 0.001, longitude: 0.001), now: startedAt.addingTimeInterval(10))
+        #expect(controller.state == .navigating)
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0033), now: startedAt.addingTimeInterval(11))
+        await controller.waitForReroute()
+
+        #expect(controller.state == .navigating)
+        #expect(controller.lastSpokenText == "前方 200 米，右转")
+        #expect(await counter.count == 0)
+    }
+
+    @MainActor
+    @Test func returningToRouteAnnouncesAndResumesTurnPrompts() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        let offRoute = Coordinate(latitude: 0.001, longitude: 0.001)
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(10))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(11))
+
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0033), now: startedAt.addingTimeInterval(12))
+        #expect(controller.state == .guidingBack)
+        #expect(controller.lastSpokenText == "已偏离路线，请返回，约 110 米")
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0034), now: startedAt.addingTimeInterval(13))
+        #expect(controller.state == .navigating)
+        #expect(controller.lastSpokenText == "已回到路线")
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0035), now: startedAt.addingTimeInterval(14))
+        #expect(controller.lastSpokenText == "前方 200 米，右转")
+    }
+
     @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {
         let baseCoordinates = coordinates(row: 0)
         let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)
@@ -375,6 +434,51 @@ struct RoutePlannerTests {
         #expect(model.errorMessage == nil)
     }
 
+    @MainActor
+    private func makeGuidanceController() -> (NavigationController, RerouteCounter, Date) {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(
+            id: "destination",
+            name: "终点",
+            subtitle: "",
+            coordinate: Coordinate(latitude: 0, longitude: 0.01)
+        )
+        let route = RouteCandidate(
+            distanceMeters: 1_113,
+            durationSeconds: 600,
+            coordinates: [
+                origin,
+                Coordinate(latitude: 0, longitude: 0.002),
+                Coordinate(latitude: 0, longitude: 0.005),
+                destination.coordinate
+            ],
+            navigationSteps: [
+                NavigationStep(shapeIndex: 0, instruction: "开始导航"),
+                NavigationStep(shapeIndex: 2, instruction: "右转"),
+                NavigationStep(shapeIndex: 3, instruction: "已到达目的地")
+            ]
+        )
+        let counter = RerouteCounter()
+        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, _ in
+            await counter.increment()
+            return route
+        }
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 600
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        return (controller, counter, startedAt)
+    }
+
     private func coordinates(row: Int) -> [Coordinate] {
         (0..<10).map { index in
             Coordinate(latitude: Double(row) * 0.01, longitude: Double(index) * 0.001)
@@ -396,5 +500,13 @@ private actor RerouteRecorder {
 
     func record(_ value: TimeInterval) {
         targetDuration = value
+    }
+}
+
+private actor RerouteCounter {
+    private(set) var count = 0
+
+    func increment() {
+        count += 1
     }
 }
