@@ -5,9 +5,7 @@ import Observation
 @Observable
 final class PlannerModel {
     private(set) var activity: Activity = .cycling
-    var durationText = "" {
-        didSet { if durationText != oldValue { clearPlan() } }
-    }
+    private(set) var durationMinutes = TargetDuration.initial
     private(set) var pace = Pace.initial(for: .cycling)
     var destinationQuery = ""
     var selectedPlace: Place?
@@ -46,6 +44,8 @@ final class PlannerModel {
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
         activity = storedActivity ?? .cycling
         pace = Self.rememberedPace(for: activity, in: preferences)
+        let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
+        durationMinutes = TargetDuration.options.first { $0 == storedDuration } ?? TargetDuration.initial
         let url = legacyFavoritesURL ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "ZouZou/favorites.json")
@@ -60,8 +60,7 @@ final class PlannerModel {
     var navigationContext: NavigationContext? {
         guard let route = selectedRoute,
               let origin = planOrigin,
-              let destination = planDestination,
-              let durationMinutes else { return nil }
+              let destination = planDestination else { return nil }
         return NavigationContext(
             route: route,
             origin: origin,
@@ -72,13 +71,8 @@ final class PlannerModel {
         )
     }
 
-    var durationMinutes: Int? {
-        guard let value = Int(durationText), (10...240).contains(value) else { return nil }
-        return value
-    }
-
     var canPlan: Bool {
-        selectedPlace != nil && durationMinutes != nil && !isPlanning
+        selectedPlace != nil && !isPlanning
             && origin != nil
     }
 
@@ -92,6 +86,13 @@ final class PlannerModel {
     func choosePace(_ value: Pace) {
         pace = value
         preferences.set(value.value, forKey: PreferenceKey.pace(for: value.activity))
+        clearPlan()
+    }
+
+    func chooseDuration(_ minutes: Int) {
+        guard TargetDuration.options.contains(minutes), minutes != durationMinutes else { return }
+        durationMinutes = minutes
+        preferences.set(minutes, forKey: PreferenceKey.duration)
         clearPlan()
     }
 
@@ -122,8 +123,7 @@ final class PlannerModel {
 
     func createPlan(refreshing: Bool = false) async {
         guard let origin else { errorMessage = locationPrompt ?? AppError.locationUnavailable.localizedDescription; return }
-        guard let destination = selectedPlace?.coordinate,
-              let durationMinutes else {
+        guard let destination = selectedPlace?.coordinate else {
             errorMessage = "请完成运动方式、时长、速度和终点。"
             return
         }
@@ -159,6 +159,7 @@ final class PlannerModel {
     /// 偏好存储的键。读到的值不在当前选项内时回落到初始默认值。
     private enum PreferenceKey {
         static let activity = "activity"
+        static let duration = "duration"
         static func pace(for activity: Activity) -> String { "pace.\(activity.rawValue)" }
     }
 

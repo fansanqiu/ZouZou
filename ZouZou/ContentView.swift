@@ -9,7 +9,6 @@ struct ContentView: View {
     }
 
     private enum InputField {
-        case duration
         case destination
     }
 
@@ -25,6 +24,7 @@ struct ContentView: View {
     @AppStorage("publicServiceConsent") private var hasConsent = false
     @State private var showingConsent = false
     @FocusState private var focusedField: InputField?
+    @State private var isDurationWheelExpanded = false
 
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
@@ -152,7 +152,6 @@ struct ContentView: View {
             .animation(motion, value: navigation.isActive)
             .navigationTitle("走走")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { plannerToolbar }
         }
     }
 
@@ -162,7 +161,6 @@ struct ContentView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { primaryActionBar }
                 .navigationTitle("走走")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { plannerToolbar }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
         .presentationDetents([Self.peekDetent, .medium, .large], selection: $sheetDetent)
@@ -180,14 +178,6 @@ struct ContentView: View {
             if field == .destination { sheetDetent = .large }
         }
         .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
-    }
-
-    @ToolbarContentBuilder
-    private var plannerToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .keyboard) {
-            Spacer()
-            Button("完成") { focusedField = nil }
-        }
     }
 
     private var consentPlaceholder: some View {
@@ -482,16 +472,32 @@ struct ContentView: View {
 
     private var durationAndPaceSection: some View {
         Section {
-            LabeledContent("总时长") {
-                HStack {
-                    TextField("45", text: $model.durationText)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
+            Button {
+                focusedField = nil
+                withAnimation(motion) { isDurationWheelExpanded.toggle() }
+            } label: {
+                LabeledContent("总时长") {
+                    Text("\(model.durationMinutes) 分钟")
                         .monospacedDigit()
-                        .focused($focusedField, equals: .duration)
-                    Text("分钟")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isDurationWheelExpanded ? Color.accentColor : .secondary)
                 }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue("\(model.durationMinutes) 分钟")
+            .accessibilityHint(isDurationWheelExpanded ? "收起滚轮" : "展开滚轮选择总时长")
+
+            if isDurationWheelExpanded {
+                Picker("总时长", selection: Binding(
+                    get: { model.durationMinutes },
+                    set: { model.chooseDuration($0) }
+                )) {
+                    ForEach(TargetDuration.options, id: \.self) { minutes in
+                        Text("\(minutes) 分钟").tag(minutes)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .labelsHidden()
             }
 
             Menu {
@@ -506,12 +512,7 @@ struct ContentView: View {
         } header: {
             Text("目标")
         } footer: {
-            if !model.durationText.isEmpty && model.durationMinutes == nil {
-                Label("请输入 10 至 240 分钟", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-            } else {
-                Text("路线会优先匹配总时长，并尽量减少绕行。")
-            }
+            Text("路线会优先匹配总时长，并尽量减少绕行。")
         }
     }
 
@@ -706,7 +707,7 @@ struct ContentView: View {
     }
 
     private func deltaDescription(_ seconds: TimeInterval) -> String {
-        guard let target = model.durationMinutes else { return "目标时长未知" }
+        let target = model.durationMinutes
         let minutes = Int(((seconds - Double(target * 60)) / 60).rounded())
         if minutes == 0 { return "符合目标" }
         return minutes > 0 ? "比目标多 \(minutes) 分钟" : "比目标少 \(-minutes) 分钟"
@@ -737,8 +738,8 @@ struct ContentView: View {
     }
 
     private func planExplanation(_ plan: RoutePlan) -> String? {
-        guard plan.match == .direct,
-              let target = model.durationMinutes.map({ TimeInterval($0 * 60) }) else { return nil }
+        guard plan.match == .direct else { return nil }
+        let target = TimeInterval(model.durationMinutes * 60)
         return plan.recommended.durationSeconds > target
             ? "目标时长短于直达耗时，已显示最早预计到达路线。"
             : "没有更接近目标的可用路线，已显示直达路线。"

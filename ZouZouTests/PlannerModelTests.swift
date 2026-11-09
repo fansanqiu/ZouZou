@@ -54,7 +54,7 @@ struct PlannerModelTests {
         #expect(model.errorMessage == "替身路线服务失败")
         #expect(model.activity == .running)
         #expect(model.pace == Pace(activity: .running, value: 6))
-        #expect(model.durationText == "30")
+        #expect(model.durationMinutes == 30)
         #expect(model.selectedPlace == destination)
         #expect(model.isPlanning == false)
     }
@@ -202,6 +202,52 @@ struct PlannerModelTests {
         #expect(model.pace == Pace(activity: .running, value: 6))
     }
 
+    @Test func firstLaunchDefaultsToThirtyMinutesFromTwentyThreeOptions() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+
+        #expect(model.durationMinutes == 30)
+        #expect(TargetDuration.options == [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
+                                           75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240])
+    }
+
+    @Test func restoresChosenDurationAfterRelaunch() {
+        let preferences = isolatedPreferences()
+        makeBareModel(preferences: preferences).chooseDuration(105)
+
+        let relaunched = makeBareModel(preferences: preferences)
+
+        #expect(relaunched.durationMinutes == 105)
+    }
+
+    @Test(arguments: [70, 241, 5])
+    func fallsBackToThirtyMinutesWhenRememberedDurationIsOutOfOptions(stored: Int) {
+        let preferences = isolatedPreferences()
+        preferences.set(stored, forKey: "duration")
+
+        #expect(makeBareModel(preferences: preferences).durationMinutes == 30)
+    }
+
+    @Test func durationOutsideOptionsCannotBeChosen() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+
+        model.chooseDuration(70)
+
+        #expect(model.durationMinutes == 30)
+    }
+
+    @Test func changingDurationClearsBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.createPlan()
+        #expect(model.plan != nil)
+
+        model.chooseDuration(20)
+        #expect(model.plan != nil)
+
+        model.chooseDuration(45)
+        #expect(model.plan == nil)
+    }
+
     // MARK: - Helpers
 
     private func isolatedPreferences() -> UserDefaults {
@@ -239,7 +285,7 @@ struct PlannerModelTests {
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
-        model.durationText = String(durationMinutes)
+        model.chooseDuration(durationMinutes)
         model.choose(place ?? destination)
         return model
     }
