@@ -1,5 +1,7 @@
 # 完成度核查（对照 spec v2）
 
+> 2026-11-10 更新：工单 01、02、05–11 已在 `zouzou-v2` 实现，全量 51 个测试通过。下表的判定是实施前的基线；真机项（3 条）和 issue 04 仍待处理。
+
 核查日期：2026-11-09。代码基线为提交 `53f319a`，现有 17 个测试在 iPhone 17 Pro 模拟器上全部通过。v1 的逐条核查结果见本文件的 git 历史。
 
 判定：
@@ -125,14 +127,14 @@
 
 | issue | 内容 | 状态 |
 |---|---|---|
-| 01 | 架构文档对齐 v2 | ready-for-agent |
-| 02 | 注入接口，并补齐现有行为的测试 | ready-for-agent |
+| 01 | 架构文档对齐 v2 | resolved |
+| 02 | 注入接口，并补齐现有行为的测试 | resolved |
 | 03 | 手动起点绕过开始校验 | wontfix |
 | 04 | 重试入口与连接状态 | needs-info |
-| 05 | 移除收藏 | ready-for-agent |
-| 06 | 移除暂停，显示已运动时长 | ready-for-agent |
-| 07 | 起点只用精确定位，加入权限引导 | ready-for-agent |
-| 08 | 运动方式与配速的默认值和记忆 | ready-for-agent |
-| 09 | 期望总耗时滚轮 | ready-for-agent |
-| 10 | 小偏航引导返回 | ready-for-agent |
-| 11 | 大偏航重算 | ready-for-agent |
+| 05 | 移除收藏 | resolved |
+| 06 | 移除暂停，显示已运动时长 | resolved |
+| 07 | 起点只用精确定位，加入权限引导 | resolved |
+| 08 | 运动方式与配速的默认值和记忆 | resolved |
+| 09 | 期望总耗时滚轮 | resolved |
+| 10 | 小偏航引导返回 | resolved |
+| 11 | 大偏航重算 | resolved |

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 让架构文档与代码和 spec 保持一致
 
@@ -48,3 +48,5 @@ Blocked by: 05, 06, 07, 08, 09, 10, 11
 
 - 2026-11-09：补充 spec v2 带来的架构文档改动。
 - 2026-11-09：/to-tickets 拆分后，本工单在全部实施工单完成后进行，确保文档描述的是最终状态。
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 08：运动方式和配速的默认值与记忆
 
@@ -16,3 +16,5 @@ Status: ready-for-agent
 - [ ] 在接缝 1 上测试：首次默认值；修改后重新构造仍能恢复；切换运动方式时配速正确恢复；非法记忆值回落到默认值
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

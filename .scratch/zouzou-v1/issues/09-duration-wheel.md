@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 09：期望总耗时改为滚轮，加入默认值与记忆
 
@@ -17,3 +17,5 @@ Status: ready-for-agent
 - [ ] 在真机上手动验证滚轮的展开、收起和拨动手感
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

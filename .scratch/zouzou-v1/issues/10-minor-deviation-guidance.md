@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 10：小偏航时引导返回
 
@@ -16,3 +16,5 @@ Status: ready-for-agent
 - [ ] 在接缝 2 上测试：进入引导返回时的播报、不调用重算、30 秒内不重复播报、回到路线后的播报和进度恢复、单次漂移不触发
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

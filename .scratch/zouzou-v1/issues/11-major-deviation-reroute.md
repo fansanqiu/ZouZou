@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 11：大偏航时重算
 
@@ -15,3 +15,5 @@ Status: ready-for-agent
 - [ ] 在接缝 2 上测试：超过 200 米时触发重算；引导返回 2 分钟后触发重算；传入的期望总耗时；剩余目标时长不大于零时的处理与播报；重算间隔；失败后保留原路线并继续引导返回
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

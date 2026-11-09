@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 07：起点只用精确定位，加入权限引导
 
@@ -17,3 +17,5 @@ Status: ready-for-agent
 - [ ] 在真机上手动验证：首次授权弹窗、拒绝后跳转设置、关闭精确位置后的提示
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 06：移除暂停和继续，导航界面显示已运动时长
 
@@ -16,3 +16,5 @@ Status: ready-for-agent
 - [ ] 其余现有测试全部通过
 
 ## Comments
+
+- 2026-11-10：已在集成分支 `zouzou-v2` 实现并合并（/implement-spec），全量 51 个测试通过。
