@@ -1,0 +1,350 @@
+import Foundation
+import Testing
+import CoreLocation
+@testable import ZouZou
+
+struct RoutePlannerTests {
+    @Test func prefersDurationAccuracyInsideTolerance() throws {
+        let direct = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: [], detourRatio: 1)
+        let closerButLonger = RouteCandidate(distanceMeters: 5_500, durationSeconds: 1_920, coordinates: [], detourRatio: 1.1)
+        let plan = try RoutePlanner.select(candidates: [direct, closerButLonger], targetDuration: 2_000)
+        #expect(plan.recommendedRouteID == closerButLonger.id)
+        #expect(plan.match == .matched)
+    }
+
+    @Test func prefersCloserDurationWhenDetourIsRequired() throws {
+        let direct = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: [], detourRatio: 1)
+        let detour = RouteCandidate(distanceMeters: 7_000, durationSeconds: 2_280, coordinates: [], detourRatio: 1.4)
+        let plan = try RoutePlanner.select(candidates: [direct, detour], targetDuration: 2_700)
+        #expect(plan.recommendedRouteID == detour.id)
+        #expect(plan.match == .closest)
+    }
+
+    @Test func prefersTargetDurationOverDetour() throws {
+        let direct = RouteCandidate(distanceMeters: 1_800, durationSeconds: 11 * 60, coordinates: [], detourRatio: 1)
+        let targetRoute = RouteCandidate(distanceMeters: 8_300, durationSeconds: 50 * 60, coordinates: [], detourRatio: 4.61)
+        let plan = try RoutePlanner.select(candidates: [direct, targetRoute], targetDuration: 50 * 60)
+        #expect(plan.recommendedRouteID == targetRoute.id)
+        #expect(plan.match == .matched)
+    }
+
+    @Test func generatesRandomWaypointsInsideConfiguredRange() {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Coordinate(latitude: 0, longitude: 0.01)
+        var random = SeededGenerator(state: 42)
+        let waypoints = RoutePlanner().waypoints(
+            origin: origin,
+            destination: destination,
+            directDistance: 1_200,
+            desiredDistance: 8_300,
+            using: &random
+        )
+        let midpoint = CLLocation(latitude: 0, longitude: 0.005)
+        let straightDistance = CLLocation(latitude: 0, longitude: 0)
+            .distance(from: CLLocation(latitude: 0, longitude: 0.01))
+        let offset = 0.5 * sqrt(8_300 * 8_300 - straightDistance * straightDistance)
+
+        #expect(waypoints.count == 3)
+        #expect(waypoints[0].latitude < 0)
+        #expect(waypoints[1].latitude > 0)
+        for (index, waypoint) in waypoints.enumerated() {
+            let scale = midpoint.distance(from: CLLocation(
+                latitude: waypoint.latitude,
+                longitude: waypoint.longitude
+            )) / offset
+            #expect(scale >= 0.749)
+            #expect(scale <= (index == 2 ? 1.001 : 0.951))
+        }
+    }
+
+    @Test func acceptsMinimumToleranceBoundary() throws {
+        let direct = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_500, coordinates: [])
+        let plan = try RoutePlanner.select(candidates: [direct], targetDuration: 1_800)
+        #expect(plan.recommendedRouteID == direct.id)
+        #expect(plan.match == .matched)
+    }
+
+    @Test func rejectsExcessiveRepeatedSegments() {
+        let direct = RouteCandidate(
+            distanceMeters: 5_000,
+            durationSeconds: 1_800,
+            coordinates: [],
+            repeatedSegmentRatio: 0.06
+        )
+        #expect(throws: AppError.self) {
+            try RoutePlanner.select(candidates: [direct], targetDuration: 1_800)
+        }
+    }
+
+    @Test func decodesPolyline6() throws {
+        let points = try Polyline6.decode("_izlhA~rlgdF_{geC~ywl@_kwzCn`{nI")
+        #expect(points.count == 3)
+        #expect(abs(points[0].latitude - 38.5) < 0.000001)
+        #expect(abs(points[0].longitude + 120.2) < 0.000001)
+    }
+
+    @Test func localizesNavigationManeuvers() {
+        #expect(NavigationStep.localized(
+            type: 10,
+            streetNames: ["Wilhelmstraße"],
+            activity: .running
+        ) == "右转，进入Wilhelmstraße")
+        #expect(NavigationStep.localized(
+            type: 4,
+            streetNames: nil,
+            activity: .cycling
+        ) == "已到达目的地")
+        #expect(NavigationStep.localized(
+            type: 1,
+            streetNames: ["滨江路"],
+            activity: .cycling,
+            isRouteStart: true
+        ) == "开始骑行导航，沿路线前进，进入滨江路")
+    }
+
+    @Test func computesNavigationProgressAndOffRouteDistance() throws {
+        let route = RouteCandidate(
+            distanceMeters: 222,
+            durationSeconds: 120,
+            coordinates: [
+                Coordinate(latitude: 0, longitude: 0),
+                Coordinate(latitude: 0, longitude: 0.001),
+                Coordinate(latitude: 0, longitude: 0.002)
+            ]
+        )
+
+        let position = try #require(NavigationGeometry.position(
+            of: Coordinate(latitude: 0.0001, longitude: 0.0005),
+            on: route,
+            nextStepIndex: 2
+        ))
+
+        #expect(position.shapeIndex <= 1)
+        #expect(position.distanceFromRouteMeters > 10)
+        #expect(position.distanceFromRouteMeters < 12)
+        #expect(position.distanceRemainingMeters > 160)
+        #expect(position.distanceToNextStepMeters == position.distanceRemainingMeters)
+    }
+
+    @Test func buildsFallbackStepsForLegacyFavorite() {
+        let coordinates = (0..<20).map { Coordinate(latitude: 0, longitude: Double($0) * 0.0001) }
+            + (1..<20).map { Coordinate(latitude: -Double($0) * 0.0001, longitude: 0.0019) }
+
+        let steps = NavigationGeometry.fallbackSteps(for: coordinates, activity: .running)
+
+        #expect(steps.first?.shapeIndex == 0)
+        #expect(steps.contains { $0.instruction == "右转" })
+        #expect(steps.last?.instruction == "已到达目的地")
+    }
+
+    @Test func validatesNavigationStartRadius() {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        #expect(NavigationGeometry.canStart(
+            at: Coordinate(latitude: 0.0017, longitude: 0),
+            routeOrigin: origin
+        ))
+        #expect(!NavigationGeometry.canStart(
+            at: Coordinate(latitude: 0.002, longitude: 0),
+            routeOrigin: origin
+        ))
+    }
+
+    @MainActor
+    @Test func reroutesUsingOriginalTargetMinusElapsedTime() async throws {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(
+            id: "destination",
+            name: "终点",
+            subtitle: "",
+            coordinate: Coordinate(latitude: 0, longitude: 0.002)
+        )
+        let original = RouteCandidate(
+            distanceMeters: 222,
+            durationSeconds: 600,
+            coordinates: [origin, destination.coordinate]
+        )
+        let rerouted = RouteCandidate(
+            distanceMeters: 260,
+            durationSeconds: 479,
+            coordinates: [Coordinate(latitude: 0.001, longitude: 0), destination.coordinate]
+        )
+        let recorder = RerouteRecorder()
+        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, targetDuration in
+            await recorder.record(targetDuration)
+            return rerouted
+        }
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: original,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 600
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        controller.pause(now: startedAt.addingTimeInterval(60))
+        controller.resume(now: startedAt.addingTimeInterval(120))
+
+        let offRoute = Coordinate(latitude: 0.001, longitude: 0)
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(180))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(181))
+        await controller.waitForReroute()
+
+        #expect(await recorder.targetDuration == 479)
+        #expect(controller.route == rerouted)
+        #expect(controller.state == .navigating)
+    }
+
+    @MainActor
+    @Test func announcesTwoHundredFiftyAndTurnThresholds() {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(
+            id: "destination",
+            name: "终点",
+            subtitle: "",
+            coordinate: Coordinate(latitude: 0, longitude: 0.003)
+        )
+        let route = RouteCandidate(
+            distanceMeters: 334,
+            durationSeconds: 180,
+            coordinates: [
+                origin,
+                Coordinate(latitude: 0, longitude: 0.001),
+                Coordinate(latitude: 0, longitude: 0.002),
+                destination.coordinate
+            ],
+            navigationSteps: [
+                NavigationStep(shapeIndex: 0, instruction: "开始导航"),
+                NavigationStep(shapeIndex: 2, instruction: "右转"),
+                NavigationStep(shapeIndex: 3, instruction: "已到达目的地")
+            ]
+        )
+        let controller = NavigationController(usesSystemServices: false)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 180
+            ),
+            currentLocation: origin
+        )
+
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0003))
+        #expect(controller.lastSpokenText == "前方 200 米，右转")
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0016))
+        #expect(controller.lastSpokenText == "前方 50 米，右转")
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0019))
+        #expect(controller.lastSpokenText == "右转")
+    }
+
+    @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {
+        let baseCoordinates = coordinates(row: 0)
+        let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)
+        let overlapping = RouteCandidate(
+            distanceMeters: 5_100,
+            durationSeconds: 1_810,
+            coordinates: Array(baseCoordinates.prefix(8)) + Array(coordinates(row: 1).prefix(2))
+        )
+        let distinctA = RouteCandidate(distanceMeters: 5_200, durationSeconds: 1_820, coordinates: coordinates(row: 2))
+        let distinctB = RouteCandidate(distanceMeters: 5_300, durationSeconds: 1_830, coordinates: coordinates(row: 3))
+
+        let plan = try RoutePlanner.select(
+            candidates: [recommended, overlapping, distinctA, distinctB],
+            targetDuration: 1_800
+        )
+
+        #expect(plan.routes.count == 3)
+        #expect(plan.routes.contains(recommended))
+        #expect(plan.routes.contains(distinctA))
+        #expect(plan.routes.contains(distinctB))
+        #expect(!plan.routes.contains(overlapping))
+    }
+
+    @Test func fillsBatchWithBestOverlappingRouteWhenNeeded() throws {
+        let baseCoordinates = coordinates(row: 0)
+        let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)
+        let overlapping = RouteCandidate(distanceMeters: 5_100, durationSeconds: 1_810, coordinates: baseCoordinates)
+
+        let plan = try RoutePlanner.select(candidates: [recommended, overlapping], targetDuration: 1_800)
+
+        #expect(plan.routes == [recommended, overlapping])
+    }
+
+    @Test func excludesRecentRouteSignature() throws {
+        let recent = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: coordinates(row: 0))
+        let fresh = RouteCandidate(distanceMeters: 5_200, durationSeconds: 1_900, coordinates: coordinates(row: 2))
+
+        let plan = try RoutePlanner.select(
+            candidates: [recent, fresh],
+            targetDuration: 1_800,
+            excludingSignatures: [RoutePlanner.routeSignature(for: recent)]
+        )
+
+        #expect(plan.recommendedRouteID == fresh.id)
+        #expect(plan.routes == [fresh])
+    }
+
+    @MainActor
+    @Test func loadsAndDeletesPersistedFavoriteSnapshot() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let file = directory.appending(path: "favorites.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let route = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: coordinates(row: 0))
+        let favorite = FavoriteRoute(
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            route: route,
+            origin: Coordinate(latitude: 31.23, longitude: 121.47),
+            destination: Place(
+                id: "bund",
+                name: "外滩",
+                subtitle: "上海",
+                coordinate: Coordinate(latitude: 31.24, longitude: 121.49)
+            ),
+            activity: .running,
+            pace: Pace(activity: .running, value: 6),
+            targetDurationSeconds: 1_800
+        )
+        try JSONEncoder().encode([favorite]).write(to: file)
+
+        let model = PlannerModel(favoritesURL: file)
+        #expect(model.favorites == [favorite])
+        model.showFavorite(favorite)
+        #expect(model.selectedRoute == route)
+        #expect(model.displayedFavorite?.origin == favorite.origin)
+
+        model.deleteFavorite(favorite)
+        #expect(PlannerModel(favoritesURL: file).favorites.isEmpty)
+    }
+
+    private func coordinates(row: Int) -> [Coordinate] {
+        (0..<10).map { index in
+            Coordinate(latitude: Double(row) * 0.01, longitude: Double(index) * 0.001)
+        }
+    }
+}
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1
+        return state
+    }
+}
+
+private actor RerouteRecorder {
+    private(set) var targetDuration: TimeInterval?
+
+    func record(_ value: TimeInterval) {
+        targetDuration = value
+    }
+}
