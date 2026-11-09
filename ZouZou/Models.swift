@@ -20,6 +20,15 @@ enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
     var costing: String { self == .running ? "pedestrian" : "bicycle" }
 }
 
+/// 期望总耗时（分钟）的滚轮档位。
+enum TargetDuration {
+    /// 首次使用时的期望总耗时。
+    static let initial = 30
+
+    /// 共 23 档：10–60 分钟每 5 分钟一档，60–240 分钟每 15 分钟一档。
+    static let options: [Int] = Array(stride(from: 10, to: 60, by: 5)) + Array(stride(from: 60, through: 240, by: 15))
+}
+
 struct Pace: Codable, Equatable, Sendable {
     let activity: Activity
     let value: Double
