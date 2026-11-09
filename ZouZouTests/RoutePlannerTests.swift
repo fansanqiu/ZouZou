@@ -362,6 +362,79 @@ struct RoutePlannerTests {
         #expect(controller.lastSpokenText == "前方 200 米，右转")
     }
 
+    @MainActor
+    @Test func guidingBackForTwoMinutesTriggersReroute() async {
+        let (controller, counter, startedAt) = makeGuidanceController()
+        let offRoute = Coordinate(latitude: 0.001, longitude: 0.001)
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(10))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(11))
+
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(130))
+        await controller.waitForReroute()
+        #expect(await counter.count == 0)
+        #expect(controller.state == .guidingBack)
+
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(131))
+        await controller.waitForReroute()
+        #expect(await counter.count == 1)
+        #expect(controller.state == .navigating)
+    }
+
+    @MainActor
+    @Test func overdueRerouteRequestsDirectRouteOnlyAndAnnounces() async {
+        let recorder = RerouteRecorder()
+        let (controller, startedAt) = makeRerouteController { targetDuration in
+            await recorder.record(targetDuration)
+        }
+        let farOff = Coordinate(latitude: 0.003, longitude: 0.001)
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(700))
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(701))
+        await controller.waitForReroute()
+
+        // 600 s target already exceeded: 0 asks the rerouter for the direct route only.
+        #expect(await recorder.targetDuration == 0)
+        #expect(controller.state == .navigating)
+        #expect(controller.lastSpokenText == "已超出计划时长，改为最快路线")
+    }
+
+    @MainActor
+    @Test func failedRerouteKeepsOriginalRouteAndKeepsGuidingBack() async {
+        let (controller, startedAt) = makeRerouteController { _ in throw AppError.noRoute }
+        let original = controller.route
+        let farOff = Coordinate(latitude: 0.003, longitude: 0.001)
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(10))
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(11))
+        await controller.waitForReroute()
+
+        #expect(controller.route == original)
+        #expect(controller.state == .guidingBack)
+        #expect(controller.errorMessage?.hasPrefix("路线重算失败") == true)
+        #expect(controller.lastSpokenText == "路线重算失败，请返回原路线")
+    }
+
+    @MainActor
+    @Test func reroutesAtMostEveryThirtySeconds() async {
+        let counter = RerouteCounter()
+        let (controller, startedAt) = makeRerouteController { _ in await counter.increment() }
+        let farOff = Coordinate(latitude: 0.003, longitude: 0.001)
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(10))
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(11))
+        await controller.waitForReroute()
+        #expect(await counter.count == 1)
+
+        // 离新路线也超过 200 米
+        let farOffNewRoute = Coordinate(latitude: 0.007, longitude: 0.004)
+        controller.update(location: farOffNewRoute, now: startedAt.addingTimeInterval(20))
+        controller.update(location: farOffNewRoute, now: startedAt.addingTimeInterval(40))
+        await controller.waitForReroute()
+        #expect(await counter.count == 1)
+        #expect(controller.state == .guidingBack)
+
+        controller.update(location: farOffNewRoute, now: startedAt.addingTimeInterval(41))
+        await controller.waitForReroute()
+        #expect(await counter.count == 2)
+    }
+
     @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {
         let baseCoordinates = coordinates(row: 0)
         let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)
@@ -477,6 +550,42 @@ struct RoutePlannerTests {
             now: startedAt
         )
         return (controller, counter, startedAt)
+    }
+
+    @MainActor
+    private func makeRerouteController(
+        onReroute: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in }
+    ) -> (NavigationController, Date) {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let destination = Place(id: "destination", name: "终点", subtitle: "", coordinate: Coordinate(latitude: 0, longitude: 0.01))
+        let route = RouteCandidate(
+            distanceMeters: 1_113,
+            durationSeconds: 600,
+            coordinates: [origin, Coordinate(latitude: 0, longitude: 0.005), destination.coordinate]
+        )
+        let rerouted = RouteCandidate(
+            distanceMeters: 1_200,
+            durationSeconds: 650,
+            coordinates: [Coordinate(latitude: 0.003, longitude: 0.001), destination.coordinate]
+        )
+        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, targetDuration in
+            try await onReroute(targetDuration)
+            return rerouted
+        }
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: destination,
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 600
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        return (controller, startedAt)
     }
 
     private func coordinates(row: Int) -> [Coordinate] {
