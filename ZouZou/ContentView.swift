@@ -1,13 +1,11 @@
 import SwiftUI
 
 struct ContentView: View {
+    /// 地图选点只用于终点。
     private enum MapSelectionTarget {
-        case origin
         case destination
 
-        var instruction: String {
-            self == .origin ? "点按地图选择起点" : "点按地图选择终点"
-        }
+        var instruction: String { "点按地图选择终点" }
     }
 
     private enum InputField {
@@ -22,7 +20,6 @@ struct ContentView: View {
     @State private var model = PlannerModel()
     @State private var location = LocationService()
     @State private var navigation = NavigationController()
-    @State private var manualOrigin: Coordinate?
     @State private var mapSelectionTarget: MapSelectionTarget?
     @State private var isWideLayout = false
     @AppStorage("publicServiceConsent") private var hasConsent = false
@@ -38,8 +35,9 @@ struct ContentView: View {
     @State private var recenterRequest = 0
     @State private var mapPickCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
 
-    private var origin: Coordinate? { manualOrigin ?? location.coordinate }
+    private var origin: Coordinate? { model.origin }
     private var mapOrigin: Coordinate? {
         navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
     }
@@ -92,6 +90,9 @@ struct ContentView: View {
         } action: { isWideLayout = $0 }
         .task {
             if hasConsent { location.request() } else { showingConsent = true }
+        }
+        .onChange(of: location.state, initial: true) { _, state in
+            model.locationState = state
         }
         .task(id: model.destinationQuery) {
             guard hasConsent else { return }
@@ -439,49 +440,39 @@ struct ContentView: View {
         .animation(motion, value: model.selectedRouteID)
         .animation(motion, value: model.isSearching)
         .animation(motion, value: model.searchResults.map(\.id))
-        .animation(motion, value: manualOrigin)
+        .animation(motion, value: model.locationPrompt)
     }
 
     private var originSection: some View {
         Section("起点") {
-            Label(manualOrigin == nil ? originLabel : "地图选点", systemImage: manualOrigin == nil ? "location.fill" : "mappin.and.ellipse")
-                .foregroundStyle(origin == nil ? .secondary : .primary)
-                .contentTransition(.symbolEffect(.replace))
-
-            Button {
-                focusedField = nil
-                mapSelectionTarget = .origin
-            } label: {
-                Label("在地图上选择", systemImage: "map")
-            }
-
-            if manualOrigin != nil {
-                Button {
-                    manualOrigin = nil
-                    mapSelectionTarget = nil
-                    model.clearPlan()
-                    location.request()
-                } label: {
-                    Label("改用当前位置", systemImage: "location")
+            if let prompt = model.locationPrompt {
+                Label(prompt, systemImage: "location.slash")
+                    .foregroundStyle(.secondary)
+                if model.offersLocationSettings {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Label("前往设置", systemImage: "gear")
+                    }
                 }
+            } else {
+                Label(origin == nil ? "正在获取当前位置" : "当前位置", systemImage: "location.fill")
+                    .foregroundStyle(origin == nil ? .secondary : .primary)
             }
         }
-    }
-
-    private var originLabel: String {
-        if location.isDenied { return "定位不可用，可在地图上选择" }
-        return location.coordinate == nil ? "正在获取当前位置" : "当前位置"
     }
 
     private var activitySection: some View {
         Section("运动方式") {
             Picker("运动方式", selection: Binding(
                 get: { model.activity },
-                set: { if let activity = $0 { model.chooseActivity(activity) } }
+                set: { model.chooseActivity($0) }
             )) {
                 ForEach(Activity.allCases) { activity in
                     Label(activity.title, systemImage: activity.symbol)
-                        .tag(Optional(activity))
+                        .tag(activity)
                 }
             }
             .pickerStyle(.segmented)
@@ -503,16 +494,13 @@ struct ContentView: View {
                 }
             }
 
-            if let activity = model.activity {
-                Menu {
-                    ForEach(paces(for: activity), id: \.value) { pace in
-                        Button(pace.label) { model.choosePace(pace) }
-                    }
-                } label: {
-                    LabeledContent("配速或速度") {
-                        Text(model.pace?.label ?? "请选择")
-                            .foregroundStyle(model.pace == nil ? .secondary : .primary)
-                    }
+            Menu {
+                ForEach(Pace.options(for: model.activity), id: \.value) { pace in
+                    Button(pace.label) { model.choosePace(pace) }
+                }
+            } label: {
+                LabeledContent("配速或速度") {
+                    Text(model.pace.label)
                 }
             }
         } header: {
@@ -612,7 +600,7 @@ struct ContentView: View {
             }
 
             Button {
-                Task { await model.createPlan(from: origin, refreshing: true) }
+                Task { await model.createPlan(refreshing: true) }
             } label: {
                 Label(model.isPlanning ? "正在更换路线" : "换一批路线", systemImage: "arrow.clockwise")
                     .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
@@ -657,7 +645,7 @@ struct ContentView: View {
             } else {
                 Button {
                     focusedField = nil
-                    Task { await model.createPlan(from: origin) }
+                    Task { await model.createPlan() }
                 } label: {
                     HStack {
                         if model.isPlanning { ProgressView() }
@@ -668,7 +656,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.accentColor)
-                .disabled(!model.canPlan || origin == nil)
+                .disabled(!model.canPlan)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -691,9 +679,6 @@ struct ContentView: View {
 
     private func selectCoordinate(_ coordinate: Coordinate) {
         switch mapSelectionTarget {
-        case .origin:
-            manualOrigin = coordinate
-            model.clearPlan()
         case .destination:
             model.choose(Place(
                 id: "map-\(coordinate.latitude)-\(coordinate.longitude)",
@@ -715,15 +700,6 @@ struct ContentView: View {
     }
 
     // MARK: - Formatting
-
-    private func paces(for activity: Activity) -> [Pace] {
-        switch activity {
-        case .running:
-            return stride(from: 4.0, through: 10.0, by: 0.25).map { Pace(activity: activity, value: $0) }
-        case .cycling:
-            return stride(from: 10.0, through: 35.0, by: 1.0).map { Pace(activity: activity, value: $0) }
-        }
-    }
 
     private func duration(_ seconds: TimeInterval) -> String {
         "\(Int((seconds / 60).rounded())) 分钟"

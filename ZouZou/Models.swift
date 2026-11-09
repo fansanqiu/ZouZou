@@ -24,6 +24,21 @@ struct Pace: Codable, Equatable, Sendable {
     let activity: Activity
     let value: Double
 
+    /// 首次使用时的配速：跑步 6:00 分/公里，骑行 18 公里/小时。
+    static func initial(for activity: Activity) -> Pace {
+        Pace(activity: activity, value: activity == .running ? 6 : 18)
+    }
+
+    /// 可选配速：跑步 4:00–10:00 分/公里，步长 15 秒；骑行 10–35 公里/小时，步长 1。
+    static func options(for activity: Activity) -> [Pace] {
+        switch activity {
+        case .running:
+            return stride(from: 4.0, through: 10.0, by: 0.25).map { Pace(activity: activity, value: $0) }
+        case .cycling:
+            return stride(from: 10.0, through: 35.0, by: 1.0).map { Pace(activity: activity, value: $0) }
+        }
+    }
+
     func duration(for distanceMeters: Double) -> TimeInterval {
         switch activity {
         case .running:
