@@ -106,6 +106,60 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    @Test func stoppingNavigationKeepsBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.createPlan()
+        let routeIDs = model.plan?.routes.map(\.id)
+        let navigation = NavigationController(usesSystemServices: false)
+        navigation.start(context: model.navigationContext!, currentLocation: origin)
+        #expect(navigation.state == .navigating)
+
+        navigation.stop()
+
+        #expect(model.plan?.routes.map(\.id) == routeIDs)
+        #expect(model.navigationContext != nil)
+    }
+
+    @Test func planningWithoutDestinationAsksForDestination() async {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.createPlan()
+
+        #expect(model.plan == nil)
+        #expect(model.errorMessage == "请先选择终点。")
+    }
+
+    @Test(arguments: [
+        (LocationState.notDetermined, "等待定位授权"),
+        (.precise(nil), "正在获取当前位置"),
+        (.precise(Coordinate(latitude: 0, longitude: 0)), "当前位置"),
+    ])
+    func originRowDescribesLocationProgress(state: LocationState, text: String) {
+        let model = makeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
+        #expect(model.originStatus == text)
+    }
+
+    @Test func searchUsesModelsOwnOrigin() async {
+        let search = RecordingPlaceSearch()
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: search,
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.destinationQuery = "公园"
+
+        await model.search()
+
+        #expect(search.lastNear == origin)
+    }
+
     @Test(arguments: [
         (LocationState.notDetermined, nil as String?, false),
         (.denied, "需要定位权限才能规划路线", true),
@@ -259,10 +313,7 @@ struct PlannerModelTests {
         PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
-            preferences: preferences,
-            legacyFavoritesURL: FileManager.default.temporaryDirectory
-                .appending(path: UUID().uuidString)
-                .appending(path: "favorites.json")
+            preferences: preferences
         )
     }
 
@@ -278,10 +329,7 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: routes),
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
-            locationState: locationState ?? .precise(origin),
-            legacyFavoritesURL: FileManager.default.temporaryDirectory
-                .appending(path: UUID().uuidString)
-                .appending(path: "favorites.json")
+            locationState: locationState ?? .precise(origin)
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
@@ -335,5 +383,16 @@ private struct StubPlaceSearch: PlaceSearching {
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         places
+    }
+}
+
+private final class RecordingPlaceSearch: PlaceSearching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var near: Coordinate?
+    var lastNear: Coordinate? { lock.withLock { near } }
+
+    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
+        lock.withLock { near = coordinate }
+        return []
     }
 }

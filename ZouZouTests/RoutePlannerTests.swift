@@ -435,6 +435,53 @@ struct RoutePlannerTests {
         #expect(await counter.count == 2)
     }
 
+    @MainActor
+    @Test func restartingDuringRerouteStillReroutesLaterMajorDeviation() async {
+        let counter = RerouteCounter()
+        let (controller, startedAt) = makeRerouteController { _ in
+            await counter.increment()
+            if await counter.count == 1 { try await Task.sleep(for: .milliseconds(200)) }
+        }
+        let context = NavigationContext(
+            route: controller.route!,
+            origin: controller.origin!,
+            destination: controller.destination!,
+            activity: .running,
+            pace: Pace(activity: .running, value: 6),
+            targetDurationSeconds: 600
+        )
+        let farOff = Coordinate(latitude: 0.003, longitude: 0.001)
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(10))
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(11))
+        #expect(controller.state == .rerouting)
+
+        controller.start(context: context, currentLocation: context.origin, now: startedAt.addingTimeInterval(12))
+        await controller.waitForReroute()
+        #expect(controller.state == .navigating)
+        #expect(controller.route == context.route)
+
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(50))
+        controller.update(location: farOff, now: startedAt.addingTimeInterval(51))
+        await controller.waitForReroute()
+        #expect(await counter.count == 2)
+        #expect(controller.state == .navigating)
+        #expect(controller.route != context.route)
+    }
+
+    @MainActor
+    @Test func arrivingWithinTwentyFiveMetersStopsFurtherPrompts() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0099), now: startedAt.addingTimeInterval(300))
+        #expect(controller.state == .arrived)
+        #expect(controller.lastSpokenText == "已到达目的地")
+
+        controller.update(location: Coordinate(latitude: 0.003, longitude: 0.005), now: startedAt.addingTimeInterval(310))
+        controller.update(location: Coordinate(latitude: 0.003, longitude: 0.005), now: startedAt.addingTimeInterval(311))
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0035), now: startedAt.addingTimeInterval(312))
+        #expect(controller.state == .arrived)
+        #expect(controller.lastSpokenText == "已到达目的地")
+    }
+
     @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {
         let baseCoordinates = coordinates(row: 0)
         let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)
@@ -490,21 +537,19 @@ struct RoutePlannerTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("[]".utf8).write(to: file)
 
-        let model = PlannerModel(legacyFavoritesURL: file)
+        LegacyFavorites.remove(at: file)
 
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(model.errorMessage == nil)
     }
 
-    @MainActor
     @Test func launchesWithoutErrorWhenNoLegacyFavoritesFile() {
         let file = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString)
             .appending(path: "favorites.json")
 
-        let model = PlannerModel(legacyFavoritesURL: file)
+        LegacyFavorites.remove(at: file)
 
-        #expect(model.errorMessage == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @MainActor
