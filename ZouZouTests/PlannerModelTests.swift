@@ -1,0 +1,179 @@
+import Foundation
+import Testing
+@testable import ZouZou
+
+/// 接缝 1：规划页面状态。注入路线提供者替身、地点搜索替身、独立偏好存储和定位状态，像用户一样操作。
+@MainActor
+struct PlannerModelTests {
+    private let origin = Coordinate(latitude: 0, longitude: 0)
+    private let destination = Place(
+        id: "dest",
+        name: "终点",
+        subtitle: "",
+        coordinate: Coordinate(latitude: 0, longitude: 0.01)
+    )
+
+    @Test func returnsOnlyDirectRouteWhenTargetIsShorterThanDirect() async {
+        // 跑步 6 分/公里，直达 5 公里 = 30 分钟，期望 20 分钟。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+
+        await model.createPlan(from: origin)
+
+        #expect(routes.detourRequestCount == 0)
+        #expect(model.plan?.routes.count == 1)
+        #expect(model.plan?.recommended.distanceMeters == 5_000)
+        #expect(model.plan?.match == .direct)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func keepsSuccessfulDetoursWhenOneWaypointRequestFails() async {
+        // 直达 1 公里 = 6 分钟，期望 30 分钟，需要绕行。
+        let routes = StubRouteProvider(
+            direct: .success(route(row: 0, meters: 1_000)),
+            detours: [.success(route(row: 1, meters: 5_000)), .failure(StubError()), .success(route(row: 2, meters: 5_200))]
+        )
+        let model = makeModel(routes: routes)
+
+        await model.createPlan(from: origin)
+
+        let distances = Set(model.plan?.routes.map(\.distanceMeters) ?? [])
+        #expect(distances.isSuperset(of: [5_000, 5_200]))
+        #expect(model.plan?.recommended.distanceMeters == 5_000)
+        #expect(model.plan?.match == .matched)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func showsErrorAndKeepsInputsWhenDirectRequestFails() async {
+        let routes = StubRouteProvider(direct: .failure(StubError()))
+        let model = makeModel(routes: routes)
+
+        await model.createPlan(from: origin)
+
+        #expect(model.plan == nil)
+        #expect(model.errorMessage == "替身路线服务失败")
+        #expect(model.activity == .running)
+        #expect(model.pace == Pace(activity: .running, value: 6))
+        #expect(model.durationText == "30")
+        #expect(model.selectedPlace == destination)
+        #expect(model.isPlanning == false)
+    }
+
+    @Test func refreshExcludesRoutesFromPreviousBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
+        let model = makeModel(routes: routes)
+        await model.createPlan(from: origin)
+        #expect(model.plan?.recommended.coordinates == route(row: 1, meters: 5_000).coordinates)
+
+        // 同一条最佳路线再次返回，另一条稍差；换一批时应推荐稍差的那条。
+        routes.queueDetours([.success(route(row: 1, meters: 5_000)), .success(route(row: 9, meters: 5_500))])
+        await model.createPlan(from: origin, refreshing: true)
+
+        #expect(model.plan?.recommended.coordinates == route(row: 9, meters: 5_500).coordinates)
+    }
+
+    @Test func refreshStopsExcludingOldestSignatureAfterTenNewer() async {
+        // 第一批签名：最佳路线 + 直达 = 2。之后每次换一批，直达被排除，只新增两条绕行签名。
+        let best = route(row: 1, meters: 5_000)
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(best)])
+        let model = makeModel(routes: routes)
+        await model.createPlan(from: origin)
+
+        // 4 次换一批后共 10 条签名，最佳路线仍被排除。
+        for batch in 0..<4 {
+            routes.queueDetours([.success(route(row: 10 + batch * 2, meters: 5_100)), .success(route(row: 11 + batch * 2, meters: 5_100))])
+            await model.createPlan(from: origin, refreshing: true)
+        }
+        // 第 5 次：最佳路线仍被排除，批次只有新路线，签名增至 11 条，最早的最佳路线滚出窗口。
+        routes.queueDetours([.success(best), .success(route(row: 30, meters: 5_500))])
+        await model.createPlan(from: origin, refreshing: true)
+        #expect(model.plan?.recommended.coordinates == route(row: 30, meters: 5_500).coordinates)
+
+        // 第 6 次：最佳路线不再被排除，重新成为推荐。
+        routes.queueDetours([.success(best), .success(route(row: 31, meters: 5_500))])
+        await model.createPlan(from: origin, refreshing: true)
+        #expect(model.plan?.recommended.coordinates == best.coordinates)
+    }
+
+    @Test func changingDestinationClearsBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.createPlan(from: origin)
+        #expect(model.plan != nil)
+
+        model.choose(Place(id: "other", name: "另一个终点", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
+
+        #expect(model.plan == nil)
+    }
+
+    // MARK: - Helpers
+
+    private func makeModel(
+        routes: StubRouteProvider,
+        durationMinutes: Int = 30,
+        place: Place? = nil
+    ) -> PlannerModel {
+        let suite = "PlannerModelTests.\(UUID().uuidString)"
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: routes),
+            placeSearch: StubPlaceSearch(),
+            preferences: UserDefaults(suiteName: suite)!,
+            locationState: .precise(origin),
+            legacyFavoritesURL: FileManager.default.temporaryDirectory
+                .appending(path: UUID().uuidString)
+                .appending(path: "favorites.json")
+        )
+        model.chooseActivity(.running)
+        model.choosePace(Pace(activity: .running, value: 6))
+        model.durationText = String(durationMinutes)
+        model.choose(place ?? destination)
+        return model
+    }
+
+    /// 每行一条互不重合的路线几何：纬度按行区分，经度均匀递增。
+    private func route(row: Int, meters: Double) -> RawRoute {
+        RawRoute(
+            distanceMeters: meters,
+            coordinates: (0..<10).map { Coordinate(latitude: Double(row) * 0.01, longitude: Double($0) * 0.001) },
+            navigationSteps: []
+        )
+    }
+}
+
+private struct StubError: LocalizedError {
+    var errorDescription: String? { "替身路线服务失败" }
+}
+
+/// 用"是否带中间点"区分直达请求和绕行请求。绕行请求按到达顺序依次取预设结果，用完后报错。
+private final class StubRouteProvider: RouteProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    var direct: Result<RawRoute, Error>
+    private var detours: [Result<RawRoute, Error>]
+    private(set) var detourRequestCount = 0
+
+    init(direct: Result<RawRoute, Error>, detours: [Result<RawRoute, Error>] = []) {
+        self.direct = direct
+        self.detours = detours
+    }
+
+    func queueDetours(_ results: [Result<RawRoute, Error>]) {
+        lock.withLock { detours.append(contentsOf: results) }
+    }
+
+    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute {
+        let result: Result<RawRoute, Error> = lock.withLock {
+            guard via != nil else { return direct }
+            detourRequestCount += 1
+            return detours.isEmpty ? .failure(StubError()) : detours.removeFirst()
+        }
+        return try result.get()
+    }
+}
+
+private struct StubPlaceSearch: PlaceSearching {
+    var places: [Place] = []
+
+    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
+        places
+    }
+}

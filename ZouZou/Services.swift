@@ -57,7 +57,32 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 }
 
-struct PhotonService: Sendable {
+/// 路线提供者：输入起点、终点、可选中间点和运动方式，返回一条原始路线。
+protocol RouteProvider: Sendable {
+    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute
+}
+
+extension RouteProvider {
+    func route(from origin: Coordinate, to destination: Coordinate, activity: Activity) async throws -> RawRoute {
+        try await route(from: origin, to: destination, via: nil, activity: activity)
+    }
+}
+
+/// 地点搜索：输入查询文本和可选的附近坐标，返回地点列表。
+protocol PlaceSearching: Sendable {
+    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place]
+}
+
+/// 定位状态：规划页面状态的输入。模糊位置和精确位置附带当前坐标（可能暂时为空）。
+enum LocationState: Equatable, Sendable {
+    case notDetermined
+    case denied
+    case restricted
+    case approximate(Coordinate?)
+    case precise(Coordinate?)
+}
+
+struct PhotonService: PlaceSearching {
     private let endpoint = URL(string: "https://photon.komoot.io/api/")!
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
@@ -122,10 +147,10 @@ private struct PhotonResponse: Decodable {
     }
 }
 
-struct ValhallaService: Sendable {
+struct ValhallaService: RouteProvider {
     private let endpoint = URL(string: "https://valhalla1.openstreetmap.de/route")!
 
-    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate? = nil, activity: Activity) async throws -> RawRoute {
+    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute {
         var locations = [origin]
         if let via { locations.append(via) }
         locations.append(destination)

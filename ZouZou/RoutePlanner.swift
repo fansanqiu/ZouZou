@@ -7,7 +7,11 @@ struct RoutePlanner: Sendable {
     static let maximumRepeatedSegmentRatio = 0.05
     static let maximumGeometryOverlap = 0.70
 
-    let routing = ValhallaService()
+    let routing: any RouteProvider
+
+    init(routing: any RouteProvider = ValhallaService()) {
+        self.routing = routing
+    }
 
     func plan(
         origin: Coordinate,
