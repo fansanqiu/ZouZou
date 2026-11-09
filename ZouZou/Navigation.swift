@@ -6,6 +6,8 @@ import Observation
 enum NavigationState: Equatable, Sendable {
     case idle
     case navigating
+    /// 引导返回：小偏航时提示返回原路线，暂停转向播报，不重新规划。
+    case guidingBack
     case rerouting
     case arrived
 }
@@ -20,6 +22,7 @@ struct NavigationPosition: Equatable, Sendable {
 enum NavigationGeometry {
     static let maximumStartDistance: Double = 200
     static let offRouteDistance: Double = 60
+    static let majorDeviationDistance: Double = 200
 
     static func canStart(at location: Coordinate, routeOrigin: Coordinate) -> Bool {
         distance(from: location, to: routeOrigin) <= maximumStartDistance
@@ -106,6 +109,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private(set) var currentInstruction = ""
     private(set) var distanceToNextStep: Double?
     private(set) var distanceRemaining: Double = 0
+    /// 当前定位离路线的距离；只在引导返回时用于界面展示。
+    private(set) var distanceFromRoute: Double?
     private(set) var lastSpokenText = ""
     var errorMessage: String?
 
@@ -122,6 +127,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var nextStepIndex = 0
     @ObservationIgnored private var promptLevel = 0
     @ObservationIgnored private var offRouteUpdates = 0
+    @ObservationIgnored private var majorDeviationUpdates = 0
+    @ObservationIgnored private var onRouteUpdates = 0
+    @ObservationIgnored private var lastGuidanceAt: Date?
     @ObservationIgnored private var lastRerouteAt: Date?
     @ObservationIgnored private var rerouteTask: Task<Void, Never>?
 
@@ -148,7 +156,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     var isActive: Bool { state != .idle }
-    var isMoving: Bool { state == .navigating || state == .rerouting }
+    var isMoving: Bool { state == .navigating || state == .guidingBack || state == .rerouting }
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
@@ -175,7 +183,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
-        offRouteUpdates = 0
+        resetDeviation()
         distanceRemaining = context.route.distanceMeters
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
         state = .navigating
@@ -204,6 +212,15 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         currentInstruction = ""
         distanceToNextStep = nil
         distanceRemaining = 0
+        resetDeviation()
+    }
+
+    private func resetDeviation() {
+        offRouteUpdates = 0
+        majorDeviationUpdates = 0
+        onRouteUpdates = 0
+        lastGuidanceAt = nil
+        distanceFromRoute = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -220,7 +237,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     func update(location: Coordinate, now: Date = .now) {
-        guard state == .navigating, let route else { return }
+        guard state == .navigating || state == .guidingBack, let route else { return }
         let nextShapeIndex = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].shapeIndex : nil
         guard let position = NavigationGeometry.position(
             of: location,
@@ -229,7 +246,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             nextStepIndex: nextShapeIndex
         ) else { return }
 
-        progressShapeIndex = max(progressShapeIndex, position.shapeIndex)
+        let offset = position.distanceFromRouteMeters
+        distanceFromRoute = offset
+        if offset <= NavigationGeometry.offRouteDistance {
+            progressShapeIndex = max(progressShapeIndex, position.shapeIndex)
+        }
         distanceRemaining = position.distanceRemainingMeters
         distanceToNextStep = position.distanceToNextStepMeters
 
@@ -240,16 +261,39 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             return
         }
 
-        if position.distanceFromRouteMeters > NavigationGeometry.offRouteDistance {
+        if offset > NavigationGeometry.offRouteDistance {
             offRouteUpdates += 1
-            if offRouteUpdates >= 2,
+            onRouteUpdates = 0
+            majorDeviationUpdates = offset > NavigationGeometry.majorDeviationDistance ? majorDeviationUpdates + 1 : 0
+            // ponytail: transitional >200 m reroute kept until ticket 11 replaces it.
+            if majorDeviationUpdates >= 2,
                lastRerouteAt.map({ now.timeIntervalSince($0) >= 30 }) ?? true {
                 reroute(from: location, now: now)
+            } else if offRouteUpdates >= 2, majorDeviationUpdates == 0 {
+                guideBack(distance: offset, now: now)
             }
             return
         }
         offRouteUpdates = 0
+        majorDeviationUpdates = 0
+        if state == .guidingBack {
+            onRouteUpdates += 1
+            guard onRouteUpdates >= 2 else { return }
+            state = .navigating
+            onRouteUpdates = 0
+            lastGuidanceAt = nil
+            speak("已回到路线")
+            return
+        }
         updatePrompt(distance: position.distanceToNextStepMeters)
+    }
+
+    private func guideBack(distance: Double, now: Date) {
+        state = .guidingBack
+        if let lastGuidanceAt, now.timeIntervalSince(lastGuidanceAt) < 30 { return }
+        lastGuidanceAt = now
+        let meters = Int((distance / 10).rounded()) * 10
+        speak("已偏离路线，请返回，约 \(meters) 米")
     }
 
     private func updatePrompt(distance: Double?) {
@@ -287,7 +331,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             } catch {
                 guard state == .rerouting else { return }
                 state = .navigating
-                offRouteUpdates = 0
+                resetDeviation()
                 errorMessage = "路线重算失败：\(error.localizedDescription)"
                 speak("路线重算失败，请返回原路线")
             }
@@ -302,7 +346,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
-        offRouteUpdates = 0
+        resetDeviation()
         distanceRemaining = newRoute.distanceMeters
         distanceToNextStep = nil
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
