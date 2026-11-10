@@ -102,6 +102,30 @@ struct PlannerModelTests {
         #expect(model.plan?.recommended.coordinates == best.coordinates)
     }
 
+    @Test func retryAfterFailureDoesNotExcludePreviousBatchSignatures() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
+        let model = makeModel(routes: routes)
+        await model.planning?.value
+        #expect(model.plan?.recommended.coordinates == route(row: 1, meters: 5_000).coordinates)
+
+        // 改期望总耗时后规划失败：批次清空，显示错误。
+        routes.direct = .failure(StubError())
+        model.chooseDuration(45)
+        await model.planning?.value
+        #expect(model.plan == nil)
+        #expect(model.errorMessage != nil)
+
+        // 重试：相同参数的普通规划，上一批的路线不被避开，仍可成为推荐。
+        routes.direct = .success(route(row: 0, meters: 1_000))
+        routes.queueDetours([.success(route(row: 1, meters: 7_500)), .success(route(row: 9, meters: 8_000))])
+        model.retry()
+        await model.planning?.value
+
+        #expect(model.errorMessage == nil)
+        #expect(model.durationMinutes == 45)
+        #expect(model.plan?.recommended.coordinates == route(row: 1, meters: 7_500).coordinates)
+    }
+
     @Test func changingDestinationClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)

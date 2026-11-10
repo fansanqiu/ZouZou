@@ -179,6 +179,11 @@ final class PlannerModel {
         startPlanning(changingBatch: true)
     }
 
+    /// 规划失败后重试：用相同参数做一次普通规划，不避开最近的路线签名。
+    func retry() {
+        startPlanning()
+    }
+
     /// 参数变化：清空旧批次；在路线页时取消旧规划并再次规划。
     private func parametersChanged() {
         if page == .route {

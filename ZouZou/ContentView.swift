@@ -537,7 +537,7 @@ struct ContentView: View {
             Section {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
-                Button("重试", systemImage: "arrow.clockwise") { model.changeBatch() }
+                Button("重试", systemImage: "arrow.clockwise") { model.retry() }
             }
         }
     }
