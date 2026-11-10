@@ -18,7 +18,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
 
-        await model.createPlan()
+        await model.planning?.value
 
         #expect(routes.detourRequestCount == 0)
         #expect(model.plan?.routes.count == 1)
@@ -35,7 +35,7 @@ struct PlannerModelTests {
         )
         let model = makeModel(routes: routes)
 
-        await model.createPlan()
+        await model.planning?.value
 
         let distances = Set(model.plan?.routes.map(\.distanceMeters) ?? [])
         #expect(distances.isSuperset(of: [5_000, 5_200]))
@@ -48,7 +48,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .failure(StubError()))
         let model = makeModel(routes: routes)
 
-        await model.createPlan()
+        await model.planning?.value
 
         #expect(model.plan == nil)
         #expect(model.errorMessage == "替身路线服务失败")
@@ -62,12 +62,13 @@ struct PlannerModelTests {
     @Test func refreshExcludesRoutesFromPreviousBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
         let model = makeModel(routes: routes)
-        await model.createPlan()
+        await model.planning?.value
         #expect(model.plan?.recommended.coordinates == route(row: 1, meters: 5_000).coordinates)
 
         // 同一条最佳路线再次返回，另一条稍差；换一批时应推荐稍差的那条。
         routes.queueDetours([.success(route(row: 1, meters: 5_000)), .success(route(row: 9, meters: 5_500))])
-        await model.createPlan(refreshing: true)
+        model.refresh()
+        await model.planning?.value
 
         #expect(model.plan?.recommended.coordinates == route(row: 9, meters: 5_500).coordinates)
     }
@@ -77,28 +78,31 @@ struct PlannerModelTests {
         let best = route(row: 1, meters: 5_000)
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(best)])
         let model = makeModel(routes: routes)
-        await model.createPlan()
+        await model.planning?.value
 
         // 4 次换一批后共 10 条签名，最佳路线仍被排除。
         for batch in 0..<4 {
             routes.queueDetours([.success(route(row: 10 + batch * 2, meters: 5_100)), .success(route(row: 11 + batch * 2, meters: 5_100))])
-            await model.createPlan(refreshing: true)
+            model.refresh()
+            await model.planning?.value
         }
         // 第 5 次：最佳路线仍被排除，批次只有新路线，签名增至 11 条，最早的最佳路线滚出窗口。
         routes.queueDetours([.success(best), .success(route(row: 30, meters: 5_500))])
-        await model.createPlan(refreshing: true)
+        model.refresh()
+        await model.planning?.value
         #expect(model.plan?.recommended.coordinates == route(row: 30, meters: 5_500).coordinates)
 
         // 第 6 次：最佳路线不再被排除，重新成为推荐。
         routes.queueDetours([.success(best), .success(route(row: 31, meters: 5_500))])
-        await model.createPlan(refreshing: true)
+        model.refresh()
+        await model.planning?.value
         #expect(model.plan?.recommended.coordinates == best.coordinates)
     }
 
     @Test func changingDestinationClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan()
+        await model.planning?.value
         #expect(model.plan != nil)
 
         model.choose(Place(id: "other", name: "另一个终点", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
@@ -109,7 +113,7 @@ struct PlannerModelTests {
     @Test func stoppingNavigationKeepsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan()
+        await model.planning?.value
         let routeIDs = model.plan?.routes.map(\.id)
         let navigation = NavigationController(usesSystemServices: false)
         navigation.start(context: model.navigationContext!, currentLocation: origin)
@@ -117,22 +121,9 @@ struct PlannerModelTests {
 
         navigation.stop()
 
+        #expect(model.page == .route)
         #expect(model.plan?.routes.map(\.id) == routeIDs)
         #expect(model.navigationContext != nil)
-    }
-
-    @Test func planningWithoutDestinationAsksForDestination() async {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))),
-            placeSearch: StubPlaceSearch(),
-            preferences: isolatedPreferences(),
-            locationState: .precise(origin)
-        )
-
-        await model.createPlan()
-
-        #expect(model.plan == nil)
-        #expect(model.errorMessage == "请先选择终点。")
     }
 
     @Test(arguments: [
@@ -170,30 +161,33 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: state)
 
-        #expect(model.canPlan == false)
+        #expect(model.page == .picker)
         #expect(model.locationPrompt == prompt)
         #expect(model.offersLocationSettings == offersSettings)
-        await model.createPlan()
+        await model.planning?.value
         #expect(model.plan == nil)
     }
 
-    @Test func canPlanFromPreciseLocationOnly() async {
+    @Test func routePagePlansOnceCurrentLocationArrives() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: .precise(nil))
-        #expect(model.canPlan == false)
+        #expect(model.page == .route)
         #expect(model.locationPrompt == nil)
         #expect(model.offersLocationSettings == false)
+        await model.planning?.value
+        #expect(model.plan == nil)
+        #expect(model.errorMessage == nil)
 
         model.locationState = .precise(origin)
-        #expect(model.canPlan == true)
-        await model.createPlan()
+        await model.planning?.value
+
         #expect(model.plan != nil)
     }
 
     @Test func locationStateChangeClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan()
+        await model.planning?.value
 
         // 精确位置下坐标更新不算状态变化，批次保留。
         model.locationState = .precise(Coordinate(latitude: 0.0001, longitude: 0))
@@ -201,7 +195,6 @@ struct PlannerModelTests {
 
         model.locationState = .approximate(origin)
         #expect(model.plan == nil)
-        #expect(model.canPlan == false)
     }
 
     // MARK: - 默认值与记忆
@@ -292,7 +285,7 @@ struct PlannerModelTests {
     @Test func changingDurationClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan()
+        await model.planning?.value
         #expect(model.plan != nil)
 
         model.chooseDuration(20)
@@ -343,7 +336,7 @@ struct PlannerModelTests {
     @Test func choosingDestinationKeepsSearchQueryAndClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.createPlan()
+        await model.planning?.value
         model.destinationQuery = "星巴克"
 
         model.choose(Place(id: "other", name: "星巴克", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
@@ -365,6 +358,74 @@ struct PlannerModelTests {
         #expect(model.isPlanning == false)
     }
 
+    @Test func changingParametersOnRoutePageReplans() async {
+        // 跑步 6 分/公里：5 公里直达 30 分钟，期望 20 分钟只有直达。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.planning?.value
+        #expect(model.plan?.recommended.durationSeconds.rounded() == 1_800)
+
+        // 改为 7.5 分/公里：37.5 分钟。
+        model.choosePace(Pace(activity: .running, value: 7.5))
+        #expect(model.plan == nil)
+        #expect(model.isPlanning)
+        await model.planning?.value
+        #expect(model.plan?.recommended.durationSeconds.rounded() == 2_250)
+
+        // 改为骑行 18 公里/小时：5 公里 1000 秒。
+        model.chooseActivity(.cycling)
+        await model.planning?.value
+        #expect(model.plan?.recommended.durationSeconds.rounded() == 1_000)
+
+        model.chooseDuration(10)
+        #expect(model.plan == nil)
+        await model.planning?.value
+        #expect(model.plan != nil)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func slowStaleResultIsDiscardedWhenNewerPlanFinishesFirst() async {
+        // 跑步请求慢且不理会取消，骑行请求立即返回。
+        let routes = ActivityRouteProvider(slow: .running, meters: [.running: 5_000, .cycling: 10_000])
+        let model = makeModel(provider: routes, durationMinutes: 20)
+        let stale = model.planning
+
+        model.chooseActivity(.cycling)
+        await model.planning?.value
+        #expect(model.plan?.recommended.distanceMeters == 10_000)
+
+        await stale?.value
+        #expect(model.plan?.recommended.distanceMeters == 10_000)
+        #expect(model.isPlanning == false)
+    }
+
+    @Test func closingRoutePageCancelsPlanning() async {
+        let routes = ActivityRouteProvider(slow: .running, meters: [.running: 5_000])
+        let model = makeModel(provider: routes, durationMinutes: 20)
+        let pending = model.planning
+        #expect(model.isPlanning)
+
+        model.closeRoutePage()
+        await pending?.value
+
+        #expect(model.page == .picker)
+        #expect(model.plan == nil)
+        #expect(model.isPlanning == false)
+    }
+
+    @Test func departureRequiresBeingNearRouteStart() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.planning?.value
+        let candidate = try! #require(model.plan?.recommended)
+        #expect(model.departureUnavailableReason(for: candidate) == nil)
+        #expect(model.navigationContext(for: candidate)?.route == candidate)
+
+        // 向北约 330 米。
+        model.locationState = .precise(Coordinate(latitude: 0.003, longitude: 0))
+        #expect(model.departureUnavailableReason(for: candidate) == "离路线起点超过 200 米")
+    }
+
     @Test func startsOnPickerPage() {
         let model = makeBareModel(preferences: isolatedPreferences())
         #expect(model.page == .picker)
@@ -374,7 +435,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         model.destinationQuery = "终点"
-        await model.createPlan()
+        await model.planning?.value
         #expect(model.plan != nil)
 
         model.closeRoutePage()
@@ -459,6 +520,15 @@ struct PlannerModelTests {
         place: Place? = nil,
         locationState: LocationState? = nil
     ) -> PlannerModel {
+        makeModel(provider: routes, durationMinutes: durationMinutes, place: place, locationState: locationState)
+    }
+
+    private func makeModel(
+        provider routes: any RouteProvider,
+        durationMinutes: Int = 30,
+        place: Place? = nil,
+        locationState: LocationState? = nil
+    ) -> PlannerModel {
         let suite = "PlannerModelTests.\(UUID().uuidString)"
         let model = PlannerModel(
             planner: RoutePlanner(routing: routes),
@@ -510,6 +580,27 @@ private final class StubRouteProvider: RouteProvider, @unchecked Sendable {
             return detours.isEmpty ? .failure(StubError()) : detours.removeFirst()
         }
         return try result.get()
+    }
+}
+
+/// 按运动方式返回固定长度的直达路线；指定的运动方式会延迟返回且不理会取消，用来模拟晚到的过期结果。
+private struct ActivityRouteProvider: RouteProvider {
+    let slow: Activity
+    let meters: [Activity: Double]
+
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        if activity == slow {
+            // 不可取消的等待：即使任务被取消，结果仍会晚到。
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { continuation.resume() }
+            }
+        }
+        let distance = meters[activity] ?? 1_000
+        return RawRoute(
+            distanceMeters: distance,
+            coordinates: (0..<10).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) },
+            navigationSteps: []
+        )
     }
 }
 

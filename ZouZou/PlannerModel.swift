@@ -78,8 +78,12 @@ final class PlannerModel {
     }
 
     var navigationContext: NavigationContext? {
-        guard let route = selectedRoute,
-              let origin = planOrigin,
+        selectedRoute.flatMap(navigationContext(for:))
+    }
+
+    /// 从某张路线卡片出发时的导航上下文。
+    func navigationContext(for route: RouteCandidate) -> NavigationContext? {
+        guard let origin = planOrigin,
               let destination = planDestination else { return nil }
         return NavigationContext(
             route: route,
@@ -89,6 +93,13 @@ final class PlannerModel {
             pace: pace,
             targetDurationSeconds: TimeInterval(durationMinutes * 60)
         )
+    }
+
+    /// "出发"不可用的原因；可用时为 nil。规则与导航控制器的开始半径一致。
+    func departureUnavailableReason(for route: RouteCandidate) -> String? {
+        guard let current = origin else { return locationPrompt ?? AppError.locationUnavailable.localizedDescription }
+        guard let start = planOrigin ?? route.coordinates.first else { return AppError.noRoute.localizedDescription }
+        return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 200 米"
     }
 
     func chooseActivity(_ value: Activity) {
