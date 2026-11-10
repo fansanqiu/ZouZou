@@ -63,6 +63,18 @@ enum NavigationGeometry {
         )
     }
 
+    /// 每一步导航步骤的距离（米），与 `navigationSteps` 一一对应：
+    /// 从本步在几何上的位置沿路线走到下一步的位置；最后一步走到路线终点。
+    static func stepDistances(on route: RouteCandidate) -> [Double] {
+        guard let steps = route.navigationSteps, !steps.isEmpty, route.coordinates.count > 1 else { return [] }
+        let cumulative = cumulativeDistances(route.coordinates)
+        let progress = { (index: Int) in cumulative[min(max(0, index), cumulative.count - 1)] }
+        return steps.indices.map { index in
+            let end = index + 1 < steps.count ? progress(steps[index + 1].shapeIndex) : cumulative.last!
+            return max(0, end - progress(steps[index].shapeIndex))
+        }
+    }
+
     private static func cumulativeDistances(_ coordinates: [Coordinate]) -> [Double] {
         var result = Array(repeating: 0.0, count: coordinates.count)
         for index in 1..<coordinates.count {

@@ -161,6 +161,51 @@ struct RoutePlannerTests {
         #expect(position.distanceToNextStepMeters == position.distanceRemainingMeters)
     }
 
+    /// 赤道上经度每 0.001° 约 111.32 米：每一步的距离是到下一步起点的路程，到达步骤为 0。
+    @Test func stepDistancesFollowRouteGeometryBetweenAdjacentSteps() {
+        let route = RouteCandidate(
+            distanceMeters: 334,
+            durationSeconds: 120,
+            coordinates: (0...3).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) },
+            navigationSteps: [
+                NavigationStep(shapeIndex: 0, instruction: "开始跑步导航，沿路线前进"),
+                NavigationStep(shapeIndex: 2, instruction: "左转，进入世纪大道"),
+                NavigationStep(shapeIndex: 3, instruction: "已到达目的地")
+            ]
+        )
+
+        let distances = NavigationGeometry.stepDistances(on: route)
+
+        #expect(distances.count == 3)
+        #expect(abs(distances[0] - 222.64) < 0.5)
+        #expect(abs(distances[1] - 111.32) < 0.5)
+        #expect(distances[2] == 0)
+    }
+
+    @Test func lastStepBeforeRouteEndCoversRemainingGeometry() {
+        let route = RouteCandidate(
+            distanceMeters: 222,
+            durationSeconds: 120,
+            coordinates: (0...2).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) },
+            navigationSteps: [NavigationStep(shapeIndex: 1, instruction: "右转")]
+        )
+
+        let distances = NavigationGeometry.stepDistances(on: route)
+
+        #expect(distances.count == 1)
+        #expect(abs(distances[0] - 111.32) < 0.5)
+    }
+
+    @Test func routeWithoutStepsHasNoStepDistances() {
+        let route = RouteCandidate(
+            distanceMeters: 111,
+            durationSeconds: 60,
+            coordinates: (0...1).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) }
+        )
+
+        #expect(NavigationGeometry.stepDistances(on: route).isEmpty)
+    }
+
     @Test func validatesNavigationStartRadius() {
         let origin = Coordinate(latitude: 0, longitude: 0)
         #expect(NavigationGeometry.canStart(
