@@ -35,7 +35,7 @@ struct RoutePlanner: Sendable {
             await withTaskGroup(of: RawRoute?.self) { group in
                 for waypoint in candidates {
                     group.addTask {
-                        try? await routing.route(from: origin, to: destination, via: waypoint, activity: activity)
+                        try? await routing.route(from: origin, to: destination, via: [waypoint], activity: activity)
                     }
                 }
                 for await route in group {

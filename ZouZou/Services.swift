@@ -66,14 +66,15 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 }
 
-/// 路线提供者：输入起点、终点、可选中间点和运动方式，返回一条原始路线。
+/// 路线提供者：输入起点、终点、有序中间点列表和运动方式，返回一条原始路线。
+/// 中间点为空列表表示直达请求。
 protocol RouteProvider: Sendable {
-    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute
 }
 
 extension RouteProvider {
     func route(from origin: Coordinate, to destination: Coordinate, activity: Activity) async throws -> RawRoute {
-        try await route(from: origin, to: destination, via: nil, activity: activity)
+        try await route(from: origin, to: destination, via: [], activity: activity)
     }
 }
 
@@ -248,10 +249,8 @@ enum ChinaCoordinates {
 struct ValhallaService: RouteProvider {
     private let endpoint = URL(string: "https://valhalla1.openstreetmap.de/route")!
 
-    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute {
-        var locations = [origin]
-        if let via { locations.append(via) }
-        locations.append(destination)
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        let locations = [origin] + waypoints + [destination]
 
         let payload = Request(
             locations: locations.map { .init(lat: $0.latitude, lon: $0.longitude) },
@@ -269,15 +268,22 @@ struct ValhallaService: RouteProvider {
         let (data, response) = try await URLSession.shared.data(for: request)
         try validate(response)
         let decoded = try JSONDecoder().decode(Response.self, from: data)
+        let legs = try decoded.trip.legs.map { Leg(coordinates: try Polyline6.decode($0.shape), maneuvers: $0.maneuvers) }
+        return try Self.merge(legs: legs, distanceMeters: decoded.trip.summary.length * 1_000, activity: activity)
+    }
+
+    /// 把多段路线合并为一条：几何按顺序首尾拼接，导航步骤的形状下标加上前面各段的点数偏移。
+    /// 中间点处的到达步骤（非最后一段）和出发步骤（非第一段）被跳过。
+    static func merge(legs: [Leg], distanceMeters: Double, activity: Activity) throws -> RawRoute {
         var coordinates: [Coordinate] = []
         var navigationSteps: [NavigationStep] = []
-        for (legIndex, leg) in decoded.trip.legs.enumerated() {
-            let legCoordinates = try Polyline6.decode(leg.shape)
+        for (legIndex, leg) in legs.enumerated() {
             let shapeOffset = coordinates.count
-            coordinates.append(contentsOf: legCoordinates)
+            coordinates.append(contentsOf: leg.coordinates)
             navigationSteps.append(contentsOf: leg.maneuvers.compactMap { maneuver -> NavigationStep? in
-                if legIndex < decoded.trip.legs.count - 1, (4...6).contains(maneuver.type) { return nil }
-                let shapeIndex = shapeOffset + min(maneuver.beginShapeIndex, max(0, legCoordinates.count - 1))
+                if legIndex < legs.count - 1, (4...6).contains(maneuver.type) { return nil }
+                if legIndex > 0, (1...3).contains(maneuver.type) { return nil }
+                let shapeIndex = shapeOffset + min(maneuver.beginShapeIndex, max(0, leg.coordinates.count - 1))
                 return NavigationStep(
                     shapeIndex: shapeIndex,
                     instruction: NavigationStep.localized(
@@ -290,11 +296,13 @@ struct ValhallaService: RouteProvider {
             })
         }
         guard coordinates.count > 1 else { throw AppError.noRoute }
-        return RawRoute(
-            distanceMeters: decoded.trip.summary.length * 1_000,
-            coordinates: coordinates,
-            navigationSteps: navigationSteps
-        )
+        return RawRoute(distanceMeters: distanceMeters, coordinates: coordinates, navigationSteps: navigationSteps)
+    }
+
+    /// 解码后的一段路线：几何点与该段的导航动作。
+    struct Leg {
+        let coordinates: [Coordinate]
+        let maneuvers: [Maneuver]
     }
 
     private func validate(_ response: URLResponse) throws {
@@ -316,16 +324,16 @@ struct ValhallaService: RouteProvider {
     }
 
     private struct Trip: Decodable {
-        let legs: [Leg]
+        let legs: [ResponseLeg]
         let summary: Summary
     }
 
-    private struct Leg: Decodable {
+    private struct ResponseLeg: Decodable {
         let shape: String
         let maneuvers: [Maneuver]
     }
 
-    private struct Maneuver: Decodable {
+    struct Maneuver: Decodable {
         let type: Int
         let streetNames: [String]?
         let beginShapeIndex: Int
