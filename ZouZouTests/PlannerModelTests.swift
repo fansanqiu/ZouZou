@@ -354,6 +354,17 @@ struct PlannerModelTests {
         #expect(model.page == .route)
     }
 
+    @Test func choosingDestinationPlansWithoutPressingAnything() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+
+        await model.planning?.value
+
+        #expect(model.page == .route)
+        #expect(model.plan?.recommended.distanceMeters == 5_000)
+        #expect(model.isPlanning == false)
+    }
+
     @Test func startsOnPickerPage() {
         let model = makeBareModel(preferences: isolatedPreferences())
         #expect(model.page == .picker)

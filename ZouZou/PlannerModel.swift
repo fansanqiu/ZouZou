@@ -31,7 +31,14 @@ final class PlannerModel {
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
-        didSet { if !locationState.isSameCase(as: oldValue) { clearPlan() } }
+        didSet {
+            if !locationState.isSameCase(as: oldValue) {
+                cancelPlanning()
+                clearPlan()
+            }
+            // 在路线页等到了当前位置（或授权恢复后有了位置）时开始规划。
+            if page == .route, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
+        }
     }
 
     private let placeSearch: any PlaceSearching
@@ -41,6 +48,10 @@ final class PlannerModel {
     let preferences: UserDefaults
     private var recentRouteSignatures: [String] = []
     private var nearbyGeneration = 0
+    /// 每次规划的代号；结果返回时代号不是最新的就丢弃。
+    private var planGeneration = 0
+    /// 当前（或最近一次）规划任务；新规划开始或关闭路线页时取消。测试可等待它完成。
+    @ObservationIgnored private(set) var planning: Task<Void, Never>?
 
     init(
         planner: RoutePlanner = RoutePlanner(),
@@ -80,43 +91,71 @@ final class PlannerModel {
         )
     }
 
-    var canPlan: Bool {
-        selectedPlace != nil && !isPlanning
-            && origin != nil
-    }
-
     func chooseActivity(_ value: Activity) {
         activity = value
         pace = Self.rememberedPace(for: value, in: preferences)
         preferences.set(value.rawValue, forKey: PreferenceKey.activity)
-        clearPlan()
+        parametersChanged()
     }
 
     func choosePace(_ value: Pace) {
         pace = value
         preferences.set(value.value, forKey: PreferenceKey.pace(for: value.activity))
-        clearPlan()
+        parametersChanged()
     }
 
     func chooseDuration(_ minutes: Int) {
         guard TargetDuration.options.contains(minutes), minutes != durationMinutes else { return }
         durationMinutes = minutes
         preferences.set(minutes, forKey: PreferenceKey.duration)
-        clearPlan()
+        parametersChanged()
     }
 
     /// 选择终点：设置终点并进入路线页；搜索词保留，以便返回选点页时继续使用。没有精确定位时不响应。
     func choose(_ place: Place) {
         guard canChooseDestination else { return }
         selectedPlace = place
-        clearPlan()
         page = .route
+        startPlanning()
     }
 
-    /// 关闭路线页：清空批次，回到选点页。终点保留，供地图回到原位。
+    /// 关闭路线页：取消进行中的规划，清空批次，回到选点页。终点保留，供地图回到原位。
     func closeRoutePage() {
+        cancelPlanning()
         clearPlan()
         page = .picker
+    }
+
+    /// 换一批：排除最近见过的路线后重新规划。
+    func refresh() {
+        startPlanning(refreshing: true)
+    }
+
+    /// 参数变化：清空旧批次；在路线页时取消旧规划并重新规划。
+    private func parametersChanged() {
+        if page == .route {
+            startPlanning()
+        } else {
+            clearPlan()
+        }
+    }
+
+    /// 取消旧规划，清空批次，开始一次新的规划。没有当前位置时只清空批次，等位置到达后再规划。
+    private func startPlanning(refreshing: Bool = false) {
+        cancelPlanning()
+        if !refreshing { clearPlan() }
+        errorMessage = nil
+        guard origin != nil else { return }
+        let generation = planGeneration
+        isPlanning = true
+        planning = Task { await runPlan(generation: generation, refreshing: refreshing) }
+    }
+
+    /// 让进行中的规划失效：取消任务并推进代号，晚到的结果会被丢弃。
+    private func cancelPlanning() {
+        planning?.cancel()
+        planGeneration += 1
+        isPlanning = false
     }
 
     /// 选点页列表项是否可选：只有授权了精确定位才可选（坐标可以尚未取得）。
@@ -164,27 +203,22 @@ final class PlannerModel {
         }
     }
 
-    func createPlan(refreshing: Bool = false) async {
-        guard let origin else { errorMessage = locationPrompt ?? AppError.locationUnavailable.localizedDescription; return }
-        guard let destination = selectedPlace?.coordinate else {
-            errorMessage = "请先选择终点。"
-            return
-        }
-        isPlanning = true
-        errorMessage = nil
-        defer { isPlanning = false }
+    private func runPlan(generation: Int, refreshing: Bool) async {
+        guard let origin, let place = selectedPlace else { return }
         do {
             let result = try await planner.plan(
                 origin: origin,
-                destination: destination,
+                destination: place.coordinate,
                 activity: activity,
                 pace: pace,
                 targetDuration: TimeInterval(durationMinutes * 60),
                 excludingSignatures: refreshing ? Set(recentRouteSignatures) : []
             )
+            guard generation == planGeneration else { return }
+            isPlanning = false
             plan = result
             planOrigin = origin
-            planDestination = selectedPlace
+            planDestination = place
             selectedRouteID = result.recommendedRouteID
             for route in result.routes {
                 let signature = RoutePlanner.routeSignature(for: route)
@@ -195,6 +229,9 @@ final class PlannerModel {
                 recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
             }
         } catch {
+            guard generation == planGeneration else { return }
+            isPlanning = false
+            // 失败时保留参数和终点，只给出提示。
             errorMessage = error.localizedDescription
         }
     }
@@ -252,6 +289,11 @@ final class PlannerModel {
 }
 
 private extension LocationState {
+    var preciseCoordinate: Coordinate? {
+        if case .precise(let coordinate) = self { return coordinate }
+        return nil
+    }
+
     /// 只比较授权种类，忽略坐标。
     func isSameCase(as other: LocationState) -> Bool {
         switch (self, other) {
