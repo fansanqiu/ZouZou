@@ -21,8 +21,21 @@ final class PlannerModel {
     var destinationQuery = ""
     var selectedPlace: Place?
     var searchResults: [Place] = []
-    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置。
-    private(set) var nearbyPlaces: [Place] = []
+    /// 附近地点请求的原始结果。
+    private var loadedNearby: [Place] = []
+    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置；大头针离起点不到 200 米时第一项为"回到起点（绕圈）"。
+    var nearbyPlaces: [Place] {
+        guard let first = loadedNearby.first, first.id == MapKitPlaceService.pinPlaceID,
+              let origin, RoutePlanner.isLoop(origin: origin, destination: first.coordinate) else { return loadedNearby }
+        let loop = Place(id: first.id, name: "回到起点（绕圈）", subtitle: "", coordinate: origin)
+        return [loop] + loadedNearby.dropFirst()
+    }
+
+    /// 是否绕圈：终点离起点不到 200 米。
+    var isLoop: Bool {
+        guard let origin, let place = selectedPlace else { return false }
+        return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
+    }
     private(set) var isLoadingNearby = false
     var plan: RoutePlan?
     var selectedRouteID: UUID?
@@ -147,6 +160,7 @@ final class PlannerModel {
     func choose(_ place: Place) {
         guard canChooseDestination else { return }
         selectedPlace = place
+        snapLoopDestination()
         durationFloor = nil
         page = .route
         startPlanning()
@@ -209,12 +223,12 @@ final class PlannerModel {
             let places = try await nearbySearch.places(near: center)
             try Task.checkCancellation()
             // 有更新的请求时，旧结果不改写列表。
-            if generation == nearbyGeneration { nearbyPlaces = places }
+            if generation == nearbyGeneration { loadedNearby = places }
         } catch is CancellationError {
         } catch {
             // 附近列表失败时只保留大头针所在位置，不弹错误。
             if !Task.isCancelled, generation == nearbyGeneration {
-                nearbyPlaces = [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: center)]
+                loadedNearby = [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: center)]
             }
         }
     }
@@ -237,9 +251,31 @@ final class PlannerModel {
         }
     }
 
+    /// 绕圈时终点吸附为起点坐标。
+    private func snapLoopDestination() {
+        guard isLoop, let origin, let place = selectedPlace, place.coordinate != origin else { return }
+        selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
+    }
+
     private func runPlan(generation: Int, refreshing: Bool) async {
+        snapLoopDestination()
         guard let origin, let place = selectedPlace else { return }
         do {
+            if isLoop {
+                // 绕圈：时长下限为 10 分钟，不发直达请求。
+                durationFloor = RoutePlanner.loopMinimumMinutes
+                let result = try await planner.plan(
+                    origin: origin,
+                    destination: place.coordinate,
+                    activity: activity,
+                    pace: pace,
+                    targetDuration: TimeInterval(durationMinutes * 60),
+                    excludingSignatures: refreshing ? Set(recentRouteSignatures) : []
+                )
+                guard generation == planGeneration else { return }
+                apply(result, origin: origin, destination: place)
+                return
+            }
             // 先得到直达预计耗时，计算时长下限，再按有效期望总耗时完整规划（复用这次直达请求）。
             let direct = try await planner.directRoute(origin: origin, destination: place.coordinate, activity: activity)
             guard generation == planGeneration else { return }
@@ -254,24 +290,28 @@ final class PlannerModel {
                 direct: direct
             )
             guard generation == planGeneration else { return }
-            isPlanning = false
-            plan = result
-            planOrigin = origin
-            planDestination = place
-            selectedRouteID = result.recommendedRouteID
-            for route in result.routes {
-                let signature = RoutePlanner.routeSignature(for: route)
-                recentRouteSignatures.removeAll { $0 == signature }
-                recentRouteSignatures.append(signature)
-            }
-            if recentRouteSignatures.count > 10 {
-                recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
-            }
+            apply(result, origin: origin, destination: place)
         } catch {
             guard generation == planGeneration else { return }
             isPlanning = false
             // 失败时保留参数和终点，只给出提示。
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func apply(_ result: RoutePlan, origin: Coordinate, destination place: Place) {
+        isPlanning = false
+        plan = result
+        planOrigin = origin
+        planDestination = place
+        selectedRouteID = result.recommendedRouteID
+        for route in result.routes {
+            let signature = RoutePlanner.routeSignature(for: route)
+            recentRouteSignatures.removeAll { $0 == signature }
+            recentRouteSignatures.append(signature)
+        }
+        if recentRouteSignatures.count > 10 {
+            recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
         }
     }
 

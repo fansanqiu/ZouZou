@@ -298,6 +298,71 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    // MARK: - 绕圈
+
+    @Test func choosingPlaceNearOriginPlansLoopSnappedToOrigin() async {
+        // 直达请求会失败：绕圈不应发直达请求。
+        let routes = StubRouteProvider(
+            direct: .failure(StubError()),
+            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
+        )
+        let near = Place(id: "near", name: "附近", subtitle: "", coordinate: Coordinate(latitude: 0.001, longitude: 0))
+        let model = makeModel(routes: routes, durationMinutes: 30, place: near)
+
+        await model.planning?.value
+
+        #expect(model.isLoop)
+        #expect(model.selectedPlace?.coordinate == origin)
+        #expect(model.durationFloor == 10)
+        #expect(model.durationMinutes == 30)
+        #expect(routes.detourRequestCount == 3)
+        #expect(model.plan?.match == .matched)
+        #expect(model.navigationContext?.destination.coordinate == origin)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func loopDurationFloorIsTenMinutes() async {
+        let routes = StubRouteProvider(direct: .failure(StubError()), detours: [.success(route(row: 1, meters: 1_700))])
+        let near = Place(id: "near", name: "附近", subtitle: "", coordinate: Coordinate(latitude: 0.0005, longitude: 0))
+        let model = makeModel(routes: routes, durationMinutes: 10, place: near)
+
+        await model.planning?.value
+
+        #expect(model.durationFloor == 10)
+        #expect(model.durationMinutes == 10)
+        #expect(model.durationOptions.first == 10)
+        #expect(model.durationAdjustmentNotice == nil)
+    }
+
+    @Test func placeBeyondTwoHundredMetersIsNotLoop() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
+        let far = Place(id: "far", name: "远处", subtitle: "", coordinate: Coordinate(latitude: 0.002, longitude: 0))
+        let model = makeModel(routes: routes, place: far)
+
+        await model.planning?.value
+
+        #expect(!model.isLoop)
+        #expect(model.selectedPlace?.coordinate == far.coordinate)
+    }
+
+    @Test func pickerListShowsReturnToStartWhenPinIsNearOrigin() async {
+        let center = Coordinate(latitude: 0.001, longitude: 0)
+        let pin = Place(id: MapKitPlaceService.pinPlaceID, name: "科苑路", subtitle: "", coordinate: center)
+        let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 0.0012, longitude: 0))
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([pin, shop])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.loadNearby(around: center)
+
+        #expect(model.nearbyPlaces.map(\.name) == ["回到起点（绕圈）", "便利店"])
+        #expect(model.nearbyPlaces.first?.coordinate == origin)
+    }
+
     // MARK: - 选点页
 
     @Test func nearbyListShowsPinPlaceFirstThenNearbyPlaces() async {

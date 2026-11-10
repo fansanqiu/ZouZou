@@ -6,6 +6,19 @@ struct RoutePlanner: Sendable {
     static let minimumTolerance: TimeInterval = 5 * 60
     static let maximumRepeatedSegmentRatio = 0.05
     static let maximumGeometryOverlap = 0.70
+    /// 终点离起点不到这个距离时视为绕圈。
+    static let loopRadius: Double = 200
+    /// 绕圈时的时长下限（分钟）：滚轮最低档。
+    static let loopMinimumMinutes = TargetDuration.options[0]
+    /// 绕圈中间点到起点的距离 = 目标距离 × 该系数（再乘 0.9–1.1 的扰动）。
+    /// 等边三角形周长为 3r，按道路绕行约 1.33 倍折算，取 0.25。
+    static let loopOffsetRatio = 0.25
+
+    /// 两点距离小于 `loopRadius` 时视为绕圈。
+    static func isLoop(origin: Coordinate, destination: Coordinate) -> Bool {
+        CLLocation(latitude: origin.latitude, longitude: origin.longitude)
+            .distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude)) < loopRadius
+    }
 
     let routing: any RouteProvider
 
@@ -22,6 +35,18 @@ struct RoutePlanner: Sendable {
         excludingSignatures: Set<String> = [],
         direct knownDirect: RawRoute? = nil
     ) async throws -> RoutePlan {
+        // 绕圈：剩余目标时长足以绕圈时按绕圈规划，否则按直达规则返回终点（导航重算时即起点）。
+        if Self.isLoop(origin: origin, destination: destination),
+           targetDuration >= TimeInterval(Self.loopMinimumMinutes * 60) {
+            return try await planLoop(
+                origin: origin,
+                destination: destination,
+                activity: activity,
+                pace: pace,
+                targetDuration: targetDuration,
+                excludingSignatures: excludingSignatures
+            )
+        }
         let direct: RawRoute
         if let knownDirect {
             direct = knownDirect
@@ -67,6 +92,65 @@ struct RoutePlanner: Sendable {
         )
     }
 
+    /// 绕圈规划：每条候选 1 次带两个中间点的请求（最多 3 次），不发直达请求。中间点围绕终点（即起点）生成。
+    private func planLoop(
+        origin: Coordinate,
+        destination: Coordinate,
+        activity: Activity,
+        pace: Pace,
+        targetDuration: TimeInterval,
+        excludingSignatures: Set<String>
+    ) async throws -> RoutePlan {
+        let desired = targetDistance(pace: pace, duration: targetDuration)
+        var random = SystemRandomNumberGenerator()
+        let pairs = loopWaypoints(origin: destination, desiredDistance: desired, using: &random)
+        var rawRoutes: [RawRoute] = []
+        await withTaskGroup(of: RawRoute?.self) { group in
+            for pair in pairs {
+                group.addTask {
+                    try? await routing.route(from: origin, to: destination, via: pair, activity: activity)
+                }
+            }
+            for await route in group {
+                if let route { rawRoutes.append(route) }
+            }
+        }
+        let candidates = rawRoutes.map { raw in
+            RouteCandidate(
+                distanceMeters: raw.distanceMeters,
+                durationSeconds: pace.duration(for: raw.distanceMeters),
+                coordinates: raw.coordinates,
+                navigationSteps: raw.navigationSteps,
+                detourRatio: raw.distanceMeters / max(1, desired),
+                repeatedSegmentRatio: repeatedSegmentRatio(raw.coordinates)
+            )
+        }
+        return try Self.select(
+            candidates: candidates,
+            targetDuration: targetDuration,
+            excludingSignatures: excludingSignatures,
+            includesDirect: false
+        )
+    }
+
+    /// 绕圈中间点：三条候选，每条两个点，与起点组成三角形。
+    /// 三条候选朝向相隔 120°（各加 ±12° 扰动），两点各偏离朝向 25°–35°，到起点的距离为目标距离 × `loopOffsetRatio` × 0.9–1.1。
+    func loopWaypoints<R: RandomNumberGenerator>(
+        origin: Coordinate,
+        desiredDistance: Double,
+        using random: inout R
+    ) -> [[Coordinate]] {
+        let base = Double.random(in: 0..<360, using: &random)
+        return (0..<3).map { index in
+            let heading = base + Double(index) * 120 + Double.random(in: -12...12, using: &random)
+            let halfSpread = Double.random(in: 25...35, using: &random)
+            let distance = desiredDistance * Self.loopOffsetRatio * Double.random(in: 0.9...1.1, using: &random)
+            return [heading - halfSpread, heading + halfSpread].map {
+                destinationPoint(from: origin, bearingDegrees: $0, distanceMeters: distance)
+            }
+        }
+    }
+
     /// 只求直达路线，用来得到直达预计耗时（计算时长下限）；结果可传回 `plan(direct:)` 复用。
     func directRoute(origin: Coordinate, destination: Coordinate, activity: Activity) async throws -> RawRoute {
         try await routing.route(from: origin, to: destination, activity: activity)
@@ -75,9 +159,12 @@ struct RoutePlanner: Sendable {
     static func select(
         candidates: [RouteCandidate],
         targetDuration: TimeInterval,
-        excludingSignatures: Set<String> = []
+        excludingSignatures: Set<String> = [],
+        includesDirect: Bool = true
     ) throws -> RoutePlan {
-        guard let direct = candidates.first else { throw AppError.noRoute }
+        // 包含直达路线时它是第一条候选；绕圈没有直达路线，匹配状态只有"达到目标"和"最接近目标"。
+        guard let first = candidates.first else { throw AppError.noRoute }
+        let directID = includesDirect ? first.id : nil
         let eligible = candidates.filter { $0.repeatedSegmentRatio <= maximumRepeatedSegmentRatio }
         guard !eligible.isEmpty else { throw AppError.noRoute }
         let fresh = eligible.filter { !excludingSignatures.contains(routeSignature(for: $0)) }
@@ -98,7 +185,7 @@ struct RoutePlanner: Sendable {
                 (abs($0.durationSeconds - targetDuration), $0.detourRatio, $0.repeatedSegmentRatio) <
                 (abs($1.durationSeconds - targetDuration), $1.detourRatio, $1.repeatedSegmentRatio)
             }
-            match = ranked[0].id == direct.id ? .direct : .closest
+            match = ranked[0].id == directID ? .direct : .closest
         }
 
         let remaining = available

@@ -568,7 +568,8 @@ struct ContentView: View {
                     loadingRow(origin == nil ? model.originStatus : "正在查找附近地点")
                 } else {
                     ForEach(model.nearbyPlaces) { place in
-                        placeRow(place, systemImage: place.id == MapKitPlaceService.pinPlaceID ? "mappin.circle.fill" : "mappin")
+                        placeRow(place, systemImage: place.id != MapKitPlaceService.pinPlaceID ? "mappin"
+                            : place.coordinate == model.origin ? "arrow.triangle.2.circlepath" : "mappin.circle.fill")
                     }
                 }
             }

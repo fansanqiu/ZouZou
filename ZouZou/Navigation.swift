@@ -265,7 +265,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceRemaining = position.distanceRemainingMeters
         distanceToNextStep = position.distanceToNextStepMeters
 
-        if let destination, CLLocation(latitude: location.latitude, longitude: location.longitude).distance(
+        // 到达需同时走完路线的大半：绕圈的终点就是起点，刚出发时不能算到达。
+        if let destination, position.distanceRemainingMeters < route.distanceMeters / 2,
+           CLLocation(latitude: location.latitude, longitude: location.longitude).distance(
             from: CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
         ) <= 25 {
             arrive()

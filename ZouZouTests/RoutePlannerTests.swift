@@ -699,3 +699,232 @@ private actor RerouteCounter {
         count += 1
     }
 }
+
+// MARK: - 绕圈
+
+struct LoopPlanningTests {
+    private let origin = Coordinate(latitude: 0, longitude: 0)
+    private let pace = Pace(activity: .running, value: 6)
+
+    @Test func loopSendsOneTwoWaypointRequestPerCandidateAndNoDirectRequest() async throws {
+        let provider = RecordingRouteProvider(meters: [5_000, 5_100, 4_900])
+        // 终点离起点约 100 米：判定为绕圈。
+        let destination = Coordinate(latitude: 0.0009, longitude: 0)
+
+        let plan = try await RoutePlanner(routing: provider).plan(
+            origin: origin, destination: destination, activity: .running, pace: pace, targetDuration: 30 * 60
+        )
+
+        let requests = provider.requests
+        #expect(requests.count == 3)
+        #expect(requests.allSatisfy { $0.waypoints.count == 2 })
+        #expect(requests.allSatisfy { $0.destination == destination })
+        #expect(plan.match == .matched)
+        #expect(plan.routes.count == 3)
+    }
+
+    @Test func loopCandidatesHeadInDifferentDirections() async throws {
+        let provider = RecordingRouteProvider(meters: [5_000, 5_000, 5_000])
+        _ = try await RoutePlanner(routing: provider).plan(
+            origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+        )
+
+        let headings = provider.requests.map { heading(of: $0.waypoints) }
+        #expect(headings.count == 3)
+        for (i, a) in headings.enumerated() {
+            for b in headings.dropFirst(i + 1) {
+                #expect(angularDifference(a, b) >= 90)
+            }
+        }
+    }
+
+    @Test func loopWithoutCandidateInsideToleranceIsClosest() async throws {
+        // 目标 5 公里（30 分钟），候选都远短于目标。
+        let provider = RecordingRouteProvider(meters: [2_000, 2_500, 1_500])
+        let plan = try await RoutePlanner(routing: provider).plan(
+            origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+        )
+        #expect(plan.match == .closest)
+        #expect(plan.recommended.distanceMeters == 2_500)
+    }
+
+    @Test func loopExcludesCandidateWithTooManyRepeatedSegments() async throws {
+        let provider = RecordingRouteProvider(meters: [5_000, 5_000, 5_000], repeatedIndex: 0)
+        let plan = try await RoutePlanner(routing: provider).plan(
+            origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+        )
+        #expect(plan.routes.count == 2)
+        #expect(plan.routes.allSatisfy { $0.repeatedSegmentRatio <= RoutePlanner.maximumRepeatedSegmentRatio })
+    }
+
+    @Test func loopWaypointsStayInsideConfiguredRange() {
+        var random = LoopSeededGenerator(state: 7)
+        let desired = 6_000.0
+        let candidates = RoutePlanner().loopWaypoints(origin: origin, desiredDistance: desired, using: &random)
+
+        #expect(candidates.count == 3)
+        let start = CLLocation(latitude: 0, longitude: 0)
+        for pair in candidates {
+            #expect(pair.count == 2)
+            for point in pair {
+                let ratio = start.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude)) / desired
+                #expect(ratio >= 0.25 * 0.9 - 0.001)
+                #expect(ratio <= 0.25 * 1.1 + 0.001)
+            }
+            // 两个中间点与起点组成三角形：两点夹角 50°–70°。
+            let spread = angularDifference(bearing(to: pair[0]), bearing(to: pair[1]))
+            #expect(spread >= 49.9 && spread <= 70.1)
+        }
+        let headings = candidates.map(heading(of:))
+        for (i, a) in headings.enumerated() {
+            for b in headings.dropFirst(i + 1) {
+                #expect(angularDifference(a, b) >= 90)
+            }
+        }
+    }
+
+    @Test func rerouteBackToStartWithEnoughTimeLoops() async throws {
+        let provider = RecordingRouteProvider(meters: [3_000, 3_000, 3_000])
+        // 偏航时离起点 150 米，剩余 20 分钟：按绕圈重算，终点仍为起点。
+        let current = Coordinate(latitude: 0.00135, longitude: 0)
+        _ = try await RoutePlanner(routing: provider).plan(
+            origin: current, destination: origin, activity: .running, pace: pace, targetDuration: 20 * 60
+        )
+        #expect(provider.requests.count == 3)
+        #expect(provider.requests.allSatisfy { $0.waypoints.count == 2 && $0.destination == origin })
+    }
+
+    @Test func rerouteBackToStartWithoutEnoughTimeUsesPointToPointRule() async throws {
+        let provider = RecordingRouteProvider(meters: [150, 800, 800, 800])
+        // 剩余 5 分钟不足以绕圈：按点到点规则（直达 + 单个中间点）返回起点。
+        let current = Coordinate(latitude: 0.00135, longitude: 0)
+        _ = try await RoutePlanner(routing: provider).plan(
+            origin: current, destination: origin, activity: .running, pace: pace, targetDuration: 5 * 60
+        )
+        let requests = provider.requests
+        #expect(requests.first?.waypoints.isEmpty == true)
+        #expect(requests.allSatisfy { $0.waypoints.count <= 1 && $0.destination == origin })
+    }
+
+    // 接缝 2：导航控制器
+
+    @MainActor
+    @Test func loopRerouteKeepsStartAsDestination() async {
+        let (controller, startedAt, recorder) = makeLoopController()
+        let offRoute = Coordinate(latitude: 0.0025, longitude: -0.003)
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(120))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(121))
+        await controller.waitForReroute()
+
+        #expect(await recorder.destination == origin)
+        #expect(controller.destination?.coordinate == origin)
+    }
+
+    @MainActor
+    @Test func loopNavigationDoesNotArriveRightAfterStart() {
+        let (controller, startedAt, _) = makeLoopController()
+        controller.update(location: Coordinate(latitude: 0.0001, longitude: 0), now: startedAt.addingTimeInterval(5))
+        #expect(controller.state == .navigating)
+    }
+
+    @MainActor
+    private func makeLoopController() -> (NavigationController, Date, LoopRerouteRecorder) {
+        let start = Place(id: MapKitPlaceService.pinPlaceID, name: "回到起点（绕圈）", subtitle: "", coordinate: origin)
+        let route = RouteCandidate(
+            distanceMeters: 1_700,
+            durationSeconds: 600,
+            coordinates: [
+                origin,
+                Coordinate(latitude: 0.004, longitude: 0),
+                Coordinate(latitude: 0.004, longitude: 0.004),
+                Coordinate(latitude: 0, longitude: 0.004),
+                origin
+            ]
+        )
+        let recorder = LoopRerouteRecorder()
+        let controller = NavigationController(usesSystemServices: false) { _, destination, _, _, _ in
+            await recorder.record(destination)
+            return route
+        }
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: start,
+                activity: .running,
+                pace: pace,
+                targetDurationSeconds: 1_200
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        return (controller, startedAt, recorder)
+    }
+
+    private func bearing(to point: Coordinate) -> Double {
+        atan2(point.longitude - origin.longitude, point.latitude - origin.latitude) * 180 / .pi
+    }
+
+    /// 候选朝向：两个中间点方位的平均方向。
+    private func heading(of waypoints: [Coordinate]) -> Double {
+        let x = waypoints.map { $0.longitude - origin.longitude }.reduce(0, +)
+        let y = waypoints.map { $0.latitude - origin.latitude }.reduce(0, +)
+        return atan2(x, y) * 180 / .pi
+    }
+
+    private func angularDifference(_ a: Double, _ b: Double) -> Double {
+        let d = abs(a - b).truncatingRemainder(dividingBy: 360)
+        return d > 180 ? 360 - d : d
+    }
+}
+
+/// 记录每次请求的终点与中间点；按请求顺序返回指定长度、几何互不重合的路线。
+private final class RecordingRouteProvider: RouteProvider, @unchecked Sendable {
+    struct Request {
+        let destination: Coordinate
+        let waypoints: [Coordinate]
+    }
+
+    private let lock = NSLock()
+    private let meters: [Double]
+    private let repeatedIndex: Int?
+    private var recorded: [Request] = []
+    var requests: [Request] { lock.withLock { recorded } }
+
+    init(meters: [Double], repeatedIndex: Int? = nil) {
+        self.meters = meters
+        self.repeatedIndex = repeatedIndex
+    }
+
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        let index: Int = lock.withLock {
+            recorded.append(Request(destination: destination, waypoints: waypoints))
+            return recorded.count - 1
+        }
+        let row = Double(index + 1) * 0.01
+        var coordinates = (0..<10).map { Coordinate(latitude: row, longitude: Double($0) * 0.001) }
+        if index == repeatedIndex {
+            // 原路折返：后半程全部重复。
+            coordinates += coordinates.reversed().dropFirst()
+        }
+        return RawRoute(distanceMeters: meters[min(index, meters.count - 1)], coordinates: coordinates, navigationSteps: [])
+    }
+}
+
+private struct LoopSeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1
+        return state
+    }
+}
+
+private actor LoopRerouteRecorder {
+    private(set) var destination: Coordinate?
+
+    func record(_ value: Coordinate) {
+        destination = value
+    }
+}
