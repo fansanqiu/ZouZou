@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 页面阶段：选点页（首页）与路线页。路线详情页属于路线页内部，不是单独的阶段。
+/// 页面阶段：选点页（App 打开时的页面）与路线页。路线详情页属于路线页内部，不是单独的阶段。
 enum PlannerPage: Equatable {
     case picker
     case route
@@ -23,15 +23,15 @@ final class PlannerModel {
     var searchResults: [Place] = []
     /// 附近地点请求的原始结果。
     private var loadedNearby: [Place] = []
-    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置；大头针离起点不到 200 米时第一项为"回到起点（绕圈）"。
+    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置；大头针离起点不到绕圈半径时第一项为"回到起点（绕圈）"。
     var nearbyPlaces: [Place] {
-        guard let first = loadedNearby.first, first.id == MapKitPlaceService.pinPlaceID,
+        guard let first = loadedNearby.first, first.isPin,
               let origin, RoutePlanner.isLoop(origin: origin, destination: first.coordinate) else { return loadedNearby }
-        let loop = Place(id: first.id, name: "回到起点（绕圈）", subtitle: "", coordinate: origin)
+        let loop = Place.pin(at: origin, name: "回到起点（绕圈）")
         return [loop] + loadedNearby.dropFirst()
     }
 
-    /// 是否绕圈：终点离起点不到 200 米。
+    /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
     var isLoop: Bool {
         guard let origin, let place = selectedPlace else { return false }
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
@@ -129,7 +129,7 @@ final class PlannerModel {
     func departureUnavailableReason(for route: RouteCandidate) -> String? {
         guard let current = origin else { return locationPrompt ?? AppError.locationUnavailable.localizedDescription }
         guard let start = planOrigin ?? route.coordinates.first else { return AppError.noRoute.localizedDescription }
-        return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 200 米"
+        return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 \(Int(NavigationGeometry.maximumStartDistance)) 米"
     }
 
     func chooseActivity(_ value: Activity) {
@@ -147,7 +147,7 @@ final class PlannerModel {
         parametersChanged()
     }
 
-    /// 手动拨动滚轮：写回偏好存储。低于时长下限的档位不可选；有效期望总耗时变化时才重新规划。
+    /// 手动拨动滚轮：写回偏好存储。低于时长下限的档位不可选；有效期望总耗时变化时才再次规划。
     func chooseDuration(_ minutes: Int) {
         guard durationOptions.contains(minutes) else { return }
         let previous = durationMinutes
@@ -174,12 +174,12 @@ final class PlannerModel {
         page = .picker
     }
 
-    /// 换一批：排除最近见过的路线后重新规划。
-    func refresh() {
-        startPlanning(refreshing: true)
+    /// 换一批：在相同输入下再次规划，避开最近十条路线的签名。
+    func changeBatch() {
+        startPlanning(changingBatch: true)
     }
 
-    /// 参数变化：清空旧批次；在路线页时取消旧规划并重新规划。
+    /// 参数变化：清空旧批次；在路线页时取消旧规划并再次规划。
     private func parametersChanged() {
         if page == .route {
             startPlanning()
@@ -189,14 +189,14 @@ final class PlannerModel {
     }
 
     /// 取消旧规划，清空批次，开始一次新的规划。没有当前位置时只清空批次，等位置到达后再规划。
-    private func startPlanning(refreshing: Bool = false) {
+    private func startPlanning(changingBatch: Bool = false) {
         cancelPlanning()
-        if !refreshing { clearPlan() }
+        if !changingBatch { clearPlan() }
         errorMessage = nil
         guard origin != nil else { return }
         let generation = planGeneration
         isPlanning = true
-        planning = Task { await runPlan(generation: generation, refreshing: refreshing) }
+        planning = Task { await runPlan(generation: generation, changingBatch: changingBatch) }
     }
 
     /// 让进行中的规划失效：取消任务并推进代号，晚到的结果会被丢弃。
@@ -228,7 +228,7 @@ final class PlannerModel {
         } catch {
             // 附近列表失败时只保留大头针所在位置，不弹错误。
             if !Task.isCancelled, generation == nearbyGeneration {
-                loadedNearby = [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: center)]
+                loadedNearby = [Place.pin(at: center)]
             }
         }
     }
@@ -257,38 +257,15 @@ final class PlannerModel {
         selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
     }
 
-    private func runPlan(generation: Int, refreshing: Bool) async {
+    private func runPlan(generation: Int, changingBatch: Bool) async {
         snapLoopDestination()
         guard let origin, let place = selectedPlace else { return }
         do {
-            if isLoop {
-                // 绕圈：时长下限为 10 分钟，不发直达请求。
-                durationFloor = RoutePlanner.loopMinimumMinutes
-                let result = try await planner.plan(
-                    origin: origin,
-                    destination: place.coordinate,
-                    activity: activity,
-                    pace: pace,
-                    targetDuration: TimeInterval(durationMinutes * 60),
-                    excludingSignatures: refreshing ? Set(recentRouteSignatures) : []
-                )
-                guard generation == planGeneration else { return }
-                apply(result, origin: origin, destination: place)
-                return
-            }
-            // 先得到直达预计耗时，计算时长下限，再按有效期望总耗时完整规划（复用这次直达请求）。
-            let direct = try await planner.directRoute(origin: origin, destination: place.coordinate, activity: activity)
+            // 先得到规划依据（是否绕圈、时长下限），再按有效期望总耗时完整规划（复用其中的直达请求）。
+            let basis = try await planner.basis(for: request(from: origin, to: place, changingBatch: changingBatch))
             guard generation == planGeneration else { return }
-            durationFloor = TargetDuration.floor(directSeconds: pace.duration(for: direct.distanceMeters))
-            let result = try await planner.plan(
-                origin: origin,
-                destination: place.coordinate,
-                activity: activity,
-                pace: pace,
-                targetDuration: TimeInterval(durationMinutes * 60),
-                excludingSignatures: refreshing ? Set(recentRouteSignatures) : [],
-                direct: direct
-            )
+            durationFloor = basis.durationFloorMinutes
+            let result = try await planner.plan(request(from: origin, to: place, changingBatch: changingBatch), basis: basis)
             guard generation == planGeneration else { return }
             apply(result, origin: origin, destination: place)
         } catch {
@@ -297,6 +274,18 @@ final class PlannerModel {
             // 失败时保留参数和终点，只给出提示。
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// 按当前输入组成规划请求；换一批时避开最近十条路线的签名。
+    private func request(from origin: Coordinate, to place: Place, changingBatch: Bool) -> RoutePlanRequest {
+        RoutePlanRequest(
+            origin: origin,
+            destination: place.coordinate,
+            activity: activity,
+            pace: pace,
+            targetDuration: TimeInterval(durationMinutes * 60),
+            excludingSignatures: changingBatch ? Set(recentRouteSignatures) : []
+        )
     }
 
     private func apply(_ result: RoutePlan, origin: Coordinate, destination place: Place) {

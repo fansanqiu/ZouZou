@@ -18,7 +18,7 @@ struct RouteDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(destinationName)
                         .font(.title2.weight(.bold))
-                    Text("\(Int((route.durationSeconds / 60).rounded())) 分钟 · \(formatDistance(route.distanceMeters))")
+                    Text("\(Formatting.duration(route.durationSeconds)) · \(Formatting.distance(route.distanceMeters))")
                         .font(.headline)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -37,7 +37,7 @@ struct RouteDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         // 到达步骤之后没有路程，不显示距离。
                         if item.distance > 0 {
-                            Text(formatDistance(item.distance))
+                            Text(Formatting.distance(item.distance))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
@@ -66,11 +66,4 @@ struct RouteDetailView: View {
             .padding()
         }
     }
-}
-
-/// 不到 1 公里显示整数米，否则显示一位小数的公里。
-func formatDistance(_ meters: Double) -> String {
-    meters < 1_000
-        ? "\(Int(meters.rounded())) 米"
-        : String(format: "%.1f 公里", meters / 1_000)
 }

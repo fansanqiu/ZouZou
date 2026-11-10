@@ -6,7 +6,7 @@ import Observation
 enum NavigationState: Equatable, Sendable {
     case idle
     case navigating
-    /// 引导返回：小偏航时提示返回原路线，暂停转向播报，不重新规划。
+    /// 引导返回：小偏航时提示返回原路线，暂停转向播报，不重算。
     case guidingBack
     case rerouting
     case arrived
@@ -20,6 +20,7 @@ struct NavigationPosition: Equatable, Sendable {
 }
 
 enum NavigationGeometry {
+    /// 开始半径（米）：当前位置离路线起点不超过它才能开始导航。
     static let maximumStartDistance: Double = 200
     static let offRouteDistance: Double = 60
     static let majorDeviationDistance: Double = 200
@@ -98,19 +99,12 @@ enum NavigationGeometry {
     }
 
     private static func distance(from start: Coordinate, to end: Coordinate) -> Double {
-        CLLocation(latitude: start.latitude, longitude: start.longitude)
-            .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+        start.distance(to: end)
     }
 }
 
-/// 重算器：返回从起点到终点的一条路线。`targetDuration` 为 0 表示剩余目标时长已用完，只要直达路线。
-typealias NavigationRerouter = @Sendable (
-    _ origin: Coordinate,
-    _ destination: Coordinate,
-    _ activity: Activity,
-    _ pace: Pace,
-    _ targetDuration: TimeInterval
-) async throws -> RouteCandidate
+/// 重算器：按规划请求返回一条路线。期望总耗时为 0 表示剩余目标时长已用完，只要直达路线。
+typealias NavigationRerouter = @Sendable (RoutePlanRequest) async throws -> RouteCandidate
 
 @MainActor
 @Observable
@@ -151,14 +145,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     init(
         usesSystemServices: Bool = true,
-        rerouter: @escaping NavigationRerouter = { origin, destination, activity, pace, targetDuration in
-            try await RoutePlanner().plan(
-                origin: origin,
-                destination: destination,
-                activity: activity,
-                pace: pace,
-                targetDuration: targetDuration
-            ).recommended
+        rerouter: @escaping NavigationRerouter = { request in
+            try await RoutePlanner().plan(request).recommended
         }
     ) {
         self.usesSystemServices = usesSystemServices
@@ -180,7 +168,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             return
         }
         guard NavigationGeometry.canStart(at: currentLocation, routeOrigin: context.origin) else {
-            errorMessage = "请先到达路线起点 200 米范围内。"
+            errorMessage = "请先到达路线起点 \(Int(NavigationGeometry.maximumStartDistance)) 米范围内。"
             return
         }
         guard context.route.coordinates.count > 1 else {
@@ -279,9 +267,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
         // 到达需同时走完路线的大半：绕圈的终点就是起点，刚出发时不能算到达。
         if let destination, position.distanceRemainingMeters < route.distanceMeters / 2,
-           CLLocation(latitude: location.latitude, longitude: location.longitude).distance(
-            from: CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
-        ) <= 25 {
+           location.distance(to: destination.coordinate) <= 25 {
             arrive()
             return
         }
@@ -345,7 +331,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
-        speak("已偏离路线，正在重新规划")
+        speak("已偏离路线，正在重算路线")
         // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
         let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
         rerouteGeneration += 1
@@ -354,7 +340,13 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             guard let self else { return }
             defer { if rerouteGeneration == generation { rerouteTask = nil } }
             do {
-                let newRoute = try await rerouter(location, destination.coordinate, activity, pace, remainingTarget)
+                let newRoute = try await rerouter(RoutePlanRequest(
+                    origin: location,
+                    destination: destination.coordinate,
+                    activity: activity,
+                    pace: pace,
+                    targetDuration: remainingTarget
+                ))
                 guard rerouteGeneration == generation, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)
                 if remainingTarget == 0 {

@@ -62,7 +62,7 @@ struct PlannerModelTests {
         #expect(model.isPlanning == false)
     }
 
-    @Test func refreshExcludesRoutesFromPreviousBatch() async {
+    @Test func changingBatchExcludesRoutesFromPreviousBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
         let model = makeModel(routes: routes)
         await model.planning?.value
@@ -70,13 +70,13 @@ struct PlannerModelTests {
 
         // 同一条最佳路线再次返回，另一条稍差；换一批时应推荐稍差的那条。
         routes.queueDetours([.success(route(row: 1, meters: 5_000)), .success(route(row: 9, meters: 5_500))])
-        model.refresh()
+        model.changeBatch()
         await model.planning?.value
 
         #expect(model.plan?.recommended.coordinates == route(row: 9, meters: 5_500).coordinates)
     }
 
-    @Test func refreshStopsExcludingOldestSignatureAfterTenNewer() async {
+    @Test func changingBatchStopsExcludingOldestSignatureAfterTenNewer() async {
         // 第一批签名：最佳路线 + 直达 = 2。之后每次换一批，直达被排除，只新增两条绕行签名。
         let best = route(row: 1, meters: 5_000)
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(best)])
@@ -86,18 +86,18 @@ struct PlannerModelTests {
         // 4 次换一批后共 10 条签名，最佳路线仍被排除。
         for batch in 0..<4 {
             routes.queueDetours([.success(route(row: 10 + batch * 2, meters: 5_100)), .success(route(row: 11 + batch * 2, meters: 5_100))])
-            model.refresh()
+            model.changeBatch()
             await model.planning?.value
         }
         // 第 5 次：最佳路线仍被排除，批次只有新路线，签名增至 11 条，最早的最佳路线滚出窗口。
         routes.queueDetours([.success(best), .success(route(row: 30, meters: 5_500))])
-        model.refresh()
+        model.changeBatch()
         await model.planning?.value
         #expect(model.plan?.recommended.coordinates == route(row: 30, meters: 5_500).coordinates)
 
         // 第 6 次：最佳路线不再被排除，重新成为推荐。
         routes.queueDetours([.success(best), .success(route(row: 31, meters: 5_500))])
-        model.refresh()
+        model.changeBatch()
         await model.planning?.value
         #expect(model.plan?.recommended.coordinates == best.coordinates)
     }
@@ -347,7 +347,7 @@ struct PlannerModelTests {
 
     @Test func pickerListShowsReturnToStartWhenPinIsNearOrigin() async {
         let center = Coordinate(latitude: 0.001, longitude: 0)
-        let pin = Place(id: MapKitPlaceService.pinPlaceID, name: "科苑路", subtitle: "", coordinate: center)
+        let pin = Place.pin(at: center, name: "科苑路")
         let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 0.0012, longitude: 0))
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
@@ -367,7 +367,7 @@ struct PlannerModelTests {
 
     @Test func nearbyListShowsPinPlaceFirstThenNearbyPlaces() async {
         let center = Coordinate(latitude: 31.2, longitude: 121.6)
-        let pin = Place(id: MapKitPlaceService.pinPlaceID, name: "科苑路", subtitle: "", coordinate: center)
+        let pin = Place.pin(at: center, name: "科苑路")
         let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 31.2005, longitude: 121.6))
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
@@ -776,7 +776,7 @@ private struct DelayedNearbySearch: NearbyPlaceSearching {
 
     func places(near coordinate: Coordinate) async throws -> [Place] {
         if coordinate == slowCoordinate { try await Task.sleep(for: .milliseconds(600)) }
-        return [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: coordinate)]
+        return [Place.pin(at: coordinate)]
     }
 }
 

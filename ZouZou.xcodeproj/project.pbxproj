@@ -19,6 +19,7 @@
 		100000000000000000000009 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = F00000000000000000000002 /* MapLibre */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
 		10000000000000000000000B /* RouteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000D /* RouteDetailView.swift */; };
+		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +47,7 @@
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		20000000000000000000000D /* RouteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDetailView.swift; sourceTree = "<group>"; };
+		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -88,6 +90,7 @@
 				200000000000000000000007 /* PlannerModel.swift */,
 				20000000000000000000000C /* Navigation.swift */,
 				20000000000000000000000D /* RouteDetailView.swift */,
+				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000009 /* Info.plist */,
 			);
 			path = ZouZou;
@@ -225,6 +228,7 @@
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
 				10000000000000000000000B /* RouteDetailView.swift in Sources */,
+				10000000000000000000000C /* Formatting.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

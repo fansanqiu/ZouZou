@@ -30,7 +30,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
-    /// 未决定时请求"使用期间"权限；已授权时刷新位置。拒绝、受限由规划页面显示提示。
+    /// 未决定时请求"使用期间"权限；已授权时请求一次位置。拒绝、受限由规划页面显示提示。
     func request() {
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -104,7 +104,6 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
     static let nearbyRadius: Double = 300
     /// 类别词不超过 4 个，避免触发 MapKit 限流。
     static let nearbyCategories = ["地铁站", "小区", "大厦", "餐厅"]
-    static let pinPlaceID = "pin"
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         let region = coordinate.map {
@@ -148,12 +147,7 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
     /// 大头针所在位置：坐标保持原值，只用反向地理编码取名称。
     private static func pinPlace(at coordinate: Coordinate, gcj: Coordinate) async -> Place {
         let item = await reverseGeocode(gcj)
-        return Place(
-            id: pinPlaceID,
-            name: item?.name ?? "地图上的位置",
-            subtitle: item?.subtitle ?? "",
-            coordinate: coordinate
-        )
+        return Place.pin(at: coordinate, name: item?.name ?? Place.unnamedPinName, subtitle: item?.subtitle ?? "")
     }
 
     @MainActor
@@ -273,7 +267,7 @@ struct ValhallaService: RouteProvider {
     }
 
     /// 把多段路线合并为一条：几何按顺序首尾拼接，导航步骤的形状下标加上前面各段的点数偏移。
-    /// 中间点处的到达步骤（非最后一段）和出发步骤（非第一段）被跳过。
+    /// 中间点处的到达类步骤（非最后一段）和出发类步骤（非第一段）都被跳过，经过中间点时不播报。
     static func merge(legs: [Leg], distanceMeters: Double, activity: Activity) throws -> RawRoute {
         var coordinates: [Coordinate] = []
         var navigationSteps: [NavigationStep] = []

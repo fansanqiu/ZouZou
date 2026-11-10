@@ -238,8 +238,8 @@ struct RoutePlannerTests {
             coordinates: [Coordinate(latitude: 0.001, longitude: 0), destination.coordinate]
         )
         let recorder = RerouteRecorder()
-        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, targetDuration in
-            await recorder.record(targetDuration)
+        let controller = NavigationController(usesSystemServices: false) { request in
+            await recorder.record(request.targetDuration)
             return rerouted
         }
         let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -657,7 +657,7 @@ struct RoutePlannerTests {
             ]
         )
         let counter = RerouteCounter()
-        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, _ in
+        let controller = NavigationController(usesSystemServices: false) { _ in
             await counter.increment()
             return route
         }
@@ -693,8 +693,8 @@ struct RoutePlannerTests {
             durationSeconds: 650,
             coordinates: [Coordinate(latitude: 0.003, longitude: 0.001), destination.coordinate]
         )
-        let controller = NavigationController(usesSystemServices: false) { _, _, _, _, targetDuration in
-            try await onReroute(targetDuration)
+        let controller = NavigationController(usesSystemServices: false) { request in
+            try await onReroute(request.targetDuration)
             return rerouted
         }
         let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -756,9 +756,9 @@ struct LoopPlanningTests {
         // 终点离起点约 100 米：判定为绕圈。
         let destination = Coordinate(latitude: 0.0009, longitude: 0)
 
-        let plan = try await RoutePlanner(routing: provider).plan(
+        let plan = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: origin, destination: destination, activity: .running, pace: pace, targetDuration: 30 * 60
-        )
+        ))
 
         let requests = provider.requests
         #expect(requests.count == 3)
@@ -770,9 +770,9 @@ struct LoopPlanningTests {
 
     @Test func loopCandidatesHeadInDifferentDirections() async throws {
         let provider = RecordingRouteProvider(meters: [5_000, 5_000, 5_000])
-        _ = try await RoutePlanner(routing: provider).plan(
+        _ = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
-        )
+        ))
 
         let headings = provider.requests.map { heading(of: $0.waypoints) }
         #expect(headings.count == 3)
@@ -786,18 +786,18 @@ struct LoopPlanningTests {
     @Test func loopWithoutCandidateInsideToleranceIsClosest() async throws {
         // 目标 5 公里（30 分钟），候选都远短于目标。
         let provider = RecordingRouteProvider(meters: [2_000, 2_500, 1_500])
-        let plan = try await RoutePlanner(routing: provider).plan(
+        let plan = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
-        )
+        ))
         #expect(plan.match == .closest)
         #expect(plan.recommended.distanceMeters == 2_500)
     }
 
     @Test func loopExcludesCandidateWithTooManyRepeatedSegments() async throws {
         let provider = RecordingRouteProvider(meters: [5_000, 5_000, 5_000], repeatedIndex: 0)
-        let plan = try await RoutePlanner(routing: provider).plan(
+        let plan = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
-        )
+        ))
         #expect(plan.routes.count == 2)
         #expect(plan.routes.allSatisfy { $0.repeatedSegmentRatio <= RoutePlanner.maximumRepeatedSegmentRatio })
     }
@@ -832,9 +832,9 @@ struct LoopPlanningTests {
         let provider = RecordingRouteProvider(meters: [3_000, 3_000, 3_000])
         // 偏航时离起点 150 米，剩余 20 分钟：按绕圈重算，终点仍为起点。
         let current = Coordinate(latitude: 0.00135, longitude: 0)
-        _ = try await RoutePlanner(routing: provider).plan(
+        _ = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: current, destination: origin, activity: .running, pace: pace, targetDuration: 20 * 60
-        )
+        ))
         #expect(provider.requests.count == 3)
         #expect(provider.requests.allSatisfy { $0.waypoints.count == 2 && $0.destination == origin })
     }
@@ -843,9 +843,9 @@ struct LoopPlanningTests {
         let provider = RecordingRouteProvider(meters: [150, 800, 800, 800])
         // 剩余 5 分钟不足以绕圈：按点到点规则（直达 + 单个中间点）返回起点。
         let current = Coordinate(latitude: 0.00135, longitude: 0)
-        _ = try await RoutePlanner(routing: provider).plan(
+        _ = try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
             origin: current, destination: origin, activity: .running, pace: pace, targetDuration: 5 * 60
-        )
+        ))
         let requests = provider.requests
         #expect(requests.first?.waypoints.isEmpty == true)
         #expect(requests.allSatisfy { $0.waypoints.count <= 1 && $0.destination == origin })
@@ -874,7 +874,7 @@ struct LoopPlanningTests {
 
     @MainActor
     private func makeLoopController() -> (NavigationController, Date, LoopRerouteRecorder) {
-        let start = Place(id: MapKitPlaceService.pinPlaceID, name: "回到起点（绕圈）", subtitle: "", coordinate: origin)
+        let start = Place.pin(at: origin, name: "回到起点（绕圈）")
         let route = RouteCandidate(
             distanceMeters: 1_700,
             durationSeconds: 600,
@@ -887,8 +887,8 @@ struct LoopPlanningTests {
             ]
         )
         let recorder = LoopRerouteRecorder()
-        let controller = NavigationController(usesSystemServices: false) { _, destination, _, _, _ in
-            await recorder.record(destination)
+        let controller = NavigationController(usesSystemServices: false) { request in
+            await recorder.record(request.destination)
             return route
         }
         let startedAt = Date(timeIntervalSince1970: 1_700_000_000)

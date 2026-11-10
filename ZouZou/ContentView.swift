@@ -174,7 +174,7 @@ struct ContentView: View {
                 .navigationDestination(item: $detailRouteID) { id in
                     routeDetail(id)
                 }
-                // 重新规划后详情页里的路线不在新的一批中时，回到路线页。
+                // 再次规划后详情页里的路线不在新的批次中时，回到路线页。
                 .onChange(of: model.plan?.routes.map(\.id)) { _, ids in
                     if let detailRouteID, ids?.contains(detailRouteID) != true { self.detailRouteID = nil }
                 }
@@ -286,22 +286,22 @@ struct ContentView: View {
                 if navigation.state == .rerouting {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel("正在重新规划路线")
+                        .accessibilityLabel("正在重算路线")
                 }
             }
 
             if navigation.state == .guidingBack, let distance = navigation.distanceFromRoute {
-                Text(formatDistance(distance))
+                Text(Formatting.distance(distance))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: distance))
-                    .accessibilityLabel("距离路线 \(formatDistance(distance))")
+                    .accessibilityLabel("距离路线 \(Formatting.distance(distance))")
             } else if let distance = navigation.distanceToNextStep, navigation.state != .arrived {
-                Text(formatDistance(distance))
+                Text(Formatting.distance(distance))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: distance))
-                    .accessibilityLabel("下一步 \(formatDistance(distance))")
+                    .accessibilityLabel("下一步 \(Formatting.distance(distance))")
             }
 
             Text(navigation.state == .guidingBack ? "请返回原路线" : navigation.currentInstruction)
@@ -327,7 +327,7 @@ struct ContentView: View {
                     Text("剩余")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text(formatDistance(navigation.distanceRemaining))
+                    Text(Formatting.distance(navigation.distanceRemaining))
                         .font(.headline)
                         .monospacedDigit()
                         .contentTransition(.numericText(value: navigation.distanceRemaining))
@@ -343,7 +343,7 @@ struct ContentView: View {
                         Text("已运动")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Text(formatElapsed(navigation.elapsedTime(at: context.date)))
+                        Text(Formatting.elapsed(navigation.elapsedTime(at: context.date)))
                             .font(.headline)
                             .monospacedDigit()
                     }
@@ -396,7 +396,7 @@ struct ContentView: View {
         case .idle: "导航"
         case .navigating: "导航中"
         case .guidingBack: "引导返回"
-        case .rerouting: "正在重新规划"
+        case .rerouting: "正在重算"
         case .arrived: "已到达"
         }
     }
@@ -537,7 +537,7 @@ struct ContentView: View {
             Section {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
-                Button("重试", systemImage: "arrow.clockwise") { model.refresh() }
+                Button("重试", systemImage: "arrow.clockwise") { model.changeBatch() }
             }
         }
     }
@@ -578,7 +578,7 @@ struct ContentView: View {
                     loadingRow(origin == nil ? model.originStatus : "正在查找附近地点")
                 } else {
                     ForEach(model.nearbyPlaces) { place in
-                        placeRow(place, systemImage: place.id != MapKitPlaceService.pinPlaceID ? "mappin"
+                        placeRow(place, systemImage: !place.isPin ? "mappin"
                             : place.coordinate == model.origin ? "arrow.triangle.2.circlepath" : "mappin.circle.fill")
                     }
                 }
@@ -632,7 +632,7 @@ struct ContentView: View {
             }
 
             Button {
-                model.refresh()
+                model.changeBatch()
             } label: {
                 Label(model.isPlanning ? "正在更换路线" : "换一批", systemImage: "arrow.clockwise")
                     .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
@@ -682,7 +682,7 @@ struct ContentView: View {
                         .contentTransition(.symbolEffect(.replace))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(duration(route.durationSeconds))
+                            Text(Formatting.duration(route.durationSeconds))
                                 .font(.headline)
                                 .monospacedDigit()
                             if route.id == plan.recommendedRouteID {
@@ -694,7 +694,7 @@ struct ContentView: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
-                        Text("\(deltaDescription(route.durationSeconds)) · \(formatDistance(route.distanceMeters))")
+                        Text("\(deltaDescription(route.durationSeconds)) · \(Formatting.distance(route.distanceMeters))")
                             .font(.subheadline)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -763,10 +763,6 @@ struct ContentView: View {
 
     // MARK: - Formatting
 
-    private func duration(_ seconds: TimeInterval) -> String {
-        "\(Int((seconds / 60).rounded())) 分钟"
-    }
-
     private func deltaDescription(_ seconds: TimeInterval) -> String {
         let target = model.durationMinutes
         let minutes = Int(((seconds - Double(target * 60)) / 60).rounded())
@@ -781,15 +777,7 @@ struct ContentView: View {
 
     private func routeAccessibilityLabel(_ route: RouteCandidate, plan: RoutePlan) -> String {
         let kind = route.id == plan.recommendedRouteID ? "推荐路线" : "备选路线"
-        return "\(kind)，\(duration(route.durationSeconds))，\(formatDistance(route.distanceMeters))，\(deltaDescription(route.durationSeconds))，\(detourDescription(route.detourRatio))"
-    }
-
-    private func formatElapsed(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
-        let hours = total / 3600, minutes = total / 60 % 60, secs = total % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
-            : String(format: "%02d:%02d", minutes, secs)
+        return "\(kind)，\(Formatting.duration(route.durationSeconds))，\(Formatting.distance(route.distanceMeters))，\(deltaDescription(route.durationSeconds))，\(detourDescription(route.detourRatio))"
     }
 
     private func planExplanation(_ plan: RoutePlan) -> String? {
