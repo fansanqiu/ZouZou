@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: ready-for-human
 
 # 01：选点页作为首页（中心大头针、MapKit 附近地点与搜索）
 
@@ -25,3 +25,5 @@ Status: ready-for-agent
 ## Comments
 
 页面阶段已挪进规划页面状态（`page`、`choose`、`closeRoutePage`），视图只读取；列表项是否可选由 `canChooseDestination` 判定（授权精确定位即可选，坐标可尚未取得）。补上了过期附近请求不改写列表的代号检查及其测试；自动规划留给 03。
+
+2026-11-11：代码已在 zouzou-v3 集成分支完成并通过 88 个测试；剩余未勾选项需要真机或人工验证，验证后改为 resolved。

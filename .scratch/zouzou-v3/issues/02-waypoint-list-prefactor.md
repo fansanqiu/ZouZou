@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 02：预重构：路线提供者支持有序中间点列表
 

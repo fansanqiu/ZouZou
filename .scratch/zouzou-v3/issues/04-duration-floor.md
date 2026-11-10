@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # 04：时长下限
 
