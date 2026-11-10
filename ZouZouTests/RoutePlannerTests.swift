@@ -83,6 +83,41 @@ struct RoutePlannerTests {
         #expect(abs(points[0].longitude + 120.2) < 0.000001)
     }
 
+    @Test func mergesThreeLegsAndSkipsIntermediateArriveDepartSteps() throws {
+        let a = Coordinate(latitude: 0, longitude: 0)
+        let b = Coordinate(latitude: 0, longitude: 0.001)
+        let c = Coordinate(latitude: 0.001, longitude: 0.001)
+        let d = Coordinate(latitude: 0.001, longitude: 0)
+        // 两个中间点（b、c）→ 三段；每段以出发（1）开始、到达（4）结束
+        let legs = [
+            ValhallaService.Leg(coordinates: [a, b], maneuvers: [
+                .init(type: 1, streetNames: ["甲路"], beginShapeIndex: 0),
+                .init(type: 4, streetNames: nil, beginShapeIndex: 1),
+            ]),
+            ValhallaService.Leg(coordinates: [b, c], maneuvers: [
+                .init(type: 2, streetNames: nil, beginShapeIndex: 0),
+                .init(type: 10, streetNames: ["乙路"], beginShapeIndex: 0),
+                .init(type: 5, streetNames: nil, beginShapeIndex: 1),
+            ]),
+            ValhallaService.Leg(coordinates: [c, d], maneuvers: [
+                .init(type: 3, streetNames: nil, beginShapeIndex: 0),
+                .init(type: 15, streetNames: ["丙路"], beginShapeIndex: 0),
+                .init(type: 4, streetNames: nil, beginShapeIndex: 1),
+            ]),
+        ]
+
+        let route = try ValhallaService.merge(legs: legs, distanceMeters: 300, activity: .running)
+
+        #expect(route.coordinates == [a, b, b, c, c, d])
+        #expect(route.distanceMeters == 300)
+        #expect(route.navigationSteps == [
+            NavigationStep(shapeIndex: 0, instruction: "开始跑步导航，沿路线前进，进入甲路"),
+            NavigationStep(shapeIndex: 2, instruction: "右转，进入乙路"),
+            NavigationStep(shapeIndex: 4, instruction: "左转，进入丙路"),
+            NavigationStep(shapeIndex: 5, instruction: "已到达目的地"),
+        ])
+    }
+
     @Test func localizesNavigationManeuvers() {
         #expect(NavigationStep.localized(
             type: 10,
