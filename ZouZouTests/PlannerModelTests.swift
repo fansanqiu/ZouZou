@@ -351,6 +351,79 @@ struct PlannerModelTests {
         #expect(model.destinationQuery == "星巴克")
         #expect(model.selectedPlace?.id == "other")
         #expect(model.plan == nil)
+        #expect(model.page == .route)
+    }
+
+    @Test func startsOnPickerPage() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+        #expect(model.page == .picker)
+    }
+
+    @Test func closingRoutePageReturnsToPickerAndKeepsDestination() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        model.destinationQuery = "终点"
+        await model.createPlan()
+        #expect(model.plan != nil)
+
+        model.closeRoutePage()
+
+        #expect(model.page == .picker)
+        #expect(model.plan == nil)
+        #expect(model.selectedPlace == destination)
+        #expect(model.destinationQuery == "终点")
+    }
+
+    @Test(arguments: [LocationState.approximate(nil), .denied, .restricted])
+    func placesAreNotChoosableWithoutPreciseLocation(state: LocationState) {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: state
+        )
+
+        #expect(model.canChooseDestination == false)
+        #expect(model.locationPrompt != nil)
+        #expect(model.offersLocationSettings)
+
+        model.choose(destination)
+
+        #expect(model.page == .picker)
+        #expect(model.selectedPlace == nil)
+    }
+
+    @Test func placesAreChoosableWithPreciseLocation() {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        #expect(model.canChooseDestination)
+        #expect(model.offersLocationSettings == false)
+    }
+
+    @Test func staleNearbyRequestDoesNotOverwriteNewerList() async {
+        let old = Coordinate(latitude: 31.2, longitude: 121.6)
+        let new = Coordinate(latitude: 31.3, longitude: 121.7)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: DelayedNearbySearch(slowCoordinate: old),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        let stale = Task { await model.loadNearby(around: old) }
+        await Task.yield()
+        await model.loadNearby(around: new)
+        #expect(model.nearbyPlaces.first?.coordinate == new)
+        #expect(model.isLoadingNearby == false)
+
+        await stale.value
+        #expect(model.nearbyPlaces.first?.coordinate == new)
+        #expect(model.isLoadingNearby == false)
     }
 
     // MARK: - Helpers
@@ -445,6 +518,16 @@ private final class RecordingPlaceSearch: PlaceSearching, @unchecked Sendable {
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         lock.withLock { near = coordinate }
         return []
+    }
+}
+
+/// 对指定坐标的请求延迟返回，用来模拟晚到的过期结果；每次返回以该坐标为唯一一项。
+private struct DelayedNearbySearch: NearbyPlaceSearching {
+    let slowCoordinate: Coordinate
+
+    func places(near coordinate: Coordinate) async throws -> [Place] {
+        if coordinate == slowCoordinate { try await Task.sleep(for: .milliseconds(600)) }
+        return [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: coordinate)]
     }
 }
 

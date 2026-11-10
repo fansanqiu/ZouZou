@@ -1,9 +1,17 @@
 import Foundation
 import Observation
 
+/// 页面阶段：选点页（首页）与路线页。路线详情页属于路线页内部，不是单独的阶段。
+enum PlannerPage: Equatable {
+    case picker
+    case route
+}
+
 @MainActor
 @Observable
 final class PlannerModel {
+    /// 视图只读取页面阶段，通过"选择终点""关闭路线页"切换。导航开始或停止都不改变它，因此导航停止后仍停留在路线页。
+    private(set) var page: PlannerPage = .picker
     private(set) var activity: Activity = .cycling
     private(set) var durationMinutes = TargetDuration.initial
     private(set) var pace = Pace.initial(for: .cycling)
@@ -97,10 +105,24 @@ final class PlannerModel {
         clearPlan()
     }
 
-    /// 选中终点；搜索词保留，以便返回选点页时继续使用。
+    /// 选择终点：设置终点并进入路线页；搜索词保留，以便返回选点页时继续使用。没有精确定位时不响应。
     func choose(_ place: Place) {
+        guard canChooseDestination else { return }
         selectedPlace = place
         clearPlan()
+        page = .route
+    }
+
+    /// 关闭路线页：清空批次，回到选点页。终点保留，供地图回到原位。
+    func closeRoutePage() {
+        clearPlan()
+        page = .picker
+    }
+
+    /// 选点页列表项是否可选：只有授权了精确定位才可选（坐标可以尚未取得）。
+    var canChooseDestination: Bool {
+        if case .precise = locationState { return true }
+        return false
     }
 
     /// 地图停止拖动后调用：防抖后请求附近地点。调用方取消任务时丢弃结果。
@@ -113,11 +135,12 @@ final class PlannerModel {
             try await Task.sleep(for: .milliseconds(400))
             let places = try await nearbySearch.places(near: center)
             try Task.checkCancellation()
-            nearbyPlaces = places
+            // 有更新的请求时，旧结果不改写列表。
+            if generation == nearbyGeneration { nearbyPlaces = places }
         } catch is CancellationError {
         } catch {
             // 附近列表失败时只保留大头针所在位置，不弹错误。
-            if !Task.isCancelled {
+            if !Task.isCancelled, generation == nearbyGeneration {
                 nearbyPlaces = [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: center)]
             }
         }

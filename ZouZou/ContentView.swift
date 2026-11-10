@@ -8,8 +8,6 @@ struct ContentView: View {
     @State private var model = PlannerModel()
     @State private var location = LocationService()
     @State private var navigation = NavigationController()
-    /// false：选点页（首页）；true：选好终点后的路线页。
-    @State private var isRoutePage = false
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
@@ -31,7 +29,7 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
 
     private var origin: Coordinate? { model.origin }
-    private var isPickingDestination: Bool { !isRoutePage && !navigation.isActive }
+    private var isPickingDestination: Bool { model.page == .picker && !navigation.isActive }
     private var mapOrigin: Coordinate? {
         if isPickingDestination { return nil }
         return navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
@@ -160,7 +158,7 @@ struct ContentView: View {
     /// 选点页或路线页的内容；在 sheet 与宽屏侧栏中共用。
     @ViewBuilder
     private var panel: some View {
-        if isRoutePage {
+        if model.page == .route {
             plannerForm
                 .safeAreaInset(edge: .bottom, spacing: 0) { primaryActionBar }
                 .navigationTitle(model.selectedPlace?.name ?? "路线")
@@ -583,7 +581,7 @@ struct ContentView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(origin == nil)
+        .disabled(!model.canChooseDestination)
     }
 
     private func resultSection(_ plan: RoutePlan) -> some View {
@@ -695,16 +693,14 @@ struct ContentView: View {
 
     private func chooseDestination(_ place: Place) {
         isDestinationFocused = false
-        model.choose(place)
         sheetDetent = .medium
-        withAnimation(motion) { isRoutePage = true }
+        withAnimation(motion) { model.choose(place) }
     }
 
     /// 关闭路线页：回到选点页，地图停在刚才的终点，搜索词保留。
     private func closeRoutePage() {
-        model.clearPlan()
         centerTarget = model.selectedPlace?.coordinate
-        withAnimation(motion) { isRoutePage = false }
+        withAnimation(motion) { model.closeRoutePage() }
     }
 
     private func selectRouteOnMap(_ id: UUID) {
