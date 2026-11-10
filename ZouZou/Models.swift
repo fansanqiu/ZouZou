@@ -8,6 +8,12 @@ struct Coordinate: Codable, Hashable, Sendable {
     var clLocationCoordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
+
+    /// 两点间的大地距离（米）。
+    func distance(to other: Coordinate) -> Double {
+        CLLocation(latitude: latitude, longitude: longitude)
+            .distance(from: CLLocation(latitude: other.latitude, longitude: other.longitude))
+    }
 }
 
 enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {

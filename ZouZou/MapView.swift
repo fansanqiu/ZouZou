@@ -7,7 +7,10 @@ struct RouteMapView: UIViewRepresentable {
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
-    let isSelectingCoordinate: Bool
+    /// 选点页：地图中心显示固定的大头针，停止移动后回报中心坐标。
+    let showsCenterPin: Bool
+    /// 选点页的镜头目标；值变化时把地图中心移到这里。
+    let centerTarget: Coordinate?
     /// Follows the user's position and heading; used while navigating.
     let followsUser: Bool
     /// Incremented by the caller to snap the camera back to the user while navigating.
@@ -16,7 +19,7 @@ struct RouteMapView: UIViewRepresentable {
     let obscuredTop: CGFloat
     let obscuredBottom: CGFloat
     let reduceMotion: Bool
-    let onSelectCoordinate: (Coordinate) -> Void
+    let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
     let onFollowChange: (Bool) -> Void
 
@@ -28,17 +31,14 @@ struct RouteMapView: UIViewRepresentable {
         map.delegate = context.coordinator
         map.showsUserLocation = true
         map.automaticallyAdjustsContentInset = false
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTapMap(_:)))
-        tap.cancelsTouchesInView = false
-        tap.delegate = context.coordinator
-        map.addGestureRecognizer(tap)
+        context.coordinator.installPin(on: map)
         return map
     }
 
     func updateUIView(_ map: MLNMapView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.isSelectingCoordinate = isSelectingCoordinate
-        coordinator.onSelectCoordinate = onSelectCoordinate
+        coordinator.showsCenterPin = showsCenterPin
+        coordinator.onCameraIdle = onCameraIdle
         coordinator.onSelectRoute = onSelectRoute
         coordinator.onFollowChange = onFollowChange
         coordinator.reduceMotion = reduceMotion
@@ -51,6 +51,7 @@ struct RouteMapView: UIViewRepresentable {
             on: map
         )
         coordinator.applyFollow(followsUser, recenterRequest: recenterRequest, on: map)
+        coordinator.applyCenterTarget(showsCenterPin ? centerTarget : nil, on: map)
     }
 
     /// Carries route identity and emphasis through MapLibre's delegate callbacks.
@@ -65,30 +66,62 @@ struct RouteMapView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         private var annotationSignature = ""
         private var cameraSignature = ""
         private var appliedInsets = UIEdgeInsets.zero
         private var isFollowing = false
         private var lastRecenterRequest = 0
-        var isSelectingCoordinate = false
+        var showsCenterPin = false {
+            didSet { pinView.isHidden = !showsCenterPin }
+        }
         var reduceMotion = false
-        var onSelectCoordinate: ((Coordinate) -> Void)?
+        var onCameraIdle: ((Coordinate) -> Void)?
+        private var appliedCenterTarget: Coordinate?
+        private let pinView = UIImageView()
+        /// 地图可见区域（扣除浮层后）；大头针尖端固定在它的中心。
+        private let viewport = UILayoutGuide()
+        private var viewportTop: NSLayoutConstraint?
+        private var viewportBottom: NSLayoutConstraint?
         var onSelectRoute: ((UUID) -> Void)?
         var onFollowChange: ((Bool) -> Void)?
 
-        @objc func didTapMap(_ recognizer: UITapGestureRecognizer) {
-            guard isSelectingCoordinate, recognizer.state == .ended,
-                  let map = recognizer.view as? MLNMapView else { return }
-            let value = map.convert(recognizer.location(in: map), toCoordinateFrom: map)
-            onSelectCoordinate?(Coordinate(latitude: value.latitude, longitude: value.longitude))
+        func installPin(on map: MLNMapView) {
+            map.addLayoutGuide(viewport)
+            let top = viewport.topAnchor.constraint(equalTo: map.topAnchor)
+            let bottom = viewport.bottomAnchor.constraint(equalTo: map.bottomAnchor)
+            viewportTop = top
+            viewportBottom = bottom
+            let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
+            pinView.image = UIImage(systemName: "mappin", withConfiguration: config)?
+                .withTintColor(.systemRed, renderingMode: .alwaysOriginal)
+            pinView.translatesAutoresizingMaskIntoConstraints = false
+            pinView.isUserInteractionEnabled = false
+            pinView.isHidden = true
+            pinView.isAccessibilityElement = true
+            pinView.accessibilityLabel = "终点大头针，拖动地图调整位置"
+            map.addSubview(pinView)
+            NSLayoutConstraint.activate([
+                top, bottom,
+                viewport.leadingAnchor.constraint(equalTo: map.leadingAnchor),
+                viewport.trailingAnchor.constraint(equalTo: map.trailingAnchor),
+                pinView.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
+                pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor)
+            ])
         }
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
+        func applyCenterTarget(_ target: Coordinate?, on map: MLNMapView) {
+            // 离开选点页后清空，回来时同一个目标也会重新生效。
+            guard let target else { appliedCenterTarget = nil; return }
+            guard target != appliedCenterTarget else { return }
+            appliedCenterTarget = target
+            map.setCenter(target.clLocationCoordinate, zoomLevel: max(map.zoomLevel, 16), animated: !reduceMotion)
+        }
+
+        func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            guard showsCenterPin else { return }
+            let center = mapView.centerCoordinate
+            onCameraIdle?(Coordinate(latitude: center.latitude, longitude: center.longitude))
         }
 
         /// Keeps the camera viewport and the map ornaments clear of the floating sheet and cards.
@@ -104,6 +137,8 @@ struct RouteMapView: UIViewRepresentable {
             )
             guard insets != appliedInsets else { return }
             appliedInsets = insets
+            viewportTop?.constant = insets.top
+            viewportBottom?.constant = -insets.bottom
             map.setContentInset(insets, animated: false, completionHandler: nil)
             // MapLibre lays out the logo, attribution and compass inside the content inset, so they ride above the sheet.
         }
@@ -211,7 +246,7 @@ struct RouteMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
             mapView.deselectAnnotation(annotation, animated: false)
-            guard !isSelectingCoordinate,
+            guard !showsCenterPin,
                   let line = annotation as? RoutePolyline,
                   let id = line.routeID,
                   !line.isSelected else { return }

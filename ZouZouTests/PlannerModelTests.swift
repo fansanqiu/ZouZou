@@ -302,6 +302,57 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    // MARK: - 选点页
+
+    @Test func nearbyListShowsPinPlaceFirstThenNearbyPlaces() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let pin = Place(id: MapKitPlaceService.pinPlaceID, name: "科苑路", subtitle: "", coordinate: center)
+        let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 31.2005, longitude: 121.6))
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([pin, shop])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.loadNearby(around: center)
+
+        #expect(model.nearbyPlaces.map(\.name) == ["科苑路", "便利店"])
+        #expect(model.isLoadingNearby == false)
+    }
+
+    @Test func nearbyFailureKeepsOnlyPinnedLocation() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .failure(StubError())),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.loadNearby(around: center)
+
+        #expect(model.nearbyPlaces.count == 1)
+        #expect(model.nearbyPlaces.first?.name == "地图上的位置")
+        #expect(model.nearbyPlaces.first?.coordinate == center)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func choosingDestinationKeepsSearchQueryAndClearsBatch() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.createPlan()
+        model.destinationQuery = "星巴克"
+
+        model.choose(Place(id: "other", name: "星巴克", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
+
+        #expect(model.destinationQuery == "星巴克")
+        #expect(model.selectedPlace?.id == "other")
+        #expect(model.plan == nil)
+    }
+
     // MARK: - Helpers
 
     private func isolatedPreferences() -> UserDefaults {
@@ -394,5 +445,34 @@ private final class RecordingPlaceSearch: PlaceSearching, @unchecked Sendable {
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         lock.withLock { near = coordinate }
         return []
+    }
+}
+
+private struct StubNearbySearch: NearbyPlaceSearching {
+    let result: Result<[Place], Error>
+
+    func places(near coordinate: Coordinate) async throws -> [Place] {
+        try result.get()
+    }
+}
+
+/// MapKit 适配器内的 WGS-84 与 GCJ-02 互转。
+struct ChinaCoordinatesTests {
+    @Test func convertsShanghaiPointToGCJ() {
+        // 东方明珠：WGS 31.2397,121.4998 对应 GCJ 约 31.237686,121.504233（调研实测）。
+        let gcj = ChinaCoordinates.toGCJ(Coordinate(latitude: 31.2397, longitude: 121.4998))
+        #expect(gcj.distance(to: Coordinate(latitude: 31.237686, longitude: 121.504233)) < 5)
+    }
+
+    @Test func roundTripsWithinOneMeter() {
+        let wgs = Coordinate(latitude: 31.2035, longitude: 121.5880)
+        let back = ChinaCoordinates.toWGS(ChinaCoordinates.toGCJ(wgs))
+        #expect(back.distance(to: wgs) < 1)
+    }
+
+    @Test func leavesCoordinatesOutsideChinaUnchanged() {
+        let tokyo = Coordinate(latitude: 35.6812, longitude: 139.7671)
+        #expect(ChinaCoordinates.toGCJ(tokyo) == tokyo)
+        #expect(ChinaCoordinates.toWGS(tokyo) == tokyo)
     }
 }

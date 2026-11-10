@@ -1,5 +1,6 @@
 @preconcurrency import CoreLocation
 import Foundation
+@preconcurrency import MapKit
 import Observation
 
 @MainActor
@@ -90,68 +91,157 @@ enum LocationState: Equatable, Sendable {
     case precise(Coordinate?)
 }
 
-struct PhotonService: PlaceSearching {
-    private let endpoint = URL(string: "https://photon.komoot.io/api/")!
+/// 附近地点：输入坐标，返回按距离排序的地点列表；第一项是该坐标本身。
+protocol NearbyPlaceSearching: Sendable {
+    func places(near coordinate: Coordinate) async throws -> [Place]
+}
+
+/// Apple MapKit 的地点搜索与附近地点。MapKit 在中国大陆按 GCJ-02 解释输入、返回 GCJ-02，
+/// 坐标转换只在这里完成，领域模型始终是 WGS-84。
+struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
+    /// 附近地点的搜索半径（米）。
+    static let nearbyRadius: Double = 300
+    /// 类别词不超过 4 个，避免触发 MapKit 限流。
+    static let nearbyCategories = ["地铁站", "小区", "大厦", "餐厅"]
+    static let pinPlaceID = "pin"
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
-        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        var items = [
-            URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "limit", value: "5")
-        ]
-        if let coordinate {
-            items += [
-                URLQueryItem(name: "lat", value: String(coordinate.latitude)),
-                URLQueryItem(name: "lon", value: String(coordinate.longitude))
-            ]
+        let region = coordinate.map {
+            MKCoordinateRegion(
+                center: ChinaCoordinates.toGCJ($0).clLocationCoordinate,
+                latitudinalMeters: 20_000,
+                longitudinalMeters: 20_000
+            )
         }
-        components.queryItems = items
-        guard let url = components.url else { throw AppError.invalidInput("终点内容无效。") }
-        let (data, response) = try await URLSession.shared.data(from: url)
-        try Self.validate(response)
-        let payload = try JSONDecoder().decode(PhotonResponse.self, from: data)
-        return payload.features.compactMap { feature in
-            guard feature.geometry.coordinates.count >= 2 else { return nil }
-            let properties = feature.properties
-            let subtitle = [properties.street, properties.city, properties.state, properties.country]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let places = try await Self.localSearch(query: query, region: region, resultTypes: [.pointOfInterest, .address])
+        guard let coordinate else { return places }
+        return places.sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
+    }
+
+    func places(near coordinate: Coordinate) async throws -> [Place] {
+        let gcj = ChinaCoordinates.toGCJ(coordinate)
+        let region = MKCoordinateRegion(
+            center: gcj.clLocationCoordinate,
+            latitudinalMeters: Self.nearbyRadius * 2,
+            longitudinalMeters: Self.nearbyRadius * 2
+        )
+        async let pin = Self.pinPlace(at: coordinate, gcj: gcj)
+        let nearby = await withTaskGroup(of: [Place].self) { group in
+            for category in Self.nearbyCategories {
+                // 单个类别失败（包括限流）时忽略，列表至少保留第一项。
+                group.addTask { (try? await Self.localSearch(query: category, region: region, resultTypes: .pointOfInterest)) ?? [] }
+            }
+            var merged: [Place] = []
+            for await places in group { merged += places }
+            return merged
+        }
+        try Task.checkCancellation()
+        var seen = Set<String>()
+        let rest = nearby
+            .filter { $0.coordinate.distance(to: coordinate) <= Self.nearbyRadius }
+            .sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
+            .filter { seen.insert($0.name).inserted }
+        return [await pin] + rest.prefix(20)
+    }
+
+    /// 大头针所在位置：坐标保持原值，只用反向地理编码取名称。
+    private static func pinPlace(at coordinate: Coordinate, gcj: Coordinate) async -> Place {
+        let item = await reverseGeocode(gcj)
+        return Place(
+            id: pinPlaceID,
+            name: item?.name ?? "地图上的位置",
+            subtitle: item?.subtitle ?? "",
+            coordinate: coordinate
+        )
+    }
+
+    @MainActor
+    private static func reverseGeocode(_ gcj: Coordinate) async -> (name: String, subtitle: String)? {
+        let location = CLLocation(latitude: gcj.latitude, longitude: gcj.longitude)
+        guard let request = MKReverseGeocodingRequest(location: location),
+              let item = try? await request.mapItems.first else { return nil }
+        let name = item.name ?? item.address?.shortAddress
+        guard let name, !name.isEmpty else { return nil }
+        return (name, item.address?.shortAddress ?? "")
+    }
+
+    @MainActor
+    private static func localSearch(
+        query: String,
+        region: MKCoordinateRegion?,
+        resultTypes: MKLocalSearch.ResultType
+    ) async throws -> [Place] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = resultTypes
+        if let region { request.region = region }
+        let response: MKLocalSearch.Response
+        do {
+            response = try await MKLocalSearch(request: request).start()
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            return []
+        } catch {
+            throw AppError.invalidResponse
+        }
+        return response.mapItems.compactMap { item in
+            guard let name = item.name, !name.isEmpty else { return nil }
+            let gcj = Coordinate(latitude: item.location.coordinate.latitude, longitude: item.location.coordinate.longitude)
+            let coordinate = ChinaCoordinates.toWGS(gcj)
             return Place(
-                id: properties.osmID.map(String.init) ?? "\(feature.geometry.coordinates[0]),\(feature.geometry.coordinates[1])",
-                name: properties.name ?? properties.city ?? "地图位置",
-                subtitle: subtitle,
-                coordinate: Coordinate(latitude: feature.geometry.coordinates[1], longitude: feature.geometry.coordinates[0])
+                id: "\(name)-\(coordinate.latitude)-\(coordinate.longitude)",
+                name: name,
+                subtitle: item.address?.shortAddress ?? "",
+                coordinate: coordinate
             )
         }
     }
-
-    private static func validate(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else { throw AppError.service(http.statusCode) }
-    }
 }
 
-private struct PhotonResponse: Decodable {
-    let features: [Feature]
+/// WGS-84 与 GCJ-02 互转；中国境外不转换。
+enum ChinaCoordinates {
+    private static let a = 6_378_245.0
+    private static let ee = 0.006_693_421_622_965_943
 
-    struct Feature: Decodable {
-        let geometry: Geometry
-        let properties: Properties
+    static func isOutsideChina(_ c: Coordinate) -> Bool {
+        c.longitude < 72.004 || c.longitude > 137.8347 || c.latitude < 0.8293 || c.latitude > 55.8271
     }
 
-    struct Geometry: Decodable { let coordinates: [Double] }
+    static func toGCJ(_ c: Coordinate) -> Coordinate {
+        guard !isOutsideChina(c) else { return c }
+        let (dLat, dLon) = offset(c)
+        return Coordinate(latitude: c.latitude + dLat, longitude: c.longitude + dLon)
+    }
 
-    struct Properties: Decodable {
-        let osmID: Int?
-        let name: String?
-        let street: String?
-        let city: String?
-        let state: String?
-        let country: String?
-
-        enum CodingKeys: String, CodingKey {
-            case osmID = "osm_id"
-            case name, street, city, state, country
+    /// 迭代反解：从 GCJ 点出发，反复修正直到正向变换落回该点。
+    static func toWGS(_ gcj: Coordinate) -> Coordinate {
+        guard !isOutsideChina(gcj) else { return gcj }
+        var wgs = gcj
+        for _ in 0..<10 {
+            let forward = toGCJ(wgs)
+            let dLat = forward.latitude - gcj.latitude, dLon = forward.longitude - gcj.longitude
+            wgs = Coordinate(latitude: wgs.latitude - dLat, longitude: wgs.longitude - dLon)
+            if abs(dLat) < 1e-9, abs(dLon) < 1e-9 { break }
         }
+        return wgs
+    }
+
+    private static func offset(_ c: Coordinate) -> (Double, Double) {
+        let x = c.longitude - 105, y = c.latitude - 35
+        var dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
+        dLat += (20 * sin(6 * x * .pi) + 20 * sin(2 * x * .pi)) * 2 / 3
+        dLat += (20 * sin(y * .pi) + 40 * sin(y / 3 * .pi)) * 2 / 3
+        dLat += (160 * sin(y / 12 * .pi) + 320 * sin(y * .pi / 30)) * 2 / 3
+        var dLon = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
+        dLon += (20 * sin(6 * x * .pi) + 20 * sin(2 * x * .pi)) * 2 / 3
+        dLon += (20 * sin(x * .pi) + 40 * sin(x / 3 * .pi)) * 2 / 3
+        dLon += (150 * sin(x / 12 * .pi) + 300 * sin(x / 30 * .pi)) * 2 / 3
+        let radLat = c.latitude / 180 * .pi
+        var magic = sin(radLat)
+        magic = 1 - ee * magic * magic
+        let sqrtMagic = sqrt(magic)
+        dLat = dLat * 180 / ((a * (1 - ee)) / (magic * sqrtMagic) * .pi)
+        dLon = dLon * 180 / (a / sqrtMagic * cos(radLat) * .pi)
+        return (dLat, dLon)
     }
 }
 

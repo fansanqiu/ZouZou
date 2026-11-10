@@ -12,6 +12,6 @@ Bundle Identifier 为 `com.sanqiu.routeplanner`。如果该标识已被其他开
 
 ## 数据服务
 
-应用直接使用 OpenFreeMap、Photon 和 Valhalla 的公共服务。首次启动会说明精确位置、终点坐标和地图视区的传输范围。公共服务没有可用性保证，个人使用也需要控制请求频率。
+应用使用 OpenFreeMap 和 Valhalla 的公共服务，以及 Apple 地图（MapKit）的地点搜索。首次启动会说明精确位置、终点坐标和地图视区的传输范围。公共服务没有可用性保证，个人使用也需要控制请求频率。
 
-产品范围见 [spec](.scratch/zouzou-v1/spec.md)，术语见 [GLOSSARY](GLOSSARY.md)，技术约束见 [架构约束](docs/ARCHITECTURE.md)。
+产品范围见 [v3 spec](.scratch/zouzou-v3/spec.md)（在 [v2 spec](.scratch/zouzou-v1/spec.md) 基础上修改），术语见 [GLOSSARY](GLOSSARY.md)，技术约束见 [架构约束](docs/ARCHITECTURE.md)。

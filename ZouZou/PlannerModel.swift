@@ -10,6 +10,9 @@ final class PlannerModel {
     var destinationQuery = ""
     var selectedPlace: Place?
     var searchResults: [Place] = []
+    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置。
+    private(set) var nearbyPlaces: [Place] = []
+    private(set) var isLoadingNearby = false
     var plan: RoutePlan?
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
@@ -24,19 +27,23 @@ final class PlannerModel {
     }
 
     private let placeSearch: any PlaceSearching
+    private let nearbySearch: any NearbyPlaceSearching
     private let planner: RoutePlanner
     /// 偏好存储；测试时传入独立的 suite。
     let preferences: UserDefaults
     private var recentRouteSignatures: [String] = []
+    private var nearbyGeneration = 0
 
     init(
         planner: RoutePlanner = RoutePlanner(),
-        placeSearch: any PlaceSearching = PhotonService(),
+        placeSearch: any PlaceSearching = MapKitPlaceService(),
+        nearbySearch: any NearbyPlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined
     ) {
         self.planner = planner
         self.placeSearch = placeSearch
+        self.nearbySearch = nearbySearch
         self.preferences = preferences
         self.locationState = locationState
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
@@ -90,16 +97,35 @@ final class PlannerModel {
         clearPlan()
     }
 
+    /// 选中终点；搜索词保留，以便返回选点页时继续使用。
     func choose(_ place: Place) {
         selectedPlace = place
-        destinationQuery = place.name
-        searchResults = []
         clearPlan()
+    }
+
+    /// 地图停止拖动后调用：防抖后请求附近地点。调用方取消任务时丢弃结果。
+    func loadNearby(around center: Coordinate) async {
+        nearbyGeneration += 1
+        let generation = nearbyGeneration
+        isLoadingNearby = true
+        defer { if generation == nearbyGeneration { isLoadingNearby = false } }
+        do {
+            try await Task.sleep(for: .milliseconds(400))
+            let places = try await nearbySearch.places(near: center)
+            try Task.checkCancellation()
+            nearbyPlaces = places
+        } catch is CancellationError {
+        } catch {
+            // 附近列表失败时只保留大头针所在位置，不弹错误。
+            if !Task.isCancelled {
+                nearbyPlaces = [Place(id: MapKitPlaceService.pinPlaceID, name: "地图上的位置", subtitle: "", coordinate: center)]
+            }
+        }
     }
 
     func search() async {
         let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 2, selectedPlace?.name != query else {
+        guard query.count >= 1 else {
             searchResults = []
             return
         }

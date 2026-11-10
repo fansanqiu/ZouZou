@@ -8,8 +8,12 @@ struct ContentView: View {
     @State private var model = PlannerModel()
     @State private var location = LocationService()
     @State private var navigation = NavigationController()
-    /// 地图选点只用于终点。
-    @State private var isPickingDestinationOnMap = false
+    /// false：选点页（首页）；true：选好终点后的路线页。
+    @State private var isRoutePage = false
+    /// 选点页地图最近一次停下时的中心（大头针所在位置）。
+    @State private var mapCenter: Coordinate?
+    /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
+    @State private var centerTarget: Coordinate?
     @State private var isWideLayout = false
     @AppStorage("publicServiceConsent") private var hasConsent = false
     @State private var showingConsent = false
@@ -23,20 +27,23 @@ struct ContentView: View {
     @State private var navigationControlsTop: CGFloat = 0
     @State private var isFollowingUser = true
     @State private var recenterRequest = 0
-    @State private var mapPickCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
     private var origin: Coordinate? { model.origin }
+    private var isPickingDestination: Bool { !isRoutePage && !navigation.isActive }
     private var mapOrigin: Coordinate? {
-        navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
+        if isPickingDestination { return nil }
+        return navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
     }
     private var mapDestination: Coordinate? {
-        navigation.destination?.coordinate
+        if isPickingDestination { return nil }
+        return navigation.destination?.coordinate
             ?? (model.plan == nil ? model.selectedPlace?.coordinate : model.planDestination?.coordinate)
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
+        if isPickingDestination { return [] }
         return model.plan?.routes ?? []
     }
     private var mapSelectedRouteID: UUID? {
@@ -84,6 +91,13 @@ struct ContentView: View {
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
         }
+        .onChange(of: origin, initial: true) { _, origin in
+            if centerTarget == nil, let origin { centerTarget = origin }
+        }
+        .task(id: isPickingDestination ? mapCenter : nil) {
+            guard hasConsent, isPickingDestination, let mapCenter else { return }
+            await model.loadNearby(around: mapCenter)
+        }
         .task(id: model.destinationQuery) {
             guard hasConsent else { return }
             await model.search()
@@ -92,7 +106,7 @@ struct ContentView: View {
             if isActive { isFollowingUser = true }
         }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
-        .sensoryFeedback(.selection, trigger: mapPickCount)
+        .sensoryFeedback(.selection, trigger: model.selectedPlace)
         .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
         .sensoryFeedback(trigger: navigation.state) { old, new in
             switch (old, new) {
@@ -109,7 +123,7 @@ struct ContentView: View {
             }
             Button("稍后", role: .cancel) {}
         } message: {
-            Text("路线规划会向 OpenFreeMap、Photon 和 Valhalla 发送地图视区、当前位置与终点坐标。")
+            Text("路线规划会向 Apple 地图、OpenFreeMap 和 Valhalla 发送地图视区、当前位置与终点坐标。")
         }
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: hasError && !isPlannerSheetPresented, message: errorText, dismiss: clearErrors))
@@ -133,23 +147,37 @@ struct ContentView: View {
                     .frame(minWidth: 360, maxWidth: .infinity)
 
                 if !navigation.isActive {
-                    plannerForm
+                    panel
                         .frame(minWidth: 360, maxWidth: 480)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { primaryActionBar }
                         .transition(slide(from: .trailing))
                 }
             }
             .animation(motion, value: navigation.isActive)
-            .navigationTitle("走走")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    /// 选点页或路线页的内容；在 sheet 与宽屏侧栏中共用。
+    @ViewBuilder
+    private var panel: some View {
+        if isRoutePage {
+            plannerForm
+                .safeAreaInset(edge: .bottom, spacing: 0) { primaryActionBar }
+                .navigationTitle(model.selectedPlace?.name ?? "路线")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("关闭", systemImage: "xmark", action: closeRoutePage)
+                    }
+                }
+        } else {
+            destinationPicker
+                .navigationTitle("去哪里")
         }
     }
 
     private var plannerSheet: some View {
         NavigationStack {
-            plannerForm
-                .safeAreaInset(edge: .bottom, spacing: 0) { primaryActionBar }
-                .navigationTitle("走走")
+            panel
                 .navigationBarTitleDisplayMode(.inline)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
@@ -160,9 +188,6 @@ struct ContentView: View {
         // Hint toward the outcome: reveal the map when there is something new on it.
         .onChange(of: model.plan?.recommendedRouteID) { _, id in
             if id != nil, sheetDetent == .large { sheetDetent = .medium }
-        }
-        .onChange(of: isPickingDestinationOnMap) { _, picking in
-            sheetDetent = picking ? Self.peekDetent : .medium
         }
         .onChange(of: isDestinationFocused) { _, focused in
             if focused { sheetDetent = .large }
@@ -198,25 +223,22 @@ struct ContentView: View {
             selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin,
             destination: mapDestination,
-            isSelectingCoordinate: isPickingDestinationOnMap,
+            showsCenterPin: isPickingDestination,
+            centerTarget: centerTarget,
             followsUser: navigation.isActive,
             recenterRequest: recenterRequest,
             obscuredTop: obscuredTop,
             obscuredBottom: obscuredBottom,
             reduceMotion: reduceMotion,
-            onSelectCoordinate: selectCoordinate,
+            onCameraIdle: { mapCenter = $0 },
             onSelectRoute: selectRouteOnMap,
             onFollowChange: { isFollowingUser = $0 }
         )
         .accessibilityLabel("路线地图")
-        .accessibilityHint(isPickingDestinationOnMap ? Self.pickDestinationInstruction : "显示起点、终点和路线")
+        .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
         .ignoresSafeArea(edges: isWideLayout ? [] : .all)
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                if isPickingDestinationOnMap {
-                    selectionBanner
-                        .transition(slide(from: .top))
-                }
                 if navigation.isActive {
                     navigationCard
                         .onGeometryChange(for: CGFloat.self) {
@@ -237,30 +259,7 @@ struct ContentView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapHeight = $0 }
         .coordinateSpace(.named(Self.mapSpace))
-        .animation(motion, value: isPickingDestinationOnMap)
         .animation(motion, value: navigation.isActive)
-    }
-
-    private static let pickDestinationInstruction = "点按地图选择终点"
-
-    private var selectionBanner: some View {
-        HStack {
-            Label(Self.pickDestinationInstruction, systemImage: "hand.tap")
-                .font(.callout.weight(.semibold))
-            Spacer()
-            Button {
-                isPickingDestinationOnMap = false
-            } label: {
-                Image(systemName: "xmark")
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("取消地图选点")
-        }
-        .padding(.leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .padding(.horizontal)
-        .padding(.top, 8)
     }
 
     // MARK: - Navigation HUD
@@ -408,7 +407,6 @@ struct ContentView: View {
             originSection
             activitySection
             durationAndPaceSection
-            destinationSection
 
             if let plan = model.plan {
                 resultSection(plan)
@@ -420,8 +418,6 @@ struct ContentView: View {
         .scrollDismissesKeyboard(.interactively)
         .animation(motion, value: model.plan?.recommendedRouteID)
         .animation(motion, value: model.selectedRouteID)
-        .animation(motion, value: model.isSearching)
-        .animation(motion, value: model.searchResults.map(\.id))
         .animation(motion, value: model.locationPrompt)
     }
 
@@ -508,59 +504,86 @@ struct ContentView: View {
         }
     }
 
-    private var destinationSection: some View {
-        Section("终点") {
-            TextField("搜索地点", text: $model.destinationQuery)
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .focused($isDestinationFocused)
+    // MARK: - Destination picker
 
-            Button {
-                isDestinationFocused = false
-                isPickingDestinationOnMap = true
-            } label: {
-                Label("在地图上选择", systemImage: "map")
+    /// 选点页：搜索框为空时列出大头针附近的地点，有搜索词时列出搜索结果。点任意一项即确定终点。
+    private var destinationPicker: some View {
+        List {
+            Section {
+                TextField("搜索地点", text: $model.destinationQuery)
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .focused($isDestinationFocused)
             }
 
-            if model.isSearching {
-                HStack {
-                    ProgressView()
-                    Text("正在搜索")
+            if let prompt = model.locationPrompt {
+                Section {
+                    Label(prompt, systemImage: "location.slash")
                         .foregroundStyle(.secondary)
-                }
-            } else if !model.searchResults.isEmpty {
-                ForEach(model.searchResults) { place in
-                    Button {
-                        model.choose(place)
-                        isDestinationFocused = false
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(place.name)
-                                .foregroundStyle(.primary)
-                            if !place.subtitle.isEmpty {
-                                Text(place.subtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
+                    Button("前往设置", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
-                    .buttonStyle(.plain)
                 }
-            } else if shouldShowNoSearchResults {
-                Label("未找到地点，请尝试其他关键词", systemImage: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-            } else if let place = model.selectedPlace {
-                Label("已选择：\(place.name)", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary)
             }
+
+            Section {
+                if isSearchActive {
+                    if model.isSearching && model.searchResults.isEmpty {
+                        loadingRow("正在搜索")
+                    } else if model.searchResults.isEmpty {
+                        Label("未找到地点，请尝试其他关键词", systemImage: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(model.searchResults) { placeRow($0, systemImage: "magnifyingglass") }
+                    }
+                } else if model.nearbyPlaces.isEmpty {
+                    loadingRow(origin == nil ? model.originStatus : "正在查找附近地点")
+                } else {
+                    ForEach(model.nearbyPlaces) { place in
+                        placeRow(place, systemImage: place.id == MapKitPlaceService.pinPlaceID ? "mappin.circle.fill" : "mappin")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(isWideLayout ? .automatic : .hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .animation(motion, value: model.nearbyPlaces.map(\.id))
+        .animation(motion, value: model.searchResults.map(\.id))
+    }
+
+    private var isSearchActive: Bool {
+        !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func loadingRow(_ text: String) -> some View {
+        HStack {
+            ProgressView()
+            Text(text).foregroundStyle(.secondary)
         }
     }
 
-    private var shouldShowNoSearchResults: Bool {
-        let query = model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.count >= 2 && model.selectedPlace?.name != query
+    private func placeRow(_ place: Place, systemImage: String) -> some View {
+        Button { chooseDestination(place) } label: {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(place.name)
+                        .foregroundStyle(.primary)
+                    if !place.subtitle.isEmpty {
+                        Text(place.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } icon: {
+                Image(systemName: systemImage)
+                    .foregroundStyle(.red)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(origin == nil)
     }
 
     private func resultSection(_ plan: RoutePlan) -> some View {
@@ -670,16 +693,18 @@ struct ContentView: View {
         navigation.clearError()
     }
 
-    private func selectCoordinate(_ coordinate: Coordinate) {
-        guard isPickingDestinationOnMap else { return }
-        model.choose(Place(
-            id: "map-\(coordinate.latitude)-\(coordinate.longitude)",
-            name: "地图选点",
-            subtitle: String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude),
-            coordinate: coordinate
-        ))
-        mapPickCount += 1
-        isPickingDestinationOnMap = false
+    private func chooseDestination(_ place: Place) {
+        isDestinationFocused = false
+        model.choose(place)
+        sheetDetent = .medium
+        withAnimation(motion) { isRoutePage = true }
+    }
+
+    /// 关闭路线页：回到选点页，地图停在刚才的终点，搜索词保留。
+    private func closeRoutePage() {
+        model.clearPlan()
+        centerTarget = model.selectedPlace?.coordinate
+        withAnimation(motion) { isRoutePage = false }
     }
 
     private func selectRouteOnMap(_ id: UUID) {
