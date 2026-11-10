@@ -18,6 +18,8 @@ struct ContentView: View {
     @FocusState private var isDestinationFocused: Bool
     @State private var isDurationWheelExpanded = false
 
+    /// 路线详情页展示的路线；返回路线页时置空，选中的路线不受影响。
+    @State private var detailRouteID: UUID?
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
@@ -141,20 +143,21 @@ struct ContentView: View {
 
     /// Landscape and wide windows: map and form side by side.
     private var wideLayout: some View {
-        NavigationStack {
-            HStack(spacing: 0) {
-                mapLayer
-                    .frame(minWidth: 360, maxWidth: .infinity)
+        HStack(spacing: 0) {
+            mapLayer
+                .frame(minWidth: 360, maxWidth: .infinity)
 
-                if !navigation.isActive {
+            if !navigation.isActive {
+                // 侧栏有自己的导航栈，进入路线详情页时地图保持可见。
+                NavigationStack {
                     panel
-                        .frame(minWidth: 360, maxWidth: 480)
-                        .transition(slide(from: .trailing))
+                        .navigationBarTitleDisplayMode(.inline)
                 }
+                .frame(minWidth: 360, maxWidth: 480)
+                .transition(slide(from: .trailing))
             }
-            .animation(motion, value: navigation.isActive)
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .animation(motion, value: navigation.isActive)
     }
 
     /// 选点页或路线页的内容；在 sheet 与宽屏侧栏中共用。
@@ -167,6 +170,13 @@ struct ContentView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("关闭", systemImage: "xmark", action: closeRoutePage)
                     }
+                }
+                .navigationDestination(item: $detailRouteID) { id in
+                    routeDetail(id)
+                }
+                // 重新规划后详情页里的路线不在新的一批中时，回到路线页。
+                .onChange(of: model.plan?.routes.map(\.id)) { _, ids in
+                    if let detailRouteID, ids?.contains(detailRouteID) != true { self.detailRouteID = nil }
                 }
         } else {
             destinationPicker
@@ -644,12 +654,28 @@ struct ContentView: View {
         }
     }
 
-    /// 路线卡片：点卡片在地图上高亮该路线；右侧"出发"直接开始导航。
+    @ViewBuilder
+    private func routeDetail(_ id: UUID) -> some View {
+        if let route = model.plan?.routes.first(where: { $0.id == id }) {
+            RouteDetailView(
+                route: route,
+                destinationName: model.selectedPlace?.name ?? "终点",
+                departureBlockedReason: model.departureUnavailableReason(for: route),
+                depart: { depart(on: route) }
+            )
+            .scrollContentBackground(isWideLayout ? .automatic : .hidden)
+        }
+    }
+
+    /// 路线卡片：点卡片在地图上高亮该路线并进入详情页；右侧"出发"直接开始导航。
     private func routeCard(_ route: RouteCandidate, plan: RoutePlan) -> some View {
         let isSelected = model.selectedRouteID == route.id
         let blockedReason = model.departureUnavailableReason(for: route)
         return HStack(alignment: .center, spacing: 12) {
-            Button { model.selectRoute(route) } label: {
+            Button {
+                model.selectRoute(route)
+                detailRouteID = route.id
+            } label: {
                 HStack(alignment: .top) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
@@ -712,6 +738,8 @@ struct ContentView: View {
     private func depart(on route: RouteCandidate) {
         guard let context = model.navigationContext(for: route) else { return }
         model.selectRoute(route)
+        // 导航结束后回到路线页，而不是详情页。
+        detailRouteID = nil
         navigation.start(context: context, currentLocation: origin)
     }
 
@@ -762,12 +790,6 @@ struct ContentView: View {
         return hours > 0
             ? String(format: "%d:%02d:%02d", hours, minutes, secs)
             : String(format: "%02d:%02d", minutes, secs)
-    }
-
-    private func formatDistance(_ meters: Double) -> String {
-        meters < 1_000
-            ? "\(Int(meters.rounded())) 米"
-            : String(format: "%.1f 公里", meters / 1_000)
     }
 
     private func planExplanation(_ plan: RoutePlan) -> String? {
