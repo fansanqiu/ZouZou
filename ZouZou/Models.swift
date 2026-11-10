@@ -33,6 +33,12 @@ enum TargetDuration {
 
     /// 共 23 档：10–60 分钟每 5 分钟一档，60–240 分钟每 15 分钟一档。
     static let options: [Int] = Array(stride(from: 10, to: 60, by: 5)) + Array(stride(from: 60, through: 240, by: 15))
+
+    /// 时长下限：直达预计耗时向上取整到最近的档位；超过最大档时取最大档。
+    static func floor(directSeconds: TimeInterval) -> Int {
+        let minutes = directSeconds / 60
+        return options.first { Double($0) >= minutes } ?? options[options.count - 1]
+    }
 }
 
 struct Pace: Codable, Equatable, Sendable {

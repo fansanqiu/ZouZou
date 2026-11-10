@@ -13,7 +13,10 @@ final class PlannerModel {
     /// 视图只读取页面阶段，通过"选择终点""关闭路线页"切换。导航开始或停止都不改变它，因此导航停止后仍停留在路线页。
     private(set) var page: PlannerPage = .picker
     private(set) var activity: Activity = .cycling
-    private(set) var durationMinutes = TargetDuration.initial
+    /// 记住的期望总耗时：只有手动拨动滚轮才改变并写回偏好存储。
+    private(set) var rememberedDuration = TargetDuration.initial
+    /// 时长下限：直达预计耗时向上取整到档位；尚未得到直达预计耗时时为 nil。
+    private(set) var durationFloor: Int?
     private(set) var pace = Pace.initial(for: .cycling)
     var destinationQuery = ""
     var selectedPlace: Place?
@@ -69,7 +72,21 @@ final class PlannerModel {
         activity = storedActivity ?? .cycling
         pace = Self.rememberedPace(for: activity, in: preferences)
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
-        durationMinutes = TargetDuration.options.first { $0 == storedDuration } ?? TargetDuration.initial
+        rememberedDuration = TargetDuration.options.first { $0 == storedDuration } ?? TargetDuration.initial
+    }
+
+    /// 有效期望总耗时 = max(记住的期望总耗时, 时长下限)。
+    var durationMinutes: Int { max(rememberedDuration, durationFloor ?? 0) }
+
+    /// 记忆值低于下限、被自动调高时的提示。
+    var durationAdjustmentNotice: String? {
+        guard let floor = durationFloor, floor > rememberedDuration else { return nil }
+        return "已调整为至少 \(floor) 分钟"
+    }
+
+    /// 滚轮档位：只列出不低于时长下限的档位。
+    var durationOptions: [Int] {
+        TargetDuration.options.filter { $0 >= durationFloor ?? 0 }
     }
 
     var selectedRoute: RouteCandidate? {
@@ -104,6 +121,7 @@ final class PlannerModel {
 
     func chooseActivity(_ value: Activity) {
         activity = value
+        durationFloor = nil
         pace = Self.rememberedPace(for: value, in: preferences)
         preferences.set(value.rawValue, forKey: PreferenceKey.activity)
         parametersChanged()
@@ -111,21 +129,25 @@ final class PlannerModel {
 
     func choosePace(_ value: Pace) {
         pace = value
+        durationFloor = nil
         preferences.set(value.value, forKey: PreferenceKey.pace(for: value.activity))
         parametersChanged()
     }
 
+    /// 手动拨动滚轮：写回偏好存储。低于时长下限的档位不可选；有效期望总耗时变化时才重新规划。
     func chooseDuration(_ minutes: Int) {
-        guard TargetDuration.options.contains(minutes), minutes != durationMinutes else { return }
-        durationMinutes = minutes
+        guard durationOptions.contains(minutes) else { return }
+        let previous = durationMinutes
+        rememberedDuration = minutes
         preferences.set(minutes, forKey: PreferenceKey.duration)
-        parametersChanged()
+        if durationMinutes != previous { parametersChanged() }
     }
 
     /// 选择终点：设置终点并进入路线页；搜索词保留，以便返回选点页时继续使用。没有精确定位时不响应。
     func choose(_ place: Place) {
         guard canChooseDestination else { return }
         selectedPlace = place
+        durationFloor = nil
         page = .route
         startPlanning()
     }
@@ -134,6 +156,7 @@ final class PlannerModel {
     func closeRoutePage() {
         cancelPlanning()
         clearPlan()
+        durationFloor = nil
         page = .picker
     }
 
@@ -217,13 +240,18 @@ final class PlannerModel {
     private func runPlan(generation: Int, refreshing: Bool) async {
         guard let origin, let place = selectedPlace else { return }
         do {
+            // 先得到直达预计耗时，计算时长下限，再按有效期望总耗时完整规划（复用这次直达请求）。
+            let direct = try await planner.directRoute(origin: origin, destination: place.coordinate, activity: activity)
+            guard generation == planGeneration else { return }
+            durationFloor = TargetDuration.floor(directSeconds: pace.duration(for: direct.distanceMeters))
             let result = try await planner.plan(
                 origin: origin,
                 destination: place.coordinate,
                 activity: activity,
                 pace: pace,
                 targetDuration: TimeInterval(durationMinutes * 60),
-                excludingSignatures: refreshing ? Set(recentRouteSignatures) : []
+                excludingSignatures: refreshing ? Set(recentRouteSignatures) : [],
+                direct: direct
             )
             guard generation == planGeneration else { return }
             isPlanning = false

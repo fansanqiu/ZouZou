@@ -19,9 +19,15 @@ struct RoutePlanner: Sendable {
         activity: Activity,
         pace: Pace,
         targetDuration: TimeInterval,
-        excludingSignatures: Set<String> = []
+        excludingSignatures: Set<String> = [],
+        direct knownDirect: RawRoute? = nil
     ) async throws -> RoutePlan {
-        let direct = try await routing.route(from: origin, to: destination, activity: activity)
+        let direct: RawRoute
+        if let knownDirect {
+            direct = knownDirect
+        } else {
+            direct = try await directRoute(origin: origin, destination: destination, activity: activity)
+        }
         var rawRoutes = [direct]
 
         let directDuration = pace.duration(for: direct.distanceMeters)
@@ -59,6 +65,11 @@ struct RoutePlanner: Sendable {
             targetDuration: targetDuration,
             excludingSignatures: excludingSignatures
         )
+    }
+
+    /// 只求直达路线，用来得到直达预计耗时（计算时长下限）；结果可传回 `plan(direct:)` 复用。
+    func directRoute(origin: Coordinate, destination: Coordinate, activity: Activity) async throws -> RawRoute {
+        try await routing.route(from: origin, to: destination, activity: activity)
     }
 
     static func select(
