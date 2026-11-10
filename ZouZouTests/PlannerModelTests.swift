@@ -13,16 +13,19 @@ struct PlannerModelTests {
         coordinate: Coordinate(latitude: 0, longitude: 0.01)
     )
 
-    @Test func returnsOnlyDirectRouteWhenTargetIsShorterThanDirect() async {
-        // 跑步 6 分/公里，直达 5 公里 = 30 分钟，期望 20 分钟。
-        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+    @Test func directLongerThanMaximumGivesOnlyDirectRouteAtTwoHundredForty() async {
+        // 跑步 6 分/公里，直达 50 公里 = 300 分钟，超过最大档：下限取 240，只剩 240 一档，结果为直达。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 50_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
 
         await model.planning?.value
 
+        #expect(model.durationFloor == 240)
+        #expect(model.durationMinutes == 240)
+        #expect(model.durationOptions == [240])
         #expect(routes.detourRequestCount == 0)
         #expect(model.plan?.routes.count == 1)
-        #expect(model.plan?.recommended.distanceMeters == 5_000)
+        #expect(model.plan?.recommended.distanceMeters == 50_000)
         #expect(model.plan?.match == .direct)
         #expect(model.errorMessage == nil)
     }
@@ -377,7 +380,7 @@ struct PlannerModelTests {
         await model.planning?.value
         #expect(model.plan?.recommended.durationSeconds.rounded() == 1_000)
 
-        model.chooseDuration(10)
+        model.chooseDuration(45)
         #expect(model.plan == nil)
         await model.planning?.value
         #expect(model.plan != nil)
@@ -496,6 +499,85 @@ struct PlannerModelTests {
         await stale.value
         #expect(model.nearbyPlaces.first?.coordinate == new)
         #expect(model.isLoadingNearby == false)
+    }
+
+    // MARK: - 时长下限
+
+    @Test func raisesRememberedDurationToFloorWithoutWritingBack() async {
+        // 跑步 6 分/公里：直达 5.1 公里 = 30.6 分钟，向上取整到 35 分钟档。记忆值 20。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+
+        await model.planning?.value
+
+        #expect(model.durationFloor == 35)
+        #expect(model.durationMinutes == 35)
+        #expect(model.durationAdjustmentNotice == "已调整为至少 35 分钟")
+        #expect(model.preferences.integer(forKey: "duration") == 20)
+        #expect(model.errorMessage == nil)
+        #expect(model.plan != nil)
+        #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
+    }
+
+    @Test func wheelListsOnlyOptionsAtOrAboveFloorAndManualChoiceWritesBack() async {
+        // 直达 5.1 公里 = 30.6 分钟，下限 35。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.planning?.value
+        #expect(model.durationOptions.first == 35)
+        #expect(model.durationOptions.last == 240)
+
+        // 低于下限的档位不可选，记忆值不变。
+        model.chooseDuration(30)
+        #expect(model.durationMinutes == 35)
+        #expect(model.preferences.integer(forKey: "duration") == 20)
+
+        // 手动拨到下限档位：写回偏好存储，提示消失。
+        model.chooseDuration(35)
+        #expect(model.preferences.integer(forKey: "duration") == 35)
+        #expect(model.durationAdjustmentNotice == nil)
+
+        model.chooseDuration(50)
+        await model.planning?.value
+        #expect(model.durationMinutes == 50)
+        #expect(model.preferences.integer(forKey: "duration") == 50)
+        #expect(model.navigationContext?.targetDurationSeconds == 3_000.0)
+    }
+
+    @Test func noNoticeWhenRememberedDurationIsAboveFloor() async {
+        // 直达 1 公里 = 6 分钟，下限 10；记忆值 30 保持不变。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
+        let model = makeModel(routes: routes, durationMinutes: 30)
+        await model.planning?.value
+
+        #expect(model.durationFloor == 10)
+        #expect(model.durationMinutes == 30)
+        #expect(model.durationAdjustmentNotice == nil)
+    }
+
+    @Test func changingPaceOrActivityRecomputesFloor() async {
+        // 直达 5 公里。跑步 6 分/公里 = 30 分钟，下限 30；记忆值 20。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeModel(routes: routes, durationMinutes: 20)
+        await model.planning?.value
+        #expect(model.durationFloor == 30)
+        #expect(model.durationMinutes == 30)
+
+        // 7.5 分/公里 = 37.5 分钟，下限 40。
+        model.choosePace(Pace(activity: .running, value: 7.5))
+        await model.planning?.value
+        #expect(model.durationFloor == 40)
+        #expect(model.durationMinutes == 40)
+        #expect(model.durationAdjustmentNotice == "已调整为至少 40 分钟")
+        #expect(model.navigationContext?.targetDurationSeconds == 2_400.0)
+
+        // 骑行 18 公里/小时 = 16.7 分钟，下限 20，等于记忆值：不再提示。
+        model.chooseActivity(.cycling)
+        await model.planning?.value
+        #expect(model.durationFloor == 20)
+        #expect(model.durationMinutes == 20)
+        #expect(model.durationAdjustmentNotice == nil)
+        #expect(model.preferences.integer(forKey: "duration") == 20)
     }
 
     // MARK: - Helpers

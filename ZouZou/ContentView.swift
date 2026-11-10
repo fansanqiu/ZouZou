@@ -487,12 +487,20 @@ struct ContentView: View {
             .accessibilityLabel("总时长 \(model.durationMinutes) 分钟，\(model.pace.label)")
             .accessibilityHint(isDurationWheelExpanded ? "收起调整" : "展开调整总时长和配速")
 
+            // 记忆值低于时长下限、被自动调高时的提示。
+            if let notice = model.durationAdjustmentNotice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             if isDurationWheelExpanded {
+                // 滚轮只列出不低于时长下限的档位；拨动才写回偏好存储。
                 Picker("总时长", selection: Binding(
                     get: { model.durationMinutes },
                     set: { model.chooseDuration($0) }
                 )) {
-                    ForEach(TargetDuration.options, id: \.self) { minutes in
+                    ForEach(model.durationOptions, id: \.self) { minutes in
                         Text("\(minutes) 分钟").tag(minutes)
                     }
                 }
