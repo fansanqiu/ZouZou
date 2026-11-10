@@ -503,9 +503,9 @@ private final class StubRouteProvider: RouteProvider, @unchecked Sendable {
         lock.withLock { detours.append(contentsOf: results) }
     }
 
-    func route(from origin: Coordinate, to destination: Coordinate, via: Coordinate?, activity: Activity) async throws -> RawRoute {
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
         let result: Result<RawRoute, Error> = lock.withLock {
-            guard via != nil else { return direct }
+            guard !waypoints.isEmpty else { return direct }
             detourRequestCount += 1
             return detours.isEmpty ? .failure(StubError()) : detours.removeFirst()
         }

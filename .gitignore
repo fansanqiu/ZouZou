@@ -4,3 +4,4 @@ DerivedData/
 build/
 xcuserdata/
 *.xcuserstate
+.claude/worktrees/
