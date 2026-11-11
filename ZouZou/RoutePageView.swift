@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 路线页：运动方式、总时长与配速，以及路线列表（规划中、失败重试、批次与换一批）。
+/// 路线页：起终点卡片、运动方式、总时长与配速，以及路线列表（规划中、失败重试、批次与换一批）。
 struct RoutePageView: View {
     let model: PlannerModel
     let isWideLayout: Bool
@@ -8,6 +8,8 @@ struct RoutePageView: View {
     /// 点路线卡片时进入的路线详情页。
     @Binding var detailRouteID: UUID?
     let depart: (RouteCandidate) -> Void
+    /// 点终点一行：回到选点页（等同关闭路线页）。
+    let changeDestination: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -15,6 +17,7 @@ struct RoutePageView: View {
 
     var body: some View {
         Form {
+            endpointsSection
             if model.locationPrompt != nil || model.origin == nil {
                 originSection
             }
@@ -29,6 +32,46 @@ struct RoutePageView: View {
         .animation(motion, value: model.selectedRouteID)
         .animation(motion, value: model.isPlanning)
         .animation(motion, value: model.locationPrompt)
+    }
+
+    /// 起终点卡片：我的位置 / 终点名（可换行，不截断）。点终点一行回到选点页。
+    private var endpointsSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                endpointDot(.green)
+                Text("我的位置")
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("起点，我的位置")
+
+            Button(action: changeDestination) {
+                HStack(spacing: 12) {
+                    endpointDot(.red)
+                    Text(model.selectedPlace?.name ?? "终点")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("更改")
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("终点，\(model.selectedPlace?.name ?? "终点")")
+            .accessibilityHint("回到选点页更改终点")
+        }
+    }
+
+    private func endpointDot(_ color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .strokeBorder(.white, lineWidth: 2)
+            .frame(width: 14, height: 14)
+            .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+            .frame(width: 24)
+            .accessibilityHidden(true)
     }
 
     private var originSection: some View {
@@ -68,32 +111,29 @@ struct RoutePageView: View {
         }
     }
 
-    /// "总时长 · 配速"一行，点开后显示总时长滚轮和配速选项。
+    /// 总时长一行（点开展开滚轮）与配速一行（菜单选择器）。
     private var durationAndPaceSection: some View {
         Section {
             Button {
                 withAnimation(motion) { isDurationWheelExpanded.toggle() }
             } label: {
-                HStack {
-                    Text("\(model.durationMinutes) 分钟 · \(model.pace.label)")
-                        .monospacedDigit()
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .rotationEffect(.degrees(isDurationWheelExpanded ? 180 : 0))
-                        .foregroundStyle(.secondary)
+                LabeledContent("总时长") {
+                    HStack(spacing: 6) {
+                        Text("\(model.durationMinutes) 分钟")
+                            .monospacedDigit()
+                            .foregroundStyle(isDurationWheelExpanded ? Color.accentColor : .secondary)
+                            .contentTransition(.numericText())
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .rotationEffect(.degrees(isDurationWheelExpanded ? 180 : 0))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("总时长 \(model.durationMinutes) 分钟，\(model.pace.label)")
-            .accessibilityHint(isDurationWheelExpanded ? "收起调整" : "展开调整总时长和配速")
-
-            // 记忆值低于时长下限、被自动调高时的提示。
-            if let notice = model.durationAdjustmentNotice {
-                Text(notice)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            .accessibilityLabel("总时长 \(model.durationMinutes) 分钟")
+            .accessibilityHint(isDurationWheelExpanded ? "收起滚轮" : "展开滚轮调整总时长")
 
             if isDurationWheelExpanded {
                 // 滚轮只列出不低于时长下限的档位；拨动才写回偏好存储。
@@ -107,20 +147,25 @@ struct RoutePageView: View {
                 }
                 .pickerStyle(.wheel)
                 .labelsHidden()
+            }
 
-                Picker("配速或速度", selection: Binding(
-                    get: { model.pace.value },
-                    set: { value in
-                        if let pace = Pace.options(for: model.activity).first(where: { $0.value == value }) {
-                            model.choosePace(pace)
-                        }
-                    }
-                )) {
-                    ForEach(Pace.options(for: model.activity), id: \.value) { pace in
-                        Text(pace.label).tag(pace.value)
+            Picker("配速", selection: Binding(
+                get: { model.pace.value },
+                set: { value in
+                    if let pace = Pace.options(for: model.activity).first(where: { $0.value == value }) {
+                        model.choosePace(pace)
                     }
                 }
-                .pickerStyle(.menu)
+            )) {
+                ForEach(Pace.options(for: model.activity), id: \.value) { pace in
+                    Text(pace.label).tag(pace.value)
+                }
+            }
+            .pickerStyle(.menu)
+        } footer: {
+            // 记忆值低于时长下限、被自动调高时的提示。
+            if let notice = model.durationAdjustmentNotice {
+                Text(notice)
             }
         }
     }
@@ -143,12 +188,27 @@ struct RoutePageView: View {
         }
     }
 
+    /// 每张路线卡片单独成组，推荐路线用强调色底突出；"换一批"在最后。
+    @ViewBuilder
     private func resultSection(_ plan: RoutePlan) -> some View {
-        Section {
-            ForEach(plan.routes) { route in
+        ForEach(Array(plan.routes.enumerated()), id: \.element.id) { index, route in
+            Section {
                 routeCard(route, plan: plan)
+                    .listRowBackground(cardBackground(isRecommended: route.id == plan.recommendedRouteID))
+            } header: {
+                if index == 0 {
+                    HStack {
+                        Text(plan.match.title)
+                        Spacer()
+                        Text("\(plan.routes.count) 条路线")
+                            .foregroundStyle(.secondary)
+                            .textCase(nil)
+                    }
+                }
             }
+        }
 
+        Section {
             Button {
                 model.changeBatch()
             } label: {
@@ -157,14 +217,6 @@ struct RoutePageView: View {
                     .frame(maxWidth: .infinity)
             }
             .disabled(model.isPlanning)
-        } header: {
-            HStack {
-                Text(plan.match.title)
-                Spacer()
-                Text("\(plan.routes.count) 条路线")
-                    .foregroundStyle(.secondary)
-                    .textCase(nil)
-            }
         } footer: {
             if let explanation = planExplanation(plan) {
                 Text(explanation)
@@ -172,60 +224,77 @@ struct RoutePageView: View {
         }
     }
 
-    /// 路线卡片：点卡片在地图上高亮该路线并进入详情页；右侧"出发"直接开始导航。
+    @ViewBuilder
+    private func cardBackground(isRecommended: Bool) -> some View {
+        if isRecommended {
+            ZStack {
+                Color(.secondarySystemGroupedBackground)
+                Color.accentColor.opacity(0.12)
+            }
+        } else {
+            Color(.secondarySystemGroupedBackground)
+        }
+    }
+
+    /// 路线卡片两行：大号预计耗时与推荐标记；"目标差值 · 距离 · 路线类型"摘要。点卡片在地图上高亮该路线并进入详情页；右侧"出发"直接开始导航。
     private func routeCard(_ route: RouteCandidate, plan: RoutePlan) -> some View {
         let isSelected = model.selectedRouteID == route.id
+        let isRecommended = route.id == plan.recommendedRouteID
         let blockedReason = model.departureUnavailableReason(for: route)
         return HStack(alignment: .center, spacing: 12) {
             Button {
                 model.selectRoute(route)
                 detailRouteID = route.id
             } label: {
-                HStack(alignment: .top) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                        .contentTransition(.symbolEffect(.replace))
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(Formatting.duration(route.durationSeconds))
-                                .font(.headline)
-                                .monospacedDigit()
-                            if route.id == plan.recommendedRouteID {
-                                Text("推荐")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(Color.accentColor.opacity(0.15), in: .capsule)
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        Text("\(deltaDescription(route.durationSeconds)) · \(Formatting.distance(route.distanceMeters))")
-                            .font(.subheadline)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            .contentTransition(.symbolEffect(.replace))
+                        Text(Formatting.duration(route.durationSeconds))
+                            .font(.title2.weight(.bold))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Text(detourDescription(route.detourRatio))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        if let blockedReason {
-                            Text(blockedReason)
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
+                        if isRecommended {
+                            Text("推荐")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor, in: .capsule)
+                                .foregroundStyle(.white)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("\(deltaDescription(route.durationSeconds)) · \(Formatting.distance(route.distanceMeters)) · \(detourDescription(route.detourRatio))")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    if let blockedReason {
+                        Label(blockedReason, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(routeAccessibilityLabel(route, plan: plan))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            Button("出发") { depart(route) }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .disabled(blockedReason != nil)
-                .accessibilityHint(blockedReason ?? "开始语音导航")
+            Button {
+                depart(route)
+            } label: {
+                Text("出发")
+                    .font(.headline)
+                    .padding(.horizontal, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.green)
+            .disabled(blockedReason != nil)
+            .accessibilityHint(blockedReason ?? "开始语音导航")
         }
+        .padding(.vertical, 4)
     }
 
     private func deltaDescription(_ seconds: TimeInterval) -> String {
@@ -237,7 +306,7 @@ struct RoutePageView: View {
 
     private func detourDescription(_ ratio: Double) -> String {
         guard ratio > 1.005 else { return "最短直达" }
-        return "比直达多 \(Int(((ratio - 1) * 100).rounded()))% 路程"
+        return "比直达远 \(Int(((ratio - 1) * 100).rounded()))%"
     }
 
     private func routeAccessibilityLabel(_ route: RouteCandidate, plan: RoutePlan) -> String {

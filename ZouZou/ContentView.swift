@@ -165,9 +165,11 @@ struct ContentView: View {
                 isWideLayout: isWideLayout,
                 isDurationWheelExpanded: $isDurationWheelExpanded,
                 detailRouteID: $detailRouteID,
-                depart: depart(on:)
+                depart: depart(on:),
+                changeDestination: closeRoutePage
             )
-            .navigationTitle("我的位置 → \(model.selectedPlace?.name ?? "终点")")
+            // 起终点显示在内容顶部的卡片里，导航栏只保留关闭按钮。
+            .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark", action: closeRoutePage)
