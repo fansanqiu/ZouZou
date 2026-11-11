@@ -387,6 +387,26 @@ struct PlannerModelTests {
         #expect(model.nearbyPlaces.first?.coordinate == origin)
     }
 
+    /// 回归：起点在附近列表加载后移动到大头针处（定位持续更新），第一项随之变为"回到起点（绕圈）"；
+    /// 起点停在旧坐标时第一项保持反向地理编码名。
+    @Test func returnToStartFollowsOriginUpdatesAfterNearbyLoaded() async {
+        let center = Coordinate(latitude: 0.01, longitude: 0)
+        let pin = Place.pin(at: center, name: "Pudong")
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([pin])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.loadNearby(around: center)
+        #expect(model.nearbyPlaces.first?.name == "Pudong")
+
+        model.locationState = .precise(Coordinate(latitude: 0.01, longitude: 0.0001))
+        #expect(model.nearbyPlaces.first?.name == "回到起点（绕圈）")
+    }
+
     // MARK: - 选点页
 
     @Test func nearbyListShowsPinPlaceFirstThenNearbyPlaces() async {

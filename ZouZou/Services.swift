@@ -28,15 +28,19 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
+        // 起点要跟上实际位置：位置移动超过 5 米才回报，避免无谓刷新。
+        manager.distanceFilter = 5
     }
 
-    /// 未决定时请求"使用期间"权限；已授权时请求一次位置。拒绝、受限由规划页面显示提示。
+    /// 未决定时请求"使用期间"权限；已授权时持续更新位置。拒绝、受限由规划页面显示提示。
+    /// 只取一次位置（requestLocation）会让起点停在启动时的坐标，而地图上的蓝点继续移动，
+    /// 大头针对准蓝点时就判不出绕圈。
     func request() {
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
         case .authorizedAlways, .authorizedWhenInUse:
-            manager.requestLocation()
+            manager.startUpdatingLocation()
         default:
             break
         }
@@ -50,7 +54,9 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         if manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
-            manager.requestLocation()
+            manager.startUpdatingLocation()
+        } else {
+            manager.stopUpdatingLocation()
         }
     }
 
