@@ -2,7 +2,9 @@ Status: ready-for-agent
 
 # 走走 首版 spec
 
-术语以根目录 `GLOSSARY.md` 为准。本 spec 取代原 `docs/PRD.md`。技术选型、外部服务契约和隐私约束见 `docs/ARCHITECTURE.md`，两者有重叠时以本 spec 为准。
+文档角色：v2 历史基线。当前产品行为见 [v3 spec](../zouzou-v3/spec.md)；本文只提供 v3 明确继承且没有覆盖的规则。供应商、服务同意、请求预算和测试例外已由当前 [架构](../../docs/ARCHITECTURE.md) 及 [高德接入说明](../../docs/amap-setup.md) 覆盖，正文中的 Photon、单一公共服务和旧页面流程保留为历史记录。术语以根目录 [GLOSSARY](../../GLOSSARY.md) 为准。
+
+本文曾取代 `docs/PRD.md`。顶部状态保留原基线的分派状态，不代表当前工作区尚未实现。
 
 修订记录：
 

@@ -1,21 +1,23 @@
 import SwiftUI
 
 struct ContentView: View {
+    let provider: MapProvider
+    let changeProvider: (MapProvider) -> Void
     /// 最低高度：选点页露出搜索框和第一项，路线页露出起终点卡片。
     private static let peekDetent = PresentationDetent.height(200)
     /// 选点页和路线页共用同一组档位，在两页之间切换时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, .large]
-    private static let mapSpace = "map"
+    nonisolated private static let mapSpace = "map"
 
-    @State private var model = PlannerModel()
+    @State private var model: PlannerModel
     @State private var location = LocationService()
-    @State private var navigation = NavigationController()
+    @State private var navigation: NavigationController
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
     @State private var isWideLayout = false
-    @AppStorage("publicServiceConsent") private var hasConsent = false
+    @AppStorage private var hasConsent: Bool
     @State private var showingConsent = false
     @FocusState private var isDestinationFocused: Bool
     @State private var isDurationWheelExpanded = false
@@ -30,6 +32,16 @@ struct ContentView: View {
     @State private var isFollowingUser = true
     @State private var recenterRequest = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(provider: MapProvider = .personal, changeProvider: @escaping (MapProvider) -> Void = { _ in }) {
+        self.provider = provider
+        self.changeProvider = changeProvider
+        _hasConsent = AppStorage(wrappedValue: false, provider.consentKey)
+        _model = State(initialValue: provider.makeModel())
+        _navigation = State(initialValue: NavigationController(rerouter: { request in
+            try await provider.makePlanner().plan(request).recommended
+        }))
+    }
 
     private var origin: Coordinate? { model.origin }
     private var isPickingDestination: Bool { model.page == .picker && !navigation.isActive }
@@ -116,14 +128,14 @@ struct ContentView: View {
             default: nil
             }
         }
-        .alert("使用公共地图服务", isPresented: $showingConsent) {
+        .alert("使用\(provider.title)", isPresented: $showingConsent) {
             Button("允许") {
                 hasConsent = true
                 location.request()
             }
             Button("稍后", role: .cancel) {}
         } message: {
-            Text("路线规划会向 Apple 地图、OpenFreeMap 和 Valhalla 发送地图视区、当前位置与终点坐标。")
+            Text(provider.consentMessage)
         }
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: hasError && !isPlannerSheetPresented, message: errorText, dismiss: clearErrors))
@@ -191,6 +203,9 @@ struct ContentView: View {
                 isWideLayout: isWideLayout,
                 choose: chooseDestination
             )
+            .overlay(alignment: .bottomTrailing) {
+                providerMenu.padding(.trailing, 16).padding(.bottom, 8)
+            }
             // 选点页没有标题，搜索框固定在顶部。
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -220,10 +235,16 @@ struct ContentView: View {
         ContentUnavailableView {
             Label("需要地图服务", systemImage: "map")
         } description: {
-            Text("允许使用公共地图服务后，才能搜索地点和规划路线。")
+            VStack(spacing: 12) {
+                Text(provider.consentMessage)
+                if provider == .amap {
+                    Link("高德地图开放平台隐私政策", destination: URL(string: "https://lbs.amap.com/pages/privacy/")!)
+                }
+            }
         } actions: {
             Button("查看说明") { showingConsent = true }
                 .buttonStyle(.borderedProminent)
+            providerMenu
         }
     }
 
@@ -239,26 +260,7 @@ struct ContentView: View {
     }
 
     private var mapLayer: some View {
-        RouteMapView(
-            routes: mapRoutes,
-            selectedRouteID: mapSelectedRouteID,
-            origin: mapOrigin,
-            destination: mapDestination,
-            showsCenterPin: isPickingDestination,
-            centerTarget: centerTarget,
-            followsUser: navigation.isActive,
-            recenterRequest: recenterRequest,
-            obscuredTop: obscuredTop,
-            obscuredBottom: obscuredBottom,
-            reduceMotion: reduceMotion,
-            onCameraMove: { model.mapWillMove() },
-            onCameraIdle: { center in
-                mapCenter = center
-                model.mapDidStop(at: center)
-            },
-            onSelectRoute: selectRouteOnMap,
-            onFollowChange: { isFollowingUser = $0 }
-        )
+        mapView
         .accessibilityLabel("路线地图")
         .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
         .ignoresSafeArea(edges: isWideLayout ? [] : .all)
@@ -289,6 +291,63 @@ struct ContentView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapHeight = $0 }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
+    }
+
+    private var providerMenu: some View {
+        Menu {
+            ForEach(MapProvider.allCases) { option in
+                Button { changeProvider(option) } label: {
+                    Label(option.title, systemImage: option == provider ? "checkmark" : "map")
+                }
+                .disabled(!option.isSupported)
+            }
+        } label: {
+            Label(provider.title, systemImage: "map")
+                .font(.caption)
+                .padding(8)
+                .background(.regularMaterial, in: .capsule)
+        }
+        .accessibilityLabel("切换地图方案，当前\(provider.title)")
+    }
+
+    @ViewBuilder private var mapView: some View {
+        if provider == .amap {
+            #if targetEnvironment(simulator)
+            Text("高德地图 SDK 请使用 iPhone 真机运行。")
+            #else
+            AMapRouteMapView(
+                routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
+                origin: mapOrigin, destination: mapDestination,
+                showsCenterPin: isPickingDestination, centerTarget: centerTarget,
+                followsUser: navigation.isActive, recenterRequest: recenterRequest,
+                obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
+                onCameraMove: { model.mapWillMove() },
+                onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
+                onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
+            )
+            #endif
+        } else {
+            RouteMapView(
+                routes: mapRoutes,
+                selectedRouteID: mapSelectedRouteID,
+                origin: mapOrigin,
+                destination: mapDestination,
+                showsCenterPin: isPickingDestination,
+                centerTarget: centerTarget,
+                followsUser: navigation.isActive,
+                recenterRequest: recenterRequest,
+                obscuredTop: obscuredTop,
+                obscuredBottom: obscuredBottom,
+                reduceMotion: reduceMotion,
+                onCameraMove: { model.mapWillMove() },
+                onCameraIdle: { center in
+                    mapCenter = center
+                    model.mapDidStop(at: center)
+                },
+                onSelectRoute: selectRouteOnMap,
+                onFollowChange: { isFollowingUser = $0 }
+            )
+        }
     }
 
     @ViewBuilder

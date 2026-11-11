@@ -1,10 +1,10 @@
 # 走走
 
-个人使用的 iOS 跑步与骑行路线规划 App。输入期望总时长、配速或速度和终点后，应用从当前位置或地图选定起点生成优先直达的路线。
+面向中国大陆个人使用的 iOS 跑步与骑行路线规划 App。输入期望总时长、配速或速度和终点后，应用从当前精确位置生成优先直达的路线。
 
 ## 运行
 
-1. 使用 Xcode 打开 `ZouZou.xcodeproj`。
+1. 按 [高德接入说明](docs/amap-setup.md) 安装本地 SDK 并配置 iOS Key，再使用 Xcode 打开 `ZouZou.xcodeproj`。
 2. 在 `ZouZou` target 的 Signing & Capabilities 中选择自己的 Apple Developer Team。
 3. 连接运行 iOS 26 或更高版本的 iPhone，选择设备后运行。
 
@@ -12,6 +12,6 @@ Bundle Identifier 为 `com.sanqiu.routeplanner`。如果该标识已被其他开
 
 ## 数据服务
 
-应用使用 OpenFreeMap 和 Valhalla 的公共服务，以及 Apple 地图（MapKit）的地点搜索。首次启动会说明精确位置、终点坐标和地图视区的传输范围。公共服务没有可用性保证，个人使用也需要控制请求频率。
+真机默认使用高德地图、搜索与步骑行算路。选点页右下角可切换到「个人版备用」，保留 OpenFreeMap 底图、Apple 地点搜索和 Valhalla 公共算路服务。两种方案分别说明位置、搜索词和地图视区的传输范围并取得同意。arm64 模拟器使用个人版；高德实机验收和本地依赖限制见 [高德接入说明](docs/amap-setup.md)。
 
-产品范围见 [v3 spec](.scratch/zouzou-v3/spec.md)（在 [v2 spec](.scratch/zouzou-v1/spec.md) 基础上修改），术语见 [GLOSSARY](GLOSSARY.md)，技术约束见 [架构约束](docs/ARCHITECTURE.md)。
+产品范围见 [v3 spec](.scratch/zouzou-v3/spec.md)（在 [v2 spec](.scratch/zouzou-v1/spec.md) 基础上修改），术语见 [GLOSSARY](GLOSSARY.md)，技术边界见 [架构约束](docs/ARCHITECTURE.md)，地图方案取舍见 [ADR-0001](docs/adr/0001-amap-default-with-personal-backup.md)。历史调研保留原日期与上下文，当前接入及已验证范围以 [高德接入说明](docs/amap-setup.md) 为准。

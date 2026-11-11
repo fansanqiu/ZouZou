@@ -8,7 +8,7 @@ struct ZouZouApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            MapProviderRoot()
         }
     }
 }

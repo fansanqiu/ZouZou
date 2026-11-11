@@ -27,6 +27,11 @@ struct RouteMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    static func dismantleUIView(_ map: MLNMapView, coordinator: Coordinator) {
+        map.showsUserLocation = false
+        map.delegate = nil
+    }
+
     func makeUIView(context: Context) -> MLNMapView {
         let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")
         let map = MLNMapView(frame: .zero, styleURL: styleURL)
