@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct ContentView: View {
-    /// Lowest sheet height: title bar, one row and the primary button stay reachable.
+    /// 最低高度：选点页露出搜索框和第一项，路线页露出起终点卡片。
     private static let peekDetent = PresentationDetent.height(200)
+    /// 选点页和路线页共用同一组档位，在两页之间切换时高度保持不变。
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, .large]
     private static let mapSpace = "map"
 
     @State private var model = PlannerModel()
@@ -200,8 +202,7 @@ struct ContentView: View {
                 .navigationBarTitleDisplayMode(.inline)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-        // 路线页在中等高度和全屏之间拖动；选点页额外保留最低高度。
-        .presentationDetents(model.page == .route ? [.medium, .large] : [Self.peekDetent, .medium, .large], selection: $sheetDetent)
+        .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled()
@@ -325,7 +326,8 @@ struct ContentView: View {
 
     private func chooseDestination(_ place: Place) {
         isDestinationFocused = false
-        sheetDetent = .medium
+        // 搜索时升到了全高：收起键盘后回到中等高度，露出地图上的终点；其余高度保持不变。
+        if sheetDetent == .large { sheetDetent = .medium }
         withAnimation(motion) { model.choose(place) }
     }
 
