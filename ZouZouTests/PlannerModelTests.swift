@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import Testing
 @testable import ZouZou
 
@@ -405,6 +406,64 @@ struct PlannerModelTests {
 
         model.locationState = .precise(Coordinate(latitude: 0.01, longitude: 0.0001))
         #expect(model.nearbyPlaces.first?.name == "回到起点（绕圈）")
+    }
+
+    @Test func pickerRowsDescribeDistanceFromOriginExceptReturnToStart() async {
+        let center = Coordinate(latitude: 0.001, longitude: 0)
+        let far = Place(id: "far", name: "地铁站", subtitle: "", coordinate: Coordinate(latitude: 0.0108, longitude: 0), category: .subway)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([Place.pin(at: center, name: "科苑路"), far])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+
+        await model.loadNearby(around: center)
+
+        let loop = model.nearbyPlaces[0]
+        #expect(model.isReturnToStart(loop))
+        #expect(model.distanceDescription(to: loop) == nil)
+        #expect(!model.isReturnToStart(far))
+        #expect(model.distanceDescription(to: far) == "距你 1.2 公里")
+        #expect(model.nearbyPlaces[1].category == .subway)
+    }
+
+    @Test func pickerRowsHaveNoDistanceWithoutOrigin() {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(nil)
+        )
+        #expect(model.distanceDescription(to: destination) == nil)
+    }
+
+    @Test func pinIsLocatingFromMapMoveUntilNearbyLoaded() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([Place.pin(at: center, name: "科苑路")])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        await model.loadNearby(around: center)
+        #expect(!model.isLocatingPin)
+
+        // 移动后停在新位置：直到新的附近地点加载完成前都在定位。
+        model.mapWillMove()
+        #expect(model.isLocatingPin)
+        let moved = Coordinate(latitude: 31.201, longitude: 121.6)
+        model.mapDidStop(at: moved)
+        #expect(model.isLocatingPin)
+        await model.loadNearby(around: moved)
+        #expect(!model.isLocatingPin)
+
+        // 移动后停回原处：不会再请求附近地点，立即结束定位。
+        model.mapWillMove()
+        model.mapDidStop(at: moved)
+        #expect(!model.isLocatingPin)
     }
 
     // MARK: - 选点页
@@ -850,5 +909,47 @@ struct ChinaCoordinatesTests {
         let tokyo = Coordinate(latitude: 35.6812, longitude: 139.7671)
         #expect(ChinaCoordinates.toGCJ(tokyo) == tokyo)
         #expect(ChinaCoordinates.toWGS(tokyo) == tokyo)
+    }
+}
+
+/// MapKit 适配器的纯函数：大头针命名、附近列表整理和搜索结果类别。
+struct MapKitPlaceServiceTests {
+    private let center = Coordinate(latitude: 31.2035, longitude: 121.5880)
+
+    @Test func pinUsesStreetNameFromReverseGeocoding() {
+        let geocoded = MapKitPlaceService.GeocodedName(name: "Niudun Road", singleLineAddress: "Niudun Road, Pudong, Shanghai", cityName: "Shanghai")
+        #expect(MapKitPlaceService.pinName(geocoded: geocoded, nearby: [], at: center) == "Niudun Road")
+    }
+
+    @Test func pinBorrowsNearestPlaceWhenGeocodingOnlyGivesDistrict() {
+        // 模拟器实测：31.2035,121.5880 反向地理编码只得到 name=Pudong、地址=Shanghai。
+        let geocoded = MapKitPlaceService.GeocodedName(name: "Pudong", singleLineAddress: "Shanghai", cityName: "Shanghai")
+        let near = Place(id: "a", name: "食堂", subtitle: "", coordinate: Coordinate(latitude: 31.2038, longitude: 121.5880))
+        let farther = Place(id: "b", name: "中学", subtitle: "", coordinate: Coordinate(latitude: 31.2039, longitude: 121.5880))
+        #expect(MapKitPlaceService.pinName(geocoded: geocoded, nearby: [farther, near], at: center) == "食堂附近")
+    }
+
+    @Test func pinFallsBackToUnnamedWhenNothingSpecificIsClose() {
+        let geocoded = MapKitPlaceService.GeocodedName(name: "Pudong", singleLineAddress: "Shanghai", cityName: "Shanghai")
+        let far = Place(id: "a", name: "食堂", subtitle: "", coordinate: Coordinate(latitude: 31.2045, longitude: 121.5880))
+        #expect(MapKitPlaceService.pinName(geocoded: geocoded, nearby: [far], at: center) == "地图上的位置")
+        #expect(MapKitPlaceService.pinName(geocoded: nil, nearby: [], at: center) == "地图上的位置")
+    }
+
+    @Test func nearbyListSortsDeduplicatesAndDropsFarPlaces() {
+        let a = Place(id: "a1", name: "A", subtitle: "", coordinate: Coordinate(latitude: 31.2040, longitude: 121.5880), category: .office)
+        let aAgain = Place(id: "a2", name: "A", subtitle: "", coordinate: Coordinate(latitude: 31.2041, longitude: 121.5880), category: .restaurant)
+        let b = Place(id: "b", name: "B", subtitle: "", coordinate: Coordinate(latitude: 31.2036, longitude: 121.5880), category: .subway)
+        let tooFar = Place(id: "c", name: "C", subtitle: "", coordinate: Coordinate(latitude: 31.2100, longitude: 121.5880))
+        let list = MapKitPlaceService.nearbyList([aAgain, tooFar, a, b], around: center)
+        #expect(list.map(\.id) == ["b", "a1"])
+        #expect(list.map(\.category) == [.subway, .office])
+    }
+
+    @Test func searchResultCategoryComesFromPointOfInterestCategory() {
+        #expect(MapKitPlaceService.category(for: .publicTransport) == .subway)
+        #expect(MapKitPlaceService.category(for: .cafe) == .restaurant)
+        #expect(MapKitPlaceService.category(for: .park) == nil)
+        #expect(MapKitPlaceService.category(for: nil) == nil)
     }
 }

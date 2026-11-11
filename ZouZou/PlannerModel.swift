@@ -36,7 +36,36 @@ final class PlannerModel {
         guard let origin, let place = selectedPlace else { return false }
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
+
+    /// 选点页列表项是否为"回到起点（绕圈）"。
+    func isReturnToStart(_ place: Place) -> Bool {
+        guard let origin else { return false }
+        return place.isPin && place.coordinate == origin
+    }
+
+    /// 列表项离起点的距离文案，如"距你 120 米"；没有起点或就是起点时为 nil。
+    func distanceDescription(to place: Place) -> String? {
+        guard let origin, !isReturnToStart(place) else { return nil }
+        return "距你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
+    }
+
     private(set) var isLoadingNearby = false
+    /// 地图正在移动（大头针抬起）：从开始移动到下一次附近地点请求开始。
+    private(set) var isPinMoving = false
+    /// 最近一次请求附近地点的中心。
+    private var nearbyCenter: Coordinate?
+    /// 大头针所在位置还没确定：地图移动中或附近地点加载中。此时列表第一项显示"正在定位…"。
+    var isLocatingPin: Bool { isPinMoving || isLoadingNearby }
+
+    /// 地图开始移动。
+    func mapWillMove() {
+        isPinMoving = true
+    }
+
+    /// 地图停下。中心没变（不会再请求附近地点）时立即结束定位状态；否则等附近地点请求开始。
+    func mapDidStop(at center: Coordinate) {
+        if center == nearbyCenter { isPinMoving = false }
+    }
     var plan: RoutePlan?
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
@@ -160,6 +189,7 @@ final class PlannerModel {
     func choose(_ place: Place) {
         guard canChooseDestination else { return }
         selectedPlace = place
+        isPinMoving = false
         snapLoopDestination()
         durationFloor = nil
         page = .route
@@ -222,6 +252,8 @@ final class PlannerModel {
         nearbyGeneration += 1
         let generation = nearbyGeneration
         isLoadingNearby = true
+        isPinMoving = false
+        nearbyCenter = center
         defer { if generation == nearbyGeneration { isLoadingNearby = false } }
         do {
             try await Task.sleep(for: .milliseconds(400))

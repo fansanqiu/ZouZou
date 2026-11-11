@@ -108,8 +108,12 @@ protocol NearbyPlaceSearching: Sendable {
 struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
     /// 附近地点的搜索半径（米）。
     static let nearbyRadius: Double = 300
-    /// 类别词不超过 4 个，避免触发 MapKit 限流。
-    static let nearbyCategories = ["地铁站", "小区", "大厦", "餐厅"]
+    /// 类别词不超过 4 个，避免触发 MapKit 限流；每个类别词对应列表里的一种图标。
+    static let nearbyCategories: [(query: String, category: PlaceCategory)] = [
+        ("地铁站", .subway), ("小区", .residential), ("大厦", .office), ("餐厅", .restaurant)
+    ]
+    /// 反向地理编码只给出区县一级名称时，借用这个距离内最近的附近地点命名大头针所在位置。
+    static let pinLandmarkRadius: Double = 100
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         let region = coordinate.map {
@@ -131,39 +135,84 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
             latitudinalMeters: Self.nearbyRadius * 2,
             longitudinalMeters: Self.nearbyRadius * 2
         )
-        async let pin = Self.pinPlace(at: coordinate, gcj: gcj)
+        async let geocoded = Self.reverseGeocode(gcj)
         let nearby = await withTaskGroup(of: [Place].self) { group in
-            for category in Self.nearbyCategories {
+            for (query, category) in Self.nearbyCategories {
                 // 单个类别失败（包括限流）时忽略，列表至少保留第一项。
-                group.addTask { (try? await Self.localSearch(query: category, region: region, resultTypes: .pointOfInterest)) ?? [] }
+                group.addTask {
+                    let places = (try? await Self.localSearch(query: query, region: region, resultTypes: .pointOfInterest)) ?? []
+                    return places.map { $0.with(category: category) }
+                }
             }
             var merged: [Place] = []
             for await places in group { merged += places }
             return merged
         }
         try Task.checkCancellation()
-        var seen = Set<String>()
-        let rest = nearby
-            .filter { $0.coordinate.distance(to: coordinate) <= Self.nearbyRadius }
-            .sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
-            .filter { seen.insert($0.name).inserted }
-        return [await pin] + rest.prefix(20)
+        let rest = Self.nearbyList(nearby, around: coordinate)
+        let pin = Place.pin(at: coordinate, name: Self.pinName(geocoded: await geocoded, nearby: rest, at: coordinate))
+        return [pin] + rest
     }
 
-    /// 大头针所在位置：坐标保持原值，只用反向地理编码取名称。
-    private static func pinPlace(at coordinate: Coordinate, gcj: Coordinate) async -> Place {
-        let item = await reverseGeocode(gcj)
-        return Place.pin(at: coordinate, name: item?.name ?? Place.unnamedPinName, subtitle: item?.subtitle ?? "")
+    /// 附近地点：半径内按距离从近到远，按名称去重，最多 20 条。
+    static func nearbyList(_ places: [Place], around coordinate: Coordinate) -> [Place] {
+        var seen = Set<String>()
+        let sorted = places
+            .filter { $0.coordinate.distance(to: coordinate) <= nearbyRadius }
+            .sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
+            .filter { seen.insert($0.name).inserted }
+        return Array(sorted.prefix(20))
+    }
+
+    /// 反向地理编码结果中与命名有关的字段。
+    struct GeocodedName: Equatable, Sendable {
+        /// 地图服务给的名称：可能是道路门牌，也可能只是区县名（如"Pudong"）。
+        var name: String?
+        /// 不含国家的单行地址，如"No.2519 Jinke Road, Shanghai"；只到城市一级时只有城市名。
+        var singleLineAddress: String?
+        var cityName: String?
+    }
+
+    /// 大头针所在位置的名称：优先用道路或地点名；反向地理编码只到区县一级时，借用附近最近的地点（"XX附近"）；
+    /// 都取不到时为"地图上的位置"。
+    static func pinName(geocoded: GeocodedName?, nearby: [Place], at coordinate: Coordinate) -> String {
+        if let geocoded, let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
+           isStreetLevel(geocoded) {
+            return name
+        }
+        if let landmark = nearby.min(by: { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }),
+           landmark.coordinate.distance(to: coordinate) <= pinLandmarkRadius {
+            return "\(landmark.name)附近"
+        }
+        return Place.unnamedPinName
+    }
+
+    /// 单行地址里含有该名称、且比城市名多出一段（道路、门牌）时，名称才比区县更具体。
+    private static func isStreetLevel(_ geocoded: GeocodedName) -> Bool {
+        guard let address = geocoded.singleLineAddress, let name = geocoded.name else { return false }
+        return address.contains(name) && address != geocoded.cityName
+    }
+
+    /// 搜索结果的类别：由地图服务的兴趣点类别得到；没有对应图标的类别为 nil。
+    static func category(for poi: MKPointOfInterestCategory?) -> PlaceCategory? {
+        switch poi {
+        case .publicTransport?: .subway
+        case .restaurant?, .cafe?, .bakery?: .restaurant
+        default: nil
+        }
     }
 
     @MainActor
-    private static func reverseGeocode(_ gcj: Coordinate) async -> (name: String, subtitle: String)? {
+    private static func reverseGeocode(_ gcj: Coordinate) async -> GeocodedName? {
         let location = CLLocation(latitude: gcj.latitude, longitude: gcj.longitude)
         guard let request = MKReverseGeocodingRequest(location: location),
               let item = try? await request.mapItems.first else { return nil }
-        let name = item.name ?? item.address?.shortAddress
-        guard let name, !name.isEmpty else { return nil }
-        return (name, item.address?.shortAddress ?? "")
+        let representations = item.addressRepresentations
+        return GeocodedName(
+            name: item.name,
+            singleLineAddress: representations?.fullAddress(includingRegion: false, singleLine: true),
+            cityName: representations?.cityName
+        )
     }
 
     @MainActor
@@ -192,9 +241,16 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
                 id: "\(name)-\(coordinate.latitude)-\(coordinate.longitude)",
                 name: name,
                 subtitle: item.address?.shortAddress ?? "",
-                coordinate: coordinate
+                coordinate: coordinate,
+                category: category(for: item.pointOfInterestCategory)
             )
         }
+    }
+}
+
+private extension Place {
+    func with(category: PlaceCategory) -> Place {
+        Place(id: id, name: name, subtitle: subtitle, coordinate: coordinate, category: category)
     }
 }
 

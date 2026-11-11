@@ -19,6 +19,8 @@ struct RouteMapView: UIViewRepresentable {
     let obscuredTop: CGFloat
     let obscuredBottom: CGFloat
     let reduceMotion: Bool
+    /// 选点页：地图开始移动（大头针抬起）。
+    let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
     let onFollowChange: (Bool) -> Void
@@ -38,6 +40,7 @@ struct RouteMapView: UIViewRepresentable {
     func updateUIView(_ map: MLNMapView, context: Context) {
         let coordinator = context.coordinator
         coordinator.showsCenterPin = showsCenterPin
+        coordinator.onCameraMove = onCameraMove
         coordinator.onCameraIdle = onCameraIdle
         coordinator.onSelectRoute = onSelectRoute
         coordinator.onFollowChange = onFollowChange
@@ -73,12 +76,25 @@ struct RouteMapView: UIViewRepresentable {
         private var isFollowing = false
         private var lastRecenterRequest = 0
         var showsCenterPin = false {
-            didSet { pinView.isHidden = !showsCenterPin }
+            didSet {
+                pinView.isHidden = !showsCenterPin
+                pinShadow.isHidden = !showsCenterPin
+                if !showsCenterPin { setPinLifted(false, animated: false) }
+            }
         }
         var reduceMotion = false
+        var onCameraMove: (() -> Void)?
         var onCameraIdle: ((Coordinate) -> Void)?
         private var appliedCenterTarget: Coordinate?
         private let pinView = UIImageView()
+        /// 大头针抬起时落在地面上的阴影。
+        private let pinShadow = UIView()
+        private var isPinLifted = false
+        /// 这次移动是否由手势引起；只有手势移动停下时才给触感。
+        private var isGestureMove = false
+        private let dropFeedback = UIImpactFeedbackGenerator(style: .light)
+        /// 抬起时大头针上移的距离。
+        private static let pinLift: CGFloat = 8
         /// 地图可见区域（扣除浮层后）；大头针尖端固定在它的中心。
         private let viewport = UILayoutGuide()
         private var viewportTop: NSLayoutConstraint?
@@ -100,14 +116,46 @@ struct RouteMapView: UIViewRepresentable {
             pinView.isHidden = true
             pinView.isAccessibilityElement = true
             pinView.accessibilityLabel = "终点大头针，拖动地图调整位置"
+            pinShadow.translatesAutoresizingMaskIntoConstraints = false
+            pinShadow.isUserInteractionEnabled = false
+            pinShadow.isHidden = true
+            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+            pinShadow.layer.cornerRadius = 3
+            pinShadow.alpha = 0
+            map.addSubview(pinShadow)
             map.addSubview(pinView)
             NSLayoutConstraint.activate([
                 top, bottom,
                 viewport.leadingAnchor.constraint(equalTo: map.leadingAnchor),
                 viewport.trailingAnchor.constraint(equalTo: map.trailingAnchor),
                 pinView.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
-                pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor)
+                pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor),
+                pinShadow.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
+                pinShadow.centerYAnchor.constraint(equalTo: viewport.centerYAnchor),
+                pinShadow.widthAnchor.constraint(equalToConstant: 14),
+                pinShadow.heightAnchor.constraint(equalToConstant: 6)
             ])
+        }
+
+        /// 抬起：大头针上移并在地面留下阴影；落下：临界阻尼弹簧回到原位。减少动态效果时只淡入淡出阴影。
+        private func setPinLifted(_ lifted: Bool, animated: Bool) {
+            guard lifted != isPinLifted else { return }
+            isPinLifted = lifted
+            let changes = { [self] in
+                pinShadow.alpha = lifted ? 1 : 0
+                if !reduceMotion {
+                    pinView.transform = lifted ? CGAffineTransform(translationX: 0, y: -Self.pinLift) : .identity
+                }
+            }
+            guard animated else { changes(); return }
+            if reduceMotion {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
+            } else {
+                UIView.animate(
+                    withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction], animations: changes
+                )
+            }
         }
 
         func applyCenterTarget(_ target: Coordinate?, on map: MLNMapView) {
@@ -118,8 +166,20 @@ struct RouteMapView: UIViewRepresentable {
             map.setCenter(target.clLocationCoordinate, zoomLevel: max(map.zoomLevel, 16), animated: !reduceMotion)
         }
 
-        func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             guard showsCenterPin else { return }
+            let gestures: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
+            isGestureMove = !reason.intersection(gestures).isEmpty
+            if isGestureMove { dropFeedback.prepare() }
+            setPinLifted(true, animated: true)
+            onCameraMove?()
+        }
+
+        func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            guard showsCenterPin else { return }
+            if isPinLifted, isGestureMove { dropFeedback.impactOccurred() }
+            isGestureMove = false
+            setPinLifted(false, animated: true)
             let center = mapView.centerCoordinate
             onCameraIdle?(Coordinate(latitude: center.latitude, longitude: center.longitude))
         }

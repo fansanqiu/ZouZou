@@ -86,6 +86,16 @@ struct Place: Codable, Identifiable, Hashable, Sendable {
     let name: String
     let subtitle: String
     let coordinate: Coordinate
+    /// 地点类别，供列表选图标；适配器给不出时为 nil。
+    var category: PlaceCategory? = nil
+}
+
+/// 地点类别：附近地点按查找所用的类别词得到，搜索结果按地图服务给出的兴趣点类别得到。
+enum PlaceCategory: String, Codable, Hashable, Sendable {
+    case subway
+    case residential
+    case office
+    case restaurant
 }
 
 extension Place {

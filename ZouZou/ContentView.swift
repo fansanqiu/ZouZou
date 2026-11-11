@@ -187,7 +187,8 @@ struct ContentView: View {
                 isWideLayout: isWideLayout,
                 choose: chooseDestination
             )
-            .navigationTitle("去哪里")
+            // 选点页没有标题，搜索框固定在顶部。
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
@@ -247,7 +248,11 @@ struct ContentView: View {
             obscuredTop: obscuredTop,
             obscuredBottom: obscuredBottom,
             reduceMotion: reduceMotion,
-            onCameraIdle: { mapCenter = $0 },
+            onCameraMove: { model.mapWillMove() },
+            onCameraIdle: { center in
+                mapCenter = center
+                model.mapDidStop(at: center)
+            },
             onSelectRoute: selectRouteOnMap,
             onFollowChange: { isFollowingUser = $0 }
         )
