@@ -14,16 +14,16 @@ struct PlannerModelTests {
         coordinate: Coordinate(latitude: 0, longitude: 0.01)
     )
 
-    @Test func directLongerThanMaximumGivesOnlyDirectRouteAtTwoHundredForty() async {
-        // 跑步 6 分/公里，直达 50 公里 = 300 分钟，超过最大档：下限取 240，只剩 240 一档，结果为直达。
+    @Test func directLongerThanMaximumGivesOnlyDirectRouteUncapped() async {
+        // 跑步 6 分/公里，直达 50 公里 = 300 分钟，超过 90 分钟上限：下限不封顶，按 300 分钟只给直达。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 50_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
 
         await model.planning?.value
 
-        #expect(model.durationFloor == 240)
-        #expect(model.durationMinutes == 240)
-        #expect(model.durationOptions == [240])
+        #expect(model.durationFloor == 300)
+        #expect(model.durationMinutes == 300)
+        #expect(model.isDurationAdjusted)
         #expect(routes.detourRequestCount == 0)
         #expect(model.plan?.routes.count == 1)
         #expect(model.plan?.recommended.distanceMeters == 50_000)
@@ -181,8 +181,8 @@ struct PlannerModelTests {
 
     @Test(arguments: [
         (LocationState.notDetermined, nil as String?, false),
-        (.denied, "需要定位权限才能规划路线", true),
-        (.restricted, "需要定位权限才能规划路线", true),
+        (.denied, "打开定位后才能规划路线", true),
+        (.restricted, "打开定位后才能规划路线", true),
         (.approximate(Coordinate(latitude: 0, longitude: 0)), "需要开启精确位置", true),
     ])
     func cannotPlanWithoutPreciseLocation(state: LocationState, prompt: String?, offersSettings: Bool) async {
@@ -227,11 +227,11 @@ struct PlannerModelTests {
 
     // MARK: - 默认值与记忆
 
-    @Test func firstLaunchDefaultsToCyclingAtEighteenAndRunningAtSixMinutes() {
+    @Test func firstLaunchDefaultsToCyclingAtTwentyFourAndRunningAtSixMinutes() {
         let model = makeBareModel(preferences: isolatedPreferences())
 
         #expect(model.activity == .cycling)
-        #expect(model.pace == Pace(activity: .cycling, value: 18))
+        #expect(model.pace == Pace(activity: .cycling, value: 24))
 
         model.chooseActivity(.running)
 
@@ -242,28 +242,39 @@ struct PlannerModelTests {
         let preferences = isolatedPreferences()
         let first = makeBareModel(preferences: preferences)
         first.chooseActivity(.running)
-        first.choosePace(Pace(activity: .running, value: 5.25))
+        first.choosePace(Pace(activity: .running, value: 5))
 
         let relaunched = makeBareModel(preferences: preferences)
 
         #expect(relaunched.activity == .running)
-        #expect(relaunched.pace == Pace(activity: .running, value: 5.25))
+        #expect(relaunched.pace == Pace(activity: .running, value: 5))
     }
 
-    @Test func switchingActivityRestoresThatActivitysLastPace() {
+    @Test func choosingPaceSnapsToNearestPreset() {
         let model = makeBareModel(preferences: isolatedPreferences())
-        model.choosePace(Pace(activity: .cycling, value: 25))
         model.chooseActivity(.running)
-        model.choosePace(Pace(activity: .running, value: 7.5))
+        model.choosePace(Pace(activity: .running, value: 5.25))
+        #expect(model.pace == Pace(activity: .running, value: 5))
+    }
+
+    /// 切换运动方式：配速回到该方式的日常档（跑步 6:00、骑行 24），不沿用上次选的档。
+    @Test func switchingActivityResetsPaceToDailyPreset() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+        model.choosePace(Pace(activity: .cycling, value: 30))
+        model.chooseActivity(.running)
+        #expect(model.pace == Pace(activity: .running, value: 6))
+        model.choosePace(Pace(activity: .running, value: 7))
 
         model.chooseActivity(.cycling)
-        #expect(model.pace == Pace(activity: .cycling, value: 25))
+        #expect(model.pace == Pace(activity: .cycling, value: 24))
 
-        model.chooseActivity(.running)
-        #expect(model.pace == Pace(activity: .running, value: 7.5))
+        // 点当前方式不改配速。
+        model.choosePace(Pace(activity: .cycling, value: 30))
+        model.chooseActivity(.cycling)
+        #expect(model.pace == Pace(activity: .cycling, value: 30))
     }
 
-    @Test func fallsBackToInitialDefaultsWhenRememberedValuesAreOutOfOptions() {
+    @Test func rememberedPaceOutsidePresetsSnapsToNearest() {
         let preferences = isolatedPreferences()
         preferences.set("swimming", forKey: "activity")
         preferences.set(18.5, forKey: "pace.cycling")
@@ -271,41 +282,42 @@ struct PlannerModelTests {
 
         let model = makeBareModel(preferences: preferences)
         #expect(model.activity == .cycling)
-        #expect(model.pace == Pace(activity: .cycling, value: 18))
+        #expect(model.pace == Pace(activity: .cycling, value: 20))
 
         model.chooseActivity(.running)
         #expect(model.pace == Pace(activity: .running, value: 6))
     }
 
-    @Test func firstLaunchDefaultsToThirtyMinutesFromTwentyThreeOptions() {
+    @Test func firstLaunchDefaultsToThirtyMinutesFromSeventeenOptions() {
         let model = makeBareModel(preferences: isolatedPreferences())
 
         #expect(model.durationMinutes == 30)
-        #expect(TargetDuration.options == [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
-                                           75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240])
+        #expect(TargetDuration.options == Array(stride(from: 10, through: 90, by: 5)))
+        #expect(model.durationOptions.count == 17)
     }
 
     @Test func restoresChosenDurationAfterRelaunch() {
         let preferences = isolatedPreferences()
-        makeBareModel(preferences: preferences).chooseDuration(105)
+        makeBareModel(preferences: preferences).chooseDuration(85)
 
         let relaunched = makeBareModel(preferences: preferences)
 
-        #expect(relaunched.durationMinutes == 105)
+        #expect(relaunched.durationMinutes == 85)
     }
 
-    @Test(arguments: [70, 241, 5])
-    func fallsBackToThirtyMinutesWhenRememberedDurationIsOutOfOptions(stored: Int) {
+    @Test(arguments: [(241, 90), (105, 90), (5, 10), (72, 70), (73, 75)])
+    func rememberedDurationIsSanitizedToOptions(stored: Int, expected: Int) {
         let preferences = isolatedPreferences()
         preferences.set(stored, forKey: "duration")
 
-        #expect(makeBareModel(preferences: preferences).durationMinutes == 30)
+        #expect(makeBareModel(preferences: preferences).durationMinutes == expected)
     }
 
     @Test func durationOutsideOptionsCannotBeChosen() {
         let model = makeBareModel(preferences: isolatedPreferences())
 
-        model.chooseDuration(70)
+        model.chooseDuration(72)
+        model.chooseDuration(120)
 
         #expect(model.durationMinutes == 30)
     }
@@ -370,7 +382,7 @@ struct PlannerModelTests {
         #expect(model.selectedPlace?.coordinate == far.coordinate)
     }
 
-    @Test func pickerListShowsReturnToStartWhenPinIsNearOrigin() async {
+    @Test func pickerListNamesPinLoopWhenNearOrigin() async {
         let center = Coordinate(latitude: 0.001, longitude: 0)
         let pin = Place.pin(at: center, name: "科苑路")
         let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 0.0012, longitude: 0))
@@ -384,13 +396,14 @@ struct PlannerModelTests {
 
         await model.loadNearby(around: center)
 
-        #expect(model.nearbyPlaces.map(\.name) == ["回到起点（绕圈）", "便利店"])
-        #expect(model.nearbyPlaces.first?.coordinate == origin)
+        #expect(model.nearbyPlaces.map(\.name) == ["大头针这里", "便利店"])
+        #expect(model.nearbyPlaces.first?.coordinate == center)
+        #expect(model.isLoopCandidate(shop))
     }
 
     /// 回归：起点在附近列表加载后移动到大头针处（定位持续更新），第一项随之变为"回到起点（绕圈）"；
     /// 起点停在旧坐标时第一项保持反向地理编码名。
-    @Test func returnToStartFollowsOriginUpdatesAfterNearbyLoaded() async {
+    @Test func pinLoopNameFollowsOriginUpdatesAfterNearbyLoaded() async {
         let center = Coordinate(latitude: 0.01, longitude: 0)
         let pin = Place.pin(at: center, name: "Pudong")
         let model = PlannerModel(
@@ -405,10 +418,10 @@ struct PlannerModelTests {
         #expect(model.nearbyPlaces.first?.name == "Pudong")
 
         model.locationState = .precise(Coordinate(latitude: 0.01, longitude: 0.0001))
-        #expect(model.nearbyPlaces.first?.name == "回到起点（绕圈）")
+        #expect(model.nearbyPlaces.first?.name == "大头针这里")
     }
 
-    @Test func pickerRowsDescribeDistanceFromOriginExceptReturnToStart() async {
+    @Test func pickerRowsDescribeDistanceFromOrigin() async {
         let center = Coordinate(latitude: 0.001, longitude: 0)
         let far = Place(id: "far", name: "地铁站", subtitle: "", coordinate: Coordinate(latitude: 0.0108, longitude: 0), category: .subway)
         let model = PlannerModel(
@@ -422,10 +435,11 @@ struct PlannerModelTests {
         await model.loadNearby(around: center)
 
         let loop = model.nearbyPlaces[0]
-        #expect(model.isReturnToStart(loop))
-        #expect(model.distanceDescription(to: loop) == nil)
-        #expect(!model.isReturnToStart(far))
-        #expect(model.distanceDescription(to: far) == "距你 1.2 公里")
+        #expect(model.isLoopCandidate(loop))
+        #expect(model.distanceDescription(to: loop) == "离你 111 米")
+        #expect(model.placeDetail(loop) == "离你 111 米 · 骑一圈回到这里")
+        #expect(!model.isLoopCandidate(far))
+        #expect(model.distanceDescription(to: far) == "离你 1.2 公里")
         #expect(model.nearbyPlaces[1].category == .subway)
     }
 
@@ -463,6 +477,180 @@ struct PlannerModelTests {
         // 移动后停回原处：不会再请求附近地点，立即结束定位。
         model.mapWillMove()
         model.mapDidStop(at: moved)
+        #expect(!model.isLocatingPin)
+    }
+
+    /// 导航/小结期间地图在动（不在选点页）：回到选点页后不能卡在「正在定位…」。
+    @Test func mapMovesOffPickerDoNotLeaveLocatingStuck() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([Place.pin(at: center, name: "科苑路")])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        await model.loadNearby(around: center)
+        model.choose(model.nearbyPlaces[0])
+        #expect(model.page == .settings)
+
+        // 不在选点页：镜头移动不算大头针在动。
+        model.mapWillMove()
+        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.7))
+        #expect(!model.isPinMoving)
+
+        // 在路线页时开始移动、没停下就回到选点页（小结点「完成」）：关闭时清掉。
+        model.closeRoutePage()
+        model.mapWillMove()
+        model.closeRoutePage()
+        #expect(!model.isLocatingPin)
+        #expect(model.nearbyPlaces.count >= 1)
+    }
+
+    /// 地图停在新位置、附近地点请求却一直没来：最多 1 秒后结束「正在定位…」。
+    @Test func locatingSettlesWhenNoNearbyRequestFollows() async throws {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.mapWillMove()
+        model.mapDidStop(at: Coordinate(latitude: 31.25, longitude: 121.65))
+        #expect(model.isLocatingPin)
+        try await Task.sleep(for: .milliseconds(1_300))
+        #expect(!model.isLocatingPin)
+    }
+
+    /// 日志行格式：供 `xcrun simctl location start` 回放。
+    @Test func navigationLogLinesAreReplayable() {
+        #expect(NavigationLog.routeLines([
+            Coordinate(latitude: 31.2, longitude: 121.4),
+            Coordinate(latitude: 31.2001234, longitude: 121.4005678)
+        ]) == ["ZZROUTE 1/1 31.200000,121.400000 31.200123,121.400568"])
+
+        // 60 个点：25 + 25 + 10，三行，按顺序覆盖所有点，每行远小于 1 KB。
+        let many = (0..<60).map { Coordinate(latitude: 31 + Double($0) * 0.001, longitude: 121.123456) }
+        let lines = NavigationLog.routeLines(many)
+        #expect(lines.count == 3)
+        #expect(lines.map { $0.split(separator: " ")[1] } == ["1/3", "2/3", "3/3"])
+        #expect(lines.map { $0.split(separator: " ").count - 2 } == [25, 25, 10])
+        #expect(lines[1].split(separator: " ")[2] == "31.025000,121.123456")
+        #expect(lines.allSatisfy { $0.utf8.count < 1_000 })
+        let replayed = lines.flatMap { $0.split(separator: " ").dropFirst(2) }
+        #expect(replayed.count == 60)
+        #expect(replayed.last == "31.059000,121.123456")
+        #expect(NavigationLog.updateLine(travelled: 12.4, remaining: 1_336, far: false, state: .navigating)
+            == "ZZNAV travelled=12 remaining=1336 far=false state=navigating")
+    }
+
+    /// 没同意地图服务：附近只有一项「大头针这里」绕圈，不显示距离、不显示"正在定位…"；
+    /// 同意并拿到位置后换回正常的附近列表。
+    // MARK: - 等待位置（isAwaitingOrigin）
+
+    /// 点了「大头针这里」时还没有位置：终点坐标保留占位，isAwaitingOrigin = true，好不可点。
+    @Test func choosingPreConsentPinBeforeOriginSetsAwaitingOrigin() {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(nil)
+        )
+        model.isMapServiceAllowed = false
+        let pin = model.nearbyPlaces[0]
+        #expect(pin.isPreConsentPin)
+        // 精确定位已授权但还没拿到坐标：可以选，但终点要等位置。
+        #expect(model.canChooseDestination)
+        model.choose(pin)
+
+        #expect(model.page == .settings)
+        #expect(model.isAwaitingOrigin)
+        #expect(!model.canConfirmSettings)
+        #expect(model.settingsSubtitle == "正在找你的位置…")
+    }
+
+    /// 位置到达后自动修正终点坐标，不再等待。
+    @Test func originArrivalFixesAwaitingPinCoordinate() {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(nil)
+        )
+        model.isMapServiceAllowed = false
+        model.choose(model.nearbyPlaces[0])   // isAwaitingOrigin = true
+        #expect(model.isAwaitingOrigin)
+
+        let userLocation = Coordinate(latitude: 31.2, longitude: 121.6)
+        model.locationState = .precise(userLocation)
+
+        #expect(!model.isAwaitingOrigin)
+        #expect(model.canConfirmSettings)
+        #expect(model.selectedPlace?.coordinate == userLocation)
+        #expect(model.settingsSubtitle == "家门口绕圈")
+    }
+
+    /// 距离计算绝不用占位坐标（0,0），等待时 settingsSubtitle 只显示「正在找你的位置…」。
+    @Test func awaitingOriginNeverShowsSpuriousDistance() {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(nil)
+        )
+        model.isMapServiceAllowed = false
+        model.choose(model.nearbyPlaces[0])
+        #expect(model.isAwaitingOrigin)
+        #expect(model.destinationDistance == nil)
+        #expect(!model.settingsSubtitle.contains("公里"))
+    }
+
+    @Test func preConsentNearbyShowsSinglePinLoopRow() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 31.201, longitude: 121.6))
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([Place.pin(at: center, name: "科苑路"), shop])),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.isMapServiceAllowed = false
+
+        #expect(model.nearbyPlaces.count == 1)
+        let only = model.nearbyPlaces[0]
+        #expect(only.name == "大头针这里")
+        #expect(only.isPreConsentPin)
+        #expect(model.placeDetail(only) == "从这里出发跑一圈")
+        #expect(!model.placeDetail(only).contains("离你"))
+        #expect(!model.showsNearbySkeleton)
+        #expect(!model.isNearbyEmpty)
+
+        model.mapWillMove()
+        #expect(!model.isLocatingPin)
+        model.mapDidStop(at: center)
+        #expect(!model.isLocatingPin)
+
+        model.isMapServiceAllowed = true
+        await model.loadNearby(around: center)
+        #expect(model.nearbyPlaces.map(\.name) == ["科苑路", "便利店"])
+        #expect(!(model.nearbyPlaces.first?.isPreConsentPin ?? true))
+    }
+
+    /// 定位被拒：只出"打开定位后才能规划路线"提示，不显示"正在定位…"。
+    @Test func deniedLocationNeverShowsLocatingPin() async {
+        let center = Coordinate(latitude: 31.2, longitude: 121.6)
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: StubPlaceSearch(),
+            nearbySearch: StubNearbySearch(result: .success([Place.pin(at: center, name: "科苑路")])),
+            preferences: isolatedPreferences(),
+            locationState: .denied
+        )
+        #expect(model.locationPrompt == "打开定位后才能规划路线")
+        model.mapWillMove()
+        #expect(!model.isLocatingPin)
+        model.mapDidStop(at: center)
         #expect(!model.isLocatingPin)
     }
 
@@ -515,7 +703,7 @@ struct PlannerModelTests {
         #expect(model.destinationQuery == "星巴克")
         #expect(model.selectedPlace?.id == "other")
         #expect(model.plan == nil)
-        #expect(model.page == .route)
+        #expect(model.page == .settings)
     }
 
     @Test func choosingDestinationPlansWithoutPressingAnything() async {
@@ -536,17 +724,17 @@ struct PlannerModelTests {
         await model.planning?.value
         #expect(model.plan?.recommended.durationSeconds.rounded() == 1_800)
 
-        // 改为 7.5 分/公里：37.5 分钟。
-        model.choosePace(Pace(activity: .running, value: 7.5))
+        // 改为 7 分/公里：35 分钟。
+        model.choosePace(Pace(activity: .running, value: 7))
         #expect(model.plan == nil)
         #expect(model.isPlanning)
         await model.planning?.value
-        #expect(model.plan?.recommended.durationSeconds.rounded() == 2_250)
+        #expect(model.plan?.recommended.durationSeconds.rounded() == 2_100)
 
-        // 改为骑行 18 公里/小时：5 公里 1000 秒。
+        // 改为骑行 24 公里/小时：5 公里 750 秒。
         model.chooseActivity(.cycling)
         await model.planning?.value
-        #expect(model.plan?.recommended.durationSeconds.rounded() == 1_000)
+        #expect(model.plan?.recommended.durationSeconds.rounded() == 750)
 
         model.chooseDuration(45)
         #expect(model.plan == nil)
@@ -602,7 +790,8 @@ struct PlannerModelTests {
         #expect(model.page == .picker)
     }
 
-    @Test func closingRoutePageReturnsToPickerAndKeepsDestination() async {
+    /// 下滑关闭运动设置：回到未选中的选点页，搜索词保留。
+    @Test func closingRoutePageReturnsToUnselectedPickerAndKeepsQuery() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         model.destinationQuery = "终点"
@@ -613,7 +802,7 @@ struct PlannerModelTests {
 
         #expect(model.page == .picker)
         #expect(model.plan == nil)
-        #expect(model.selectedPlace == destination)
+        #expect(model.selectedPlace == nil)
         #expect(model.destinationQuery == "终点")
     }
 
@@ -680,30 +869,22 @@ struct PlannerModelTests {
 
         #expect(model.durationFloor == 35)
         #expect(model.durationMinutes == 35)
-        #expect(model.durationAdjustmentNotice == "已调整为至少 35 分钟")
+        #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 35 分钟。")
         #expect(model.preferences.integer(forKey: "duration") == 20)
         #expect(model.errorMessage == nil)
         #expect(model.plan != nil)
         #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
     }
 
-    @Test func wheelListsOnlyOptionsAtOrAboveFloorAndManualChoiceWritesBack() async {
+    @Test func wheelListsAllOptionsAndManualChoiceWritesBack() async {
         // 直达 5.1 公里 = 30.6 分钟，下限 35。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         await model.planning?.value
-        #expect(model.durationOptions.first == 35)
-        #expect(model.durationOptions.last == 240)
-
-        // 低于下限的档位不可选，记忆值不变。
-        model.chooseDuration(30)
+        #expect(model.durationOptions.first == 10)
+        #expect(model.durationOptions.last == 90)
         #expect(model.durationMinutes == 35)
         #expect(model.preferences.integer(forKey: "duration") == 20)
-
-        // 手动拨到下限档位：写回偏好存储，提示消失。
-        model.chooseDuration(35)
-        #expect(model.preferences.integer(forKey: "duration") == 35)
-        #expect(model.durationAdjustmentNotice == nil)
 
         model.chooseDuration(50)
         await model.planning?.value
@@ -731,18 +912,18 @@ struct PlannerModelTests {
         #expect(model.durationFloor == 30)
         #expect(model.durationMinutes == 30)
 
-        // 7.5 分/公里 = 37.5 分钟，下限 40。
-        model.choosePace(Pace(activity: .running, value: 7.5))
+        // 7 分/公里 = 35 分钟，下限 35。
+        model.choosePace(Pace(activity: .running, value: 7))
         await model.planning?.value
-        #expect(model.durationFloor == 40)
-        #expect(model.durationMinutes == 40)
-        #expect(model.durationAdjustmentNotice == "已调整为至少 40 分钟")
-        #expect(model.navigationContext?.targetDurationSeconds == 2_400.0)
+        #expect(model.durationFloor == 35)
+        #expect(model.durationMinutes == 35)
+        #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 35 分钟。")
+        #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
 
-        // 骑行 18 公里/小时 = 16.7 分钟，下限 20，等于记忆值：不再提示。
+        // 骑行 24 公里/小时 = 12.5 分钟，下限 15，低于记忆值：不再提示。
         model.chooseActivity(.cycling)
         await model.planning?.value
-        #expect(model.durationFloor == 20)
+        #expect(model.durationFloor == 15)
         #expect(model.durationMinutes == 20)
         #expect(model.durationAdjustmentNotice == nil)
         #expect(model.preferences.integer(forKey: "duration") == 20)
@@ -790,6 +971,7 @@ struct PlannerModelTests {
         model.choosePace(Pace(activity: .running, value: 6))
         model.chooseDuration(durationMinutes)
         model.choose(place ?? destination)
+        model.confirmSettings()
         return model
     }
 

@@ -548,8 +548,167 @@ struct RoutePlannerTests {
         #expect(controller.route != context.route)
     }
 
+    /// 到达半径 30 米：终点外 35 米不算到达，28 米算到达。
     @MainActor
-    @Test func arrivingWithinTwentyFiveMetersStopsFurtherPrompts() {
+    @Test func arrivalRadiusIsThirtyMeters() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.01 - 0.00032), now: startedAt.addingTimeInterval(290))
+        #expect(controller.state == .navigating)
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.01 - 0.00025), now: startedAt.addingTimeInterval(300))
+        #expect(controller.state == .arrived)
+    }
+
+    // MARK: - 绕圈到达（设计 §7）
+
+    /// 300 米见方的一圈（约 1336 米）：起点 → 东 → 东北 → 北 → 起点。
+    private static let loopCorners = [
+        Coordinate(latitude: 0, longitude: 0),
+        Coordinate(latitude: 0, longitude: 0.003),
+        Coordinate(latitude: 0.003, longitude: 0.003),
+        Coordinate(latitude: 0.003, longitude: 0),
+        Coordinate(latitude: 0, longitude: 0)
+    ]
+
+    @MainActor
+    private func startLoop(
+        coordinates: [Coordinate] = loopCorners,
+        distance: Double = 1_336
+    ) -> (NavigationController, Date) {
+        let origin = coordinates[0]
+        let route = RouteCandidate(distanceMeters: distance, durationSeconds: 480, coordinates: coordinates)
+        let controller = NavigationController(usesSystemServices: false) { _ in route }
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: Place.pin(at: origin, name: "大头针这里"),
+                activity: .cycling,
+                pace: Pace(activity: .cycling, value: 2.5),
+                targetDurationSeconds: 480
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        return (controller, startedAt)
+    }
+
+    /// 模拟器复现：绕圈出发时就在起点（也是终点）——必须仍在导航，剩余≈整圈。
+    @MainActor
+    @Test func loopStartAtStartIsNavigatingWithFullDistanceRemaining() {
+        let (controller, startedAt) = startLoop()
+        #expect(controller.state == .navigating)
+        #expect(abs(controller.distanceRemaining - 1_336) < 20)
+
+        let start = Self.loopCorners[0]
+        controller.update(location: start, now: startedAt.addingTimeInterval(1))
+        controller.update(location: start, now: startedAt.addingTimeInterval(30))
+        // 起点西南几米：离最后一段和第一段一样近，仍不能算到达或「快到了」。
+        controller.update(location: Coordinate(latitude: -0.00002, longitude: -0.00002), now: startedAt.addingTimeInterval(40))
+        #expect(controller.state == .navigating)
+        #expect(controller.distanceRemaining > 1_300)
+    }
+
+    /// 匹配位置：绕圈起点总是认成进度 0，而不是终点。
+    @Test func loopStartProjectsToBeginningOfRoute() throws {
+        let route = RouteCandidate(distanceMeters: 1_336, durationSeconds: 480, coordinates: Self.loopCorners)
+        let position = try #require(NavigationGeometry.position(
+            of: Coordinate(latitude: 0.00001, longitude: -0.00001), on: route
+        ))
+        #expect(position.distanceRemainingMeters > 1_300)
+    }
+
+    /// 走完整圈（≥80%，且离开过起点 100 米以上）后回到起点 30 米内：到达。
+    @MainActor
+    @Test func loopArrivesWithinThirtyMetersOfStartAfterEightyPercent() {
+        let (controller, startedAt) = startLoop()
+        let c = Self.loopCorners
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0002), now: startedAt.addingTimeInterval(5))
+        #expect(controller.state == .navigating)
+        controller.update(location: c[1], now: startedAt.addingTimeInterval(100))
+        controller.update(location: c[2], now: startedAt.addingTimeInterval(200))
+        controller.update(location: c[3], now: startedAt.addingTimeInterval(300))
+        #expect(controller.state == .navigating)
+        // 35 米：不到。
+        controller.update(location: Coordinate(latitude: 0.00032, longitude: 0), now: startedAt.addingTimeInterval(390))
+        #expect(controller.state == .navigating)
+        // 28 米：到。
+        controller.update(location: Coordinate(latitude: 0.00025, longitude: 0), now: startedAt.addingTimeInterval(400))
+        #expect(controller.state == .arrived)
+        #expect(controller.travelledDistance >= 1_336 * 0.8)
+    }
+
+    /// 走得不够 80%（抄近路回到起点）：不到达。
+    @MainActor
+    @Test func loopDoesNotArriveBeforeEightyPercentTravelled() {
+        let (controller, startedAt) = startLoop()
+        let c = Self.loopCorners
+        // 起点 → 东南角 334 米 → 往北半段 167 米 → 斜线回起点附近约 364 米。
+        controller.update(location: c[1], now: startedAt.addingTimeInterval(100))
+        controller.update(location: Coordinate(latitude: 0.0015, longitude: 0.003), now: startedAt.addingTimeInterval(150))
+        // 走过约 334 + 167 = 501；回起点 ≈ 372 → 共 ≈ 873 < 1069（80%）。
+        controller.update(location: Coordinate(latitude: 0.0002, longitude: 0), now: startedAt.addingTimeInterval(300))
+        #expect(controller.travelledDistance < 1_336 * 0.8)
+        #expect(controller.state != .arrived)
+    }
+
+    /// 走够 80% 但从没离开起点 100 米（在起点附近来回）：不到达。
+    @MainActor
+    @Test func loopDoesNotArriveWithoutLeavingStartByHundredMeters() {
+        let (controller, startedAt) = startLoop()
+        // 在起点东边 0～90 米来回 7 趟：约 1260 米 ≥ 80%，但最远只有 90 米。
+        var t = 20.0
+        for _ in 0..<7 {
+            controller.update(location: Coordinate(latitude: 0, longitude: 0.0008), now: startedAt.addingTimeInterval(t))
+            t += 20
+            controller.update(location: Coordinate(latitude: 0, longitude: 0.00001), now: startedAt.addingTimeInterval(t))
+            t += 20
+        }
+        #expect(controller.travelledDistance >= 1_336 * 0.8)
+        #expect(controller.state != .arrived)
+    }
+
+    /// 刚出发 10 秒内不判到达（点到点也一样）。
+    @MainActor
+    @Test func neverArrivesInFirstTenSeconds() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.01), now: startedAt.addingTimeInterval(5))
+        #expect(controller.state != .arrived)
+    }
+
+    /// 小结：用时 0 或距离 0 时配速显示「--」，不是「0:00」。
+    @Test func summaryPaceIsDashWhenNothingTravelled() {
+        #expect(Formatting.averagePace(meters: 12_100, seconds: 0, activity: .cycling) == "--")
+        #expect(Formatting.averagePace(meters: 0, seconds: 60, activity: .running) == "--")
+        #expect(Formatting.elapsed(0) == "00:00")
+        #expect(Formatting.elapsed(1_842) == "30:42")
+    }
+
+    /// 小结：到达写「跑完了」/「骑完了」，提前结束写「这次先到这里」；骑行平均配速也是分:秒。
+    @Test func summaryTitlesAndPaceFormat() {
+        func summary(_ activity: Activity, early: Bool) -> WorkoutSummary {
+            WorkoutSummary(
+                activity: activity, targetMinutes: 30, elapsedSeconds: 1_842,
+                travelledMeters: 12_000, coordinates: [], destinationName: nil, endedEarly: early
+            )
+        }
+        #expect(summary(.running, early: false).title == "跑完了")
+        #expect(summary(.cycling, early: false).title == "骑完了")
+        #expect(summary(.running, early: true).title == "这次先到这里")
+        #expect(summary(.cycling, early: true).title == "这次先到这里")
+        #expect(summary(.running, early: false).subtitle == "目标 30 分钟，用时 30:42")
+        #expect(summary(.cycling, early: false).averagePace == "2:34")
+    }
+
+    @MainActor
+    @Test func navigationProgressIsClampedShareOfRoute() {
+        #expect(NavigationCard.progress(total: 1_000, remaining: 250) == 0.75)
+        #expect(NavigationCard.progress(total: 1_000, remaining: 1_200) == 0)
+        #expect(NavigationCard.progress(total: nil, remaining: 0) == 0)
+    }
+
+    @MainActor
+    @Test func arrivingStopsFurtherPrompts() {
         let (controller, _, startedAt) = makeGuidanceController()
         controller.update(location: Coordinate(latitude: 0, longitude: 0.0099), now: startedAt.addingTimeInterval(300))
         #expect(controller.state == .arrived)

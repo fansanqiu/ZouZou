@@ -7,8 +7,8 @@ struct RoutePlanner: Sendable {
     static let maximumGeometryOverlap = 0.70
     /// 绕圈半径（米）：终点离起点不到这个距离时视为绕圈。
     static let loopRadius: Double = 200
-    /// 绕圈时的时长下限（分钟）：滚轮最低档。
-    static let loopMinimumMinutes = TargetDuration.options[0]
+    /// 绕圈时的时长下限（分钟）：转盘最低档。
+    static let loopMinimumMinutes = TargetDuration.minimum
     /// 绕圈中间点到起点的距离 = 目标距离 × 该系数（再乘 0.9–1.1 的扰动）。
     /// 等边三角形周长为 3r，按道路绕行约 1.33 倍折算，取 0.25。
     static let loopOffsetRatio = 0.25
@@ -71,6 +71,20 @@ struct RoutePlanner: Sendable {
             ).map { [$0] }
         }
         return try await planCandidates(request, via: via, direct: direct, detourBaseline: direct.distanceMeters)
+    }
+
+    /// 设定的时长走不到终点时：只给直达这一条路线。绕圈没有直达路线，按无路线处理。
+    func directPlan(_ request: RoutePlanRequest, basis: Basis) throws -> RoutePlan {
+        guard let direct = basis.direct else { throw AppError.noRoute }
+        let route = RouteCandidate(
+            distanceMeters: direct.distanceMeters,
+            durationSeconds: request.pace.duration(for: direct.distanceMeters),
+            coordinates: direct.coordinates,
+            navigationSteps: direct.navigationSteps,
+            detourRatio: 1,
+            repeatedSegmentRatio: repeatedSegmentRatio(direct.coordinates)
+        )
+        return RoutePlan(routes: [route], recommendedRouteID: route.id, match: .direct)
     }
 
     /// 并发请求经过各组中间点的路线（单个失败时忽略），与直达路线（若有，排在第一条）一起组装为候选路线并组批。

@@ -3,10 +3,12 @@ import SwiftUI
 struct ContentView: View {
     let provider: MapProvider
     let changeProvider: (MapProvider) -> Void
-    /// 最低高度：选点页露出搜索框和第一项，路线页露出起终点卡片。
+    /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
-    /// 选点页和路线页共用同一组档位，在两页之间切换时高度保持不变。
-    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, .large]
+    /// 运动设置的面板高度：地图露出上半屏，能看到浅绿圈。
+    private static let settingsDetent = PresentationDetent.fraction(0.62)
+    /// 各页共用同一组档位，切换页面时高度保持不变。
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
     nonisolated private static let mapSpace = "map"
 
     @State private var model: PlannerModel
@@ -19,17 +21,25 @@ struct ContentView: View {
     @State private var isWideLayout = false
     @AppStorage private var hasConsent: Bool
     @State private var showingConsent = false
+    /// 同意地图服务之前点下的地点：同意并拿到位置后接着进运动设置。
+    @State private var pendingPlace: Place?
+    @State private var showingInfo = false
     @FocusState private var isDestinationFocused: Bool
-    @State private var isDurationWheelExpanded = false
+    /// 从哪条路线出发；结束时用它的终点名判断是否绕圈。
+    @State private var activeContext: NavigationContext?
+    /// 结束或到达后的小结；显示期间不弹选点面板。
+    @State private var summary: WorkoutSummary?
 
-    /// 路线详情页展示的路线；返回路线页时置空，选中的路线不受影响。
-    @State private var detailRouteID: UUID?
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
     @State private var isFollowingUser = true
+    /// 浅绿圈顶端在地图上的位置：「30 分钟能跑到」标签贴在这里。
+    @State private var reachTop: CGPoint?
+    /// 小屏放不下运动设置：面板改用 .large。
+    @State private var settingsNeedsLargeDetent = false
     @State private var recenterRequest = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -50,21 +60,28 @@ struct ContentView: View {
         return navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
     }
     private var mapDestination: Coordinate? {
-        if isPickingDestination { return nil }
+        if isPickingDestination || model.isAwaitingOrigin { return nil }
         return navigation.destination?.coordinate
             ?? (model.plan == nil ? model.selectedPlace?.coordinate : model.planDestination?.coordinate)
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
         if isPickingDestination { return [] }
+        // 时长被调成直达：地图只画这一条直达路线。
+        if model.isDurationAdjusted, let plan = model.plan { return [plan.recommended] }
         return model.plan?.routes ?? []
     }
     private var mapSelectedRouteID: UUID? {
         navigation.route?.id ?? model.selectedRoute?.id
     }
+    /// 运动设置里的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。
+    private var mapReach: ReachCircle? {
+        guard model.page == .settings, !navigation.isActive, let origin else { return nil }
+        return ReachCircle(center: origin, radiusMeters: model.reachMeters)
+    }
 
     private var isPlannerSheetPresented: Bool {
-        hasConsent && !isWideLayout && !navigation.isActive
+        hasConsent && !isWideLayout && !navigation.isActive && summary == nil
     }
     /// 路线页把规划错误显示在列表里，不弹窗。
     private var modelAlertMessage: String? { model.page == .route ? nil : model.errorMessage }
@@ -81,13 +98,7 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if !hasConsent {
-                NavigationStack {
-                    consentPlaceholder
-                        .navigationTitle("走走")
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-            } else if isWideLayout {
+            if isWideLayout {
                 wideLayout
             } else {
                 compactLayout
@@ -97,56 +108,100 @@ struct ContentView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
+        // 打开就是地图：同意过才请求定位，没同意时等用户在同意卡上确认。
         .task {
-            if hasConsent { location.request() } else { showingConsent = true }
+            if hasConsent { location.request() }
+        }
+        .onChange(of: hasConsent, initial: true) { _, consent in
+            model.isMapServiceAllowed = consent
         }
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
+            continuePendingPlace()
         }
-        .onChange(of: origin, initial: true) { _, origin in
-            if centerTarget == nil, let origin { centerTarget = origin }
+        // 第一次拿到位置：镜头移到用户（约 1 公里见方），大头针跟着。
+        .onChange(of: origin, initial: true) { old, origin in
+            guard let origin, old == nil || centerTarget == nil else { return }
+            centerTarget = origin
         }
-        .task(id: isPickingDestination ? mapCenter : nil) {
+        .onChange(of: model.page) { _, page in
+            switch page {
+            case .settings:
+                sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
+            case .route:
+                sheetDetent = .medium
+            case .picker:
+                break
+            }
+        }
+        .onChange(of: sheetDetent) { old, new in
+            // 在运动设置里把面板往下拖 = 回到选点页重选（并取消选中）。
+            guard model.page == .settings else { return }
+            let settings = settingsNeedsLargeDetent ? PresentationDetent.large : Self.settingsDetent
+            guard old == settings, new != settings, new != .large else { return }
+            closeRoutePage()
+        }
+        .task(id: NearbyKey(center: isPickingDestination ? mapCenter : nil, hasConsent: hasConsent)) {
             guard hasConsent, isPickingDestination, let mapCenter else { return }
             await model.loadNearby(around: mapCenter)
         }
-        .task(id: model.destinationQuery) {
+        // 同意之后再搜：第一次提交搜索时先出同意卡，同意后这里重新执行。
+        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent)) {
             guard hasConsent else { return }
             await model.search()
         }
         .onChange(of: navigation.isActive) { _, isActive in
             if isActive { isFollowingUser = true }
         }
+        // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
+        .onChange(of: navigation.state) { _, state in
+            if state == .arrived { finishNavigation(arrived: true) }
+        }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: model.selectedPlace)
         .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
         .sensoryFeedback(trigger: navigation.state) { old, new in
-            switch (old, new) {
-            case (.idle, .navigating): .start
-            case (_, .arrived): .success
-            case (_, .idle): .stop
-            default: nil
+            (old, new) == (.idle, .navigating) ? .start : nil
+        }
+        // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
+        .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
+        .sheet(isPresented: $showingConsent) {
+            ConsentCard(provider: provider, agree: agree, decline: decline, showInfo: { showingInfo = true })
+                .presentationDetents([.height(440)])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled)
+        }
+        .sheet(isPresented: $showingInfo) {
+            InfoSheet(provider: provider, changeProvider: changeProvider)
+        }
+        .overlay {
+            if let summary {
+                SummaryView(summary: summary) { finishSummary() }
+                    .transition(.opacity)
+                    .zIndex(10)
             }
         }
-        .alert("使用\(provider.title)", isPresented: $showingConsent) {
-            Button("允许") {
-                hasConsent = true
-                location.request()
-            }
-            Button("稍后", role: .cancel) {}
-        } message: {
-            Text(provider.consentMessage)
-        }
+        .animation(.easeInOut(duration: reduceMotion ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: hasError && !isPlannerSheetPresented, message: errorText, dismiss: clearErrors))
     }
 
     // MARK: - Layouts
 
-    /// iPhone portrait: the map fills the screen and the planner floats over it in a resizable sheet.
+    /// iPhone portrait: the map fills the screen. Before consent the picker sits on the map and
+    /// tapping anything asks for consent; afterwards the planner floats over it in a resizable sheet.
     private var compactLayout: some View {
         mapLayer
-            .sheet(isPresented: Binding(get: { isPlannerSheetPresented }, set: { _ in })) {
+            .overlay(alignment: .bottom) {
+                if !hasConsent { preConsentPanel }
+            }
+            .sheet(isPresented: Binding(
+                get: { isPlannerSheetPresented },
+                set: { presented in
+                    // 在运动设置里下滑关闭面板 = 回到选点页。
+                    if !presented, model.page == .settings { model.closeRoutePage() }
+                }
+            )) {
                 plannerSheet
             }
     }
@@ -157,8 +212,8 @@ struct ContentView: View {
             mapLayer
                 .frame(minWidth: 360, maxWidth: .infinity)
 
-            if !navigation.isActive {
-                // 侧栏有自己的导航栈，进入路线详情页时地图保持可见。
+            if !navigation.isActive, summary == nil {
+                // 侧栏有自己的导航栈，选点、运动设置、路线依次切换。
                 NavigationStack {
                     panel
                         .navigationBarTitleDisplayMode(.inline)
@@ -170,82 +225,78 @@ struct ContentView: View {
         .animation(motion, value: navigation.isActive)
     }
 
-    /// 选点页或路线页的内容；在 sheet 与宽屏侧栏中共用。
+    /// 选点页、运动设置或路线页的内容；在 sheet 与宽屏侧栏中共用。
     @ViewBuilder
     private var panel: some View {
-        if model.page == .route {
+        switch model.page {
+        case .route:
             RoutePageView(
                 model: model,
                 isWideLayout: isWideLayout,
-                isDurationWheelExpanded: $isDurationWheelExpanded,
-                detailRouteID: $detailRouteID,
                 depart: depart(on:),
-                changeDestination: closeRoutePage
+                back: { withAnimation(motion) { model.backToSettings() } }
             )
-            // 起终点显示在内容顶部的卡片里，导航栏只保留关闭按钮。
-            .navigationTitle("")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭", systemImage: "xmark", action: closeRoutePage)
-                }
-            }
-            .navigationDestination(item: $detailRouteID) { id in
-                routeDetail(id)
-            }
-            // 再次规划后详情页里的路线不在新的批次中时，回到路线页。
-            .onChange(of: model.plan?.routes.map(\.id)) { _, ids in
-                if let detailRouteID, ids?.contains(detailRouteID) != true { self.detailRouteID = nil }
-            }
-        } else {
+            .toolbar(.hidden, for: .navigationBar)
+        case .settings:
+            SportSettingsView(
+                model: model,
+                isWideLayout: isWideLayout,
+                close: closeRoutePage,
+                // 只有「好」能进路线页。
+                confirm: { withAnimation(motion) { model.confirmSettings() } }
+            )
+            .toolbar(.hidden, for: .navigationBar)
+        case .picker:
             DestinationPickerView(
                 model: model,
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
-                choose: chooseDestination
+                choose: chooseDestination,
+                submitSearch: submitSearch
             )
-            .overlay(alignment: .bottomTrailing) {
-                providerMenu.padding(.trailing, 16).padding(.bottom, 8)
-            }
-            // 选点页没有标题，搜索框固定在顶部。
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private var plannerSheet: some View {
-        NavigationStack {
-            panel
-                .navigationBarTitleDisplayMode(.inline)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-        .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled()
-        // Hint toward the outcome: reveal the map when there is something new on it.
-        .onChange(of: model.plan?.recommendedRouteID) { _, id in
-            if id != nil, sheetDetent == .large { sheetDetent = .medium }
-        }
-        .onChange(of: isDestinationFocused) { _, focused in
-            if focused { sheetDetent = .large }
-        }
-        .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
+        panel
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
+            .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
+            .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled(true)
+            // Hint toward the outcome: reveal the map when there is something new on it.
+            .onChange(of: model.plan?.recommendedRouteID) { _, id in
+                if id != nil, sheetDetent == .large { sheetDetent = .medium }
+            }
+            .onChange(of: isDestinationFocused) { _, focused in
+                if focused { sheetDetent = .large }
+            }
+            .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
     }
 
-    private var consentPlaceholder: some View {
-        ContentUnavailableView {
-            Label("需要地图服务", systemImage: "map")
-        } description: {
-            VStack(spacing: 12) {
-                Text(provider.consentMessage)
-                if provider == .amap {
-                    Link("高德地图开放平台隐私政策", destination: URL(string: "https://lbs.amap.com/pages/privacy/")!)
-                }
-            }
-        } actions: {
-            Button("查看说明") { showingConsent = true }
-                .buttonStyle(.borderedProminent)
-            providerMenu
+    /// 同意地图服务之前的面板：只有搜索框和地图上的位置，点任意一处先出同意卡。
+    private var preConsentPanel: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color(.tertiaryLabel))
+                .frame(width: 36, height: 5)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+            DestinationPickerView(
+                model: model,
+                isDestinationFocused: $isDestinationFocused,
+                isWideLayout: false,
+                choose: chooseDestination,
+                submitSearch: submitSearch
+            )
         }
+        .frame(height: 360)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial, in: .rect(cornerRadius: 28))
+        .clipShape(.rect(cornerRadius: 28))
+        .ignoresSafeArea(edges: .bottom)
+        .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
     }
 
     // MARK: - Map
@@ -256,6 +307,7 @@ struct ContentView: View {
 
     private var obscuredBottom: CGFloat {
         if navigation.isActive { return max(0, mapHeight - navigationControlsTop) }
+        if !hasConsent { return 360 }
         return isPlannerSheetPresented ? sheetHeight : 0
     }
 
@@ -279,6 +331,7 @@ struct ContentView: View {
             if navigation.isActive {
                 NavigationControls(
                     navigation: navigation,
+                    finish: finishNavigation,
                     isFollowingUser: $isFollowingUser,
                     recenterRequest: $recenterRequest
                 )
@@ -288,26 +341,48 @@ struct ContentView: View {
                     .transition(slide(from: .bottom))
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapHeight = $0 }
+        .overlay(alignment: .topLeading) {
+            if isPickingDestination, summary == nil {
+                infoButton
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // 运动设置：圈顶一句"30 分钟能跑到"，贴在浅绿圈顶端。
+            if model.page == .settings, !navigation.isActive, let reachTop {
+                Text("\(model.rememberedDuration) 分钟能\(model.activity == .running ? "跑" : "骑")到")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                    .fixedSize()
+                    .position(x: reachTop.x, y: max(24, reachTop.y))
+                    .animation(.easeOut(duration: 0.18), value: reachTop)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            mapHeight = $0
+            // 小屏（如 iPhone SE）0.62 屏放不下运动设置：改用 .large。
+            settingsNeedsLargeDetent = $0 > 0 && $0 < 700
+        }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
+        .animation(motion, value: model.page)
     }
 
-    private var providerMenu: some View {
-        Menu {
-            ForEach(MapProvider.allCases) { option in
-                Button { changeProvider(option) } label: {
-                    Label(option.title, systemImage: option == provider ? "checkmark" : "map")
-                }
-                .disabled(!option.isSupported)
-            }
-        } label: {
-            Label(provider.title, systemImage: "map")
-                .font(.caption)
-                .padding(8)
-                .background(.regularMaterial, in: .capsule)
+    private var infoButton: some View {
+        Button { showingInfo = true } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36)
+                .glassEffect(.regular, in: .circle)
         }
-        .accessibilityLabel("切换地图方案，当前\(provider.title)")
+        .buttonStyle(.plain)
+        .accessibilityLabel("使用说明与地图方案")
     }
 
     @ViewBuilder private var mapView: some View {
@@ -317,7 +392,8 @@ struct ContentView: View {
             #else
             AMapRouteMapView(
                 routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
-                origin: mapOrigin, destination: mapDestination,
+                origin: mapOrigin, destination: mapDestination, reach: mapReach,
+                showsUserLocation: hasConsent, onReachTopChange: { reachTop = $0 },
                 showsCenterPin: isPickingDestination, centerTarget: centerTarget,
                 followsUser: navigation.isActive, recenterRequest: recenterRequest,
                 obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
@@ -332,6 +408,9 @@ struct ContentView: View {
                 selectedRouteID: mapSelectedRouteID,
                 origin: mapOrigin,
                 destination: mapDestination,
+                reach: mapReach,
+                showsUserLocation: hasConsent,
+                onReachTopChange: { reachTop = $0 },
                 showsCenterPin: isPickingDestination,
                 centerTarget: centerTarget,
                 followsUser: navigation.isActive,
@@ -350,19 +429,6 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private func routeDetail(_ id: UUID) -> some View {
-        if let route = model.plan?.routes.first(where: { $0.id == id }) {
-            RouteDetailView(
-                route: route,
-                destinationName: model.selectedPlace?.name ?? "终点",
-                departureBlockedReason: model.departureUnavailableReason(for: route),
-                depart: { depart(on: route) }
-            )
-            .scrollContentBackground(isWideLayout ? .automatic : .hidden)
-        }
-    }
-
     // MARK: - Actions
 
     private var errorText: String {
@@ -375,24 +441,68 @@ struct ContentView: View {
         navigation.clearError()
     }
 
+    /// 同意地图服务：记下来、请求定位；有等着的地点就等位置到了再接着走。
+    private func agree() {
+        hasConsent = true
+        showingConsent = false
+        location.request()
+    }
+
+    /// 暂不：收起同意卡，回到选点页（地图和搜索都不工作）。
+    private func decline() {
+        showingConsent = false
+        pendingPlace = nil
+    }
+
+    /// 同意后、精确位置到达时，接着把之前点下的地点送进运动设置。
+    private func continuePendingPlace() {
+        guard let place = pendingPlace else { return }
+        guard model.canChooseDestination else {
+            if model.locationPrompt != nil { pendingPlace = nil }
+            return
+        }
+        pendingPlace = nil
+        choose(place)
+    }
+
     private func depart(on route: RouteCandidate) {
         guard let context = model.navigationContext(for: route) else { return }
         model.selectRoute(route)
-        // 导航结束后回到路线页，而不是详情页。
-        detailRouteID = nil
+        activeContext = context
+        model.recordRecent(context.destination)
         navigation.start(context: context, currentLocation: origin)
     }
 
+    /// 提交搜索：还没同意地图服务时先出同意卡；同意后搜索任务会自动执行。
+    private func submitSearch() {
+        guard !hasConsent else { return }
+        isDestinationFocused = false
+        showingConsent = true
+    }
+
     private func chooseDestination(_ place: Place) {
+        guard hasConsent else {
+            pendingPlace = place
+            showingConsent = true
+            return
+        }
+        guard model.canChooseDestination else {
+            pendingPlace = place
+            return
+        }
+        choose(place)
+    }
+
+    private func choose(_ place: Place) {
         isDestinationFocused = false
         // 搜索时升到了全高：收起键盘后回到中等高度，露出地图上的终点；其余高度保持不变。
         if sheetDetent == .large { sheetDetent = .medium }
         withAnimation(motion) { model.choose(place) }
     }
 
-    /// 关闭路线页：回到选点页，地图停在刚才的终点，搜索词保留。
+    /// 关闭运动设置：回到选点页并取消选中，地图停在刚才的地点，搜索词保留。
     private func closeRoutePage() {
-        centerTarget = model.selectedPlace?.coordinate
+        if let place = model.selectedPlace?.coordinate { centerTarget = place }
         withAnimation(motion) { model.closeRoutePage() }
     }
 
@@ -402,6 +512,137 @@ struct ContentView: View {
         model.selectRoute(route)
     }
 
+    /// 结束或到达：先记下小结（导航停止会清空这些状态），再停导航并显示小结。
+    private func finishNavigation() { finishNavigation(arrived: false) }
+
+    private func finishNavigation(arrived: Bool) {
+        guard navigation.isActive else { return }
+        if let context = activeContext {
+            let route = context.route
+            // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
+            let travelled = navigation.travelledDistance
+            let isLoop = RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
+            summary = WorkoutSummary(
+                activity: context.activity,
+                targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
+                elapsedSeconds: navigation.elapsedTime(),
+                travelledMeters: travelled,
+                coordinates: route.coordinates,
+                destinationName: isLoop ? nil : context.destination.name,
+                endedEarly: !arrived
+            )
+        }
+        navigation.stop()
+    }
+
+    /// 小结点"完成"：收起小结，回到选点页并清空已选地点，地图停在刚才的终点。
+    private func finishSummary() {
+        summary = nil
+        activeContext = nil
+        // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。
+        withAnimation(motion) { model.closeRoutePage() }
+        if let origin { centerTarget = origin } else if let mapCenter { centerTarget = mapCenter }
+    }
+}
+
+/// 搜索任务的标识：搜索词或同意状态变了都重新搜。
+private struct NearbyKey: Equatable {
+    let center: Coordinate?
+    let hasConsent: Bool
+}
+
+private struct SearchKey: Equatable {
+    let query: String
+    let hasConsent: Bool
+}
+
+/// 首次同意卡：一句标题、一句说明、完整说明入口，"同意并继续"之后紧接着弹系统定位权限。
+private struct ConsentCard: View {
+    let provider: MapProvider
+    let agree: () -> Void
+    let decline: () -> Void
+    let showInfo: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "location.fill")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 60, height: 60)
+                .background(Color.accentSoft, in: .circle)
+                .padding(.top, 22)
+                .accessibilityHidden(true)
+            Text("规划路线要用到你的位置")
+                .font(.title2.weight(.bold))
+                .padding(.top, 12)
+            Text("你的位置和要去的地方会发给地图服务，只用来找地点和算路线。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+            Button("查看完整说明", action: showInfo)
+                .font(.subheadline)
+                .padding(.top, 6)
+            Spacer(minLength: 12)
+            Button(action: agree) {
+                Text("同意并继续")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            Button("暂不") { decline() }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 10)
+                .padding(.bottom, 4)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("使用\(provider.title)说明")
+    }
+}
+
+/// 完整说明：服务全文、高德的隐私政策链接，以及地图方案切换。
+private struct InfoSheet: View {
+    let provider: MapProvider
+    let changeProvider: (MapProvider) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("地图与地点服务") {
+                    Text(provider.consentMessage)
+                        .font(.callout)
+                    if provider == .amap, let url = URL(string: "https://lbs.amap.com/pages/privacy/") {
+                        Link("高德地图开放平台隐私政策", destination: url)
+                    }
+                }
+                Section {
+                    Picker("地图方案", selection: Binding(get: { provider }, set: { changeProvider($0) })) {
+                        ForEach(MapProvider.allCases) { option in
+                            Text(option.title).tag(option)
+                                .disabled(!option.isSupported)
+                        }
+                    }
+                } footer: {
+                    Text("个人版备用使用 OpenFreeMap、Apple 地图和 Valhalla，公共服务没有可用性保证。")
+                }
+            }
+            .navigationTitle("使用说明")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
 }
 
 /// One error alert, attachable to whichever view is currently frontmost.
@@ -437,5 +678,20 @@ struct LoadingRow: View {
             ProgressView()
             Text(text).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// 主按钮：高 54 全宽，主色底，onTint 18pt semibold，全圆。不可点时不透明度 0.35。
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(Color.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(Color.accentColor, in: .capsule)
+            .contentShape(.capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
     }
 }

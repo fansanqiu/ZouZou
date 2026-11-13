@@ -1,91 +1,100 @@
 import SwiftUI
 
-/// 路线页：起终点卡片、运动方式、总时长与配速，以及路线列表（规划中、失败重试、批次与换一批）。
+/// 路线页：只做一件事——挑一条路线然后出发。终点标题、（调整提示）、路线卡片、换一批，底部固定"出发"。
 struct RoutePageView: View {
     let model: PlannerModel
     let isWideLayout: Bool
-    @Binding var isDurationWheelExpanded: Bool
-    /// 点路线卡片时进入的路线详情页。
-    @Binding var detailRouteID: UUID?
     let depart: (RouteCandidate) -> Void
-    /// 点终点一行：回到选点页（等同关闭路线页）。
-    let changeDestination: () -> Void
+    /// 点 ✕：回到运动设置（地点不变）。
+    let back: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
     var body: some View {
-        Form {
-            endpointsSection
-            if model.locationPrompt != nil || model.origin == nil {
-                originSection
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let notice = model.durationAdjustmentNotice, model.plan != nil {
+                        noticeRow(notice)
+                    }
+                    if model.locationPrompt != nil || model.origin == nil {
+                        originRow
+                    }
+                    planContent
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-            activitySection
-            durationAndPaceSection
-            planSection
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .formStyle(.grouped)
-        // In the sheet, let the material show between rows.
-        .scrollContentBackground(isWideLayout ? .automatic : .hidden)
+        .safeAreaInset(edge: .bottom) { departBar }
         .animation(motion, value: model.plan?.recommendedRouteID)
         .animation(motion, value: model.selectedRouteID)
         .animation(motion, value: model.isPlanning)
         .animation(motion, value: model.locationPrompt)
     }
 
-    /// 起终点卡片：我的位置 / 终点名（可换行，不截断）。点终点一行回到选点页。
-    private var endpointsSection: some View {
-        Section {
-            HStack(spacing: 12) {
-                endpointDot(.green)
-                Text("我的位置")
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.isLoop ? "绕圈" : (model.selectedPlace?.name ?? "终点"))
+                    .font(.system(size: 20, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("起点，我的位置")
-
-            Button(action: changeDestination) {
-                HStack(spacing: 12) {
-                    endpointDot(.red)
-                    Text(model.selectedPlace?.name ?? "终点")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("更改")
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
+            Spacer()
+            Button(action: back) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(Color(.tertiarySystemFill), in: .circle)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("终点，\(model.selectedPlace?.name ?? "终点")")
-            .accessibilityHint("回到选点页更改终点")
+            .accessibilityLabel("改设置")
         }
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
+        .padding(.top, isWideLayout ? 6 : 14)
+        .padding(.bottom, 6)
     }
 
-    private func endpointDot(_ color: Color) -> some View {
-        Circle()
-            .fill(color)
-            .strokeBorder(.white, lineWidth: 2)
-            .frame(width: 14, height: 14)
-            .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
-            .frame(width: 24)
-            .accessibilityHidden(true)
+    private var subtitle: String {
+        if model.isLoop { return "从我的位置出发并返回" }
+        guard let distance = model.destinationDistance else { return "从我的位置出发" }
+        return "从我的位置出发 · \(Formatting.distance(distance))外"
     }
 
-    private var originSection: some View {
-        Section("起点") {
+    private func noticeRow(_ notice: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text(notice)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.accentSoft, in: .rect(cornerRadius: 12))
+    }
+
+    private var originRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let prompt = model.locationPrompt {
                 Label(prompt, systemImage: "location.slash")
                     .foregroundStyle(.secondary)
                 if model.offersLocationSettings {
-                    Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            openURL(url)
-                        }
-                    } label: {
-                        Label("前往设置", systemImage: "gear")
+                    Button("前往设置", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                 }
             } else {
@@ -93,232 +102,172 @@ struct RoutePageView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
     }
 
-    private var activitySection: some View {
-        Section {
-            Picker("运动方式", selection: Binding(
-                get: { model.activity },
-                set: { model.chooseActivity($0) }
-            )) {
-                ForEach(Activity.allCases) { activity in
-                    Label(activity.title, systemImage: activity.symbol)
-                        .tag(activity)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        }
-    }
-
-    /// 总时长一行（点开展开滚轮）与配速一行（菜单选择器）。
-    private var durationAndPaceSection: some View {
-        Section {
-            Button {
-                withAnimation(motion) { isDurationWheelExpanded.toggle() }
-            } label: {
-                LabeledContent("总时长") {
-                    HStack(spacing: 6) {
-                        Text("\(model.durationMinutes) 分钟")
-                            .monospacedDigit()
-                            .foregroundStyle(isDurationWheelExpanded ? Color.accentColor : .secondary)
-                            .contentTransition(.numericText())
-                        Image(systemName: "chevron.down")
-                            .font(.footnote.weight(.semibold))
-                            .rotationEffect(.degrees(isDurationWheelExpanded ? 180 : 0))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("总时长 \(model.durationMinutes) 分钟")
-            .accessibilityHint(isDurationWheelExpanded ? "收起滚轮" : "展开滚轮调整总时长")
-
-            if isDurationWheelExpanded {
-                // 滚轮只列出不低于时长下限的档位；拨动才写回偏好存储。
-                Picker("总时长", selection: Binding(
-                    get: { model.durationMinutes },
-                    set: { model.chooseDuration($0) }
-                )) {
-                    ForEach(model.durationOptions, id: \.self) { minutes in
-                        Text("\(minutes) 分钟").tag(minutes)
-                    }
-                }
-                .pickerStyle(.wheel)
-                .labelsHidden()
-            }
-
-            Picker("配速", selection: Binding(
-                get: { model.pace.value },
-                set: { value in
-                    if let pace = Pace.options(for: model.activity).first(where: { $0.value == value }) {
-                        model.choosePace(pace)
-                    }
-                }
-            )) {
-                ForEach(Pace.options(for: model.activity), id: \.value) { pace in
-                    Text(pace.label).tag(pace.value)
-                }
-            }
-            .pickerStyle(.menu)
-        } footer: {
-            // 记忆值低于时长下限、被自动调高时的提示。
-            if let notice = model.durationAdjustmentNotice {
-                Text(notice)
-            }
-        }
-    }
-
-    /// 路线列表：规划中显示加载状态，失败时显示提示和重试，成功时显示卡片和"换一批"。
+    /// 规划中两张占位卡；失败显示一次提示和重试；成功显示卡片和"换一批"（调整状态下不显示）。
     @ViewBuilder
-    private var planSection: some View {
+    private var planContent: some View {
         if let plan = model.plan {
-            resultSection(plan)
-        } else if model.isPlanning {
-            Section {
-                LoadingRow(text: "正在规划路线")
-            }
-        } else if let message = model.errorMessage {
-            Section {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
-                Button("重试", systemImage: "arrow.clockwise") { model.retry() }
-            }
-        }
-    }
-
-    /// 每张路线卡片单独成组，推荐路线用强调色底突出；"换一批"在最后。
-    @ViewBuilder
-    private func resultSection(_ plan: RoutePlan) -> some View {
-        ForEach(Array(plan.routes.enumerated()), id: \.element.id) { index, route in
-            Section {
+            ForEach(plan.routes) { route in
                 routeCard(route, plan: plan)
-                    .listRowBackground(cardBackground(isRecommended: route.id == plan.recommendedRouteID))
-            } header: {
-                if index == 0 {
-                    HStack {
-                        Text(plan.match.title)
-                        Spacer()
-                        Text("\(plan.routes.count) 条路线")
-                            .foregroundStyle(.secondary)
-                            .textCase(nil)
-                    }
+            }
+            if !model.isDurationAdjusted {
+                Button {
+                    model.changeBatch()
+                } label: {
+                    Label(model.isPlanning ? "正在更换路线" : "换一批", systemImage: "arrow.clockwise")
+                        .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .disabled(model.isPlanning)
             }
-        }
-
-        Section {
-            Button {
-                model.changeBatch()
-            } label: {
-                Label(model.isPlanning ? "正在更换路线" : "换一批", systemImage: "arrow.clockwise")
-                    .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
-                    .frame(maxWidth: .infinity)
+        } else if model.isPlanning {
+            skeletonCard
+            skeletonCard.opacity(0.6)
+            Text("正在找一条正好 \(model.durationMinutes) 分钟的路线…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+        } else if model.errorMessage != nil {
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("没算出路线")
+                    .font(.body.weight(.semibold))
+                Text("地图服务暂时没有响应，检查网络后再试一次。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button { model.retry() } label: {
+                    Text("重试")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 22)
+                        .frame(height: 36)
+                        .background(Color.accentSoft, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
             }
-            .disabled(model.isPlanning)
-        } footer: {
-            if let explanation = planExplanation(plan) {
-                Text(explanation)
-            }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
         }
     }
 
-    @ViewBuilder
-    private func cardBackground(isRecommended: Bool) -> some View {
-        if isRecommended {
-            ZStack {
-                Color(.secondarySystemGroupedBackground)
-                Color.accentColor.opacity(0.12)
+    private var skeletonCard: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 12).fill(Color(.tertiarySystemFill)).frame(width: 76, height: 76)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 90, height: 18)
+                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 60, height: 12)
             }
-        } else {
-            Color(.secondarySystemGroupedBackground)
+            Spacer()
         }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .accessibilityHidden(true)
     }
 
-    /// 路线卡片两行：大号预计耗时与推荐标记；"目标差值 · 距离 · 路线类型"摘要。点卡片在地图上高亮该路线并进入详情页；右侧"出发"直接开始导航。
+    /// 路线卡片：左边路线小图，中间大号时长（推荐/直达标记）与距离，右边单选圈。点卡片选中并在地图上高亮。
     private func routeCard(_ route: RouteCandidate, plan: RoutePlan) -> some View {
-        let isSelected = model.selectedRouteID == route.id
-        let isRecommended = route.id == plan.recommendedRouteID
-        let blockedReason = model.departureUnavailableReason(for: route)
-        return HStack(alignment: .center, spacing: 12) {
-            Button {
-                model.selectRoute(route)
-                detailRouteID = route.id
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
+        let isSelected = model.selectedRoute?.id == route.id
+        let tag: String? = model.isDurationAdjusted ? "直达" : (route.id == plan.recommendedRouteID ? "推荐" : nil)
+        let distance = model.isLoop
+            ? "\(Formatting.distance(route.distanceMeters)) · 回到起点"
+            : Formatting.distance(route.distanceMeters)
+        return Button {
+            model.selectRoute(route)
+        } label: {
+            HStack(spacing: 12) {
+                RouteThumbnail(coordinates: route.coordinates, isLoop: model.isLoop, lineWidth: 3)
+                    .padding(7.6)
+                    .frame(width: 76, height: 76)
+                    .background(Color.thumbnailBackground, in: .rect(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            .contentTransition(.symbolEffect(.replace))
                         Text(Formatting.duration(route.durationSeconds))
-                            .font(.title2.weight(.bold))
+                            .font(.system(size: 26, weight: .bold))
                             .monospacedDigit()
-                        if isRecommended {
-                            Text("推荐")
+                            .foregroundStyle(.primary)
+                        if let tag {
+                            Text(tag)
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color.accentColor, in: .capsule)
-                                .foregroundStyle(.white)
+                                .background(Color.accentSoft, in: .rect(cornerRadius: 8))
                         }
                     }
-                    Text("\(deltaDescription(route.durationSeconds)) · \(Formatting.distance(route.distanceMeters)) · \(detourDescription(route.detourRatio))")
+                    Text(distance)
                         .font(.subheadline)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                    if let blockedReason {
-                        Label(blockedReason, systemImage: "exclamationmark.circle")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+                ZStack {
+                    Circle()
+                        .strokeBorder(isSelected ? Color.accentColor : Color(.separator), lineWidth: 2)
+                    if isSelected {
+                        Circle().fill(Color.accentColor)
+                        Circle().fill(Color.onAccent).frame(width: 8, height: 8)
+                    }
+                }
+                .frame(width: 22, height: 22)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(routeAccessibilityLabel(route, plan: plan))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-            Button {
-                depart(route)
-            } label: {
-                Text("出发")
-                    .font(.headline)
-                    .padding(.horizontal, 6)
+            .padding(.vertical, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay {
+                        if isSelected { RoundedRectangle(cornerRadius: 16).fill(Color.accentSoft) }
+                    }
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .tint(.green)
-            .disabled(blockedReason != nil)
-            .accessibilityHint(blockedReason ?? "开始语音导航")
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2)
+            }
+            .contentShape(.rect(cornerRadius: 16))
         }
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(tag.map { "\($0)路线，" } ?? "")\(Formatting.duration(route.durationSeconds))，\(distance)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func deltaDescription(_ seconds: TimeInterval) -> String {
-        let target = model.durationMinutes
-        let minutes = Int(((seconds - Double(target * 60)) / 60).rounded())
-        if minutes == 0 { return "符合目标" }
-        return minutes > 0 ? "比目标多 \(minutes) 分钟" : "比目标少 \(-minutes) 分钟"
-    }
-
-    private func detourDescription(_ ratio: Double) -> String {
-        guard ratio > 1.005 else { return "最短直达" }
-        return "比直达远 \(Int(((ratio - 1) * 100).rounded()))%"
-    }
-
-    private func routeAccessibilityLabel(_ route: RouteCandidate, plan: RoutePlan) -> String {
-        let kind = route.id == plan.recommendedRouteID ? "推荐路线" : "备选路线"
-        return "\(kind)，\(Formatting.duration(route.durationSeconds))，\(Formatting.distance(route.distanceMeters))，\(deltaDescription(route.durationSeconds))，\(detourDescription(route.detourRatio))"
-    }
-
-    private func planExplanation(_ plan: RoutePlan) -> String? {
-        guard plan.match == .direct else { return nil }
-        let target = TimeInterval(model.durationMinutes * 60)
-        return plan.recommended.durationSeconds > target
-            ? "目标时长短于直达耗时，已显示最早预计到达路线。"
-            : "没有更接近目标的可用路线，已显示直达路线。"
+    /// 底部固定的"出发"：以选中的路线出发；不能出发时写明原因。
+    /// 算路中和失败时也在，只是不可点（不透明度 0.35）。
+    private var departBar: some View {
+        let route = model.isPlanning ? nil : model.selectedRoute
+        let reason = route.flatMap { model.departureUnavailableReason(for: $0) }
+        return VStack(spacing: 6) {
+            if let reason {
+                Label(reason, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                if let route { depart(route) }
+            } label: {
+                Label("出发", systemImage: "location.north.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(route == nil || reason != nil)
+            .accessibilityHint(reason ?? (route == nil ? "路线还没算好" : "开始语音导航"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
     }
 }

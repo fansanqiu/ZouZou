@@ -19,8 +19,9 @@
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
 		100000000000000000000009 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = F00000000000000000000002 /* MapLibre */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
-		10000000000000000000000B /* RouteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000D /* RouteDetailView.swift */; };
 		10000000000000000000000F /* RoutePageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* RoutePageView.swift */; };
+		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
+		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
 		10000000000000000000000E /* DestinationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* DestinationPickerView.swift */; };
 		10000000000000000000000D /* NavigationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* NavigationOverlay.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
@@ -58,8 +59,9 @@
 		20000000000000000000000A /* 走走.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "走走.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
-		20000000000000000000000D /* RouteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDetailView.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* RoutePageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePageView.swift; sourceTree = "<group>"; };
+		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
+		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* DestinationPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerView.swift; sourceTree = "<group>"; };
 		20000000000000000000000F /* NavigationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationOverlay.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
@@ -120,8 +122,9 @@
 				200000000000000000000006 /* MapView.swift */,
 				200000000000000000000007 /* PlannerModel.swift */,
 				20000000000000000000000C /* Navigation.swift */,
-				20000000000000000000000D /* RouteDetailView.swift */,
 				200000000000000000000011 /* RoutePageView.swift */,
+				2000000000000000000000F1 /* SportSettingsView.swift */,
+				2000000000000000000000F2 /* SummaryView.swift */,
 				200000000000000000000010 /* DestinationPickerView.swift */,
 				20000000000000000000000F /* NavigationOverlay.swift */,
 				20000000000000000000000E /* Formatting.swift */,
@@ -274,8 +277,9 @@
 				100000000000000000000006 /* MapView.swift in Sources */,
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
-				10000000000000000000000B /* RouteDetailView.swift in Sources */,
 				10000000000000000000000F /* RoutePageView.swift in Sources */,
+				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
+				1000000000000000000000F2 /* SummaryView.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
 				10000000000000000000000D /* NavigationOverlay.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
@@ -345,6 +349,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZouZou/Info.plist;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-ObjC", "-lc++", "-lz", "-liconv", "-lsqlite3", "-lbz2", "-framework", "AMapFoundationKit", "-framework", "AMapSearchKit", "-framework", "MAMapKit", "-framework", "SystemConfiguration", "-framework", "CoreTelephony", "-framework", "Security", "-framework", "OpenGLES", "-framework", "GLKit");
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -374,6 +379,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZouZou/Info.plist;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-ObjC", "-lc++", "-lz", "-liconv", "-lsqlite3", "-lbz2", "-framework", "AMapFoundationKit", "-framework", "AMapSearchKit", "-framework", "MAMapKit", "-framework", "SystemConfiguration", "-framework", "CoreTelephony", "-framework", "Security", "-framework", "OpenGLES", "-framework", "GLKit");
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

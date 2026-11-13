@@ -8,6 +8,12 @@ struct AMapRouteMapView: UIViewRepresentable {
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
+    /// 运动设置：浅绿圈；其余时候为 nil。
+    var reach: ReachCircle? = nil
+    /// 同意地图服务之后才显示我的位置：打开它会触发系统定位权限弹窗。
+    var showsUserLocation: Bool = false
+    /// 浅绿圈顶端在地图视图里的位置（放「30 分钟能跑到」标签）；没有圈时为 nil。
+    var onReachTopChange: (CGPoint?) -> Void = { _ in }
     /// 选点页：地图中心显示固定的大头针，停止移动后回报中心坐标。
     let showsCenterPin: Bool
     /// 选点页的镜头目标；值变化时把地图中心移到这里。
@@ -44,7 +50,6 @@ struct AMapRouteMapView: UIViewRepresentable {
         }
         let map = MAMapView(frame: .zero)
         map.delegate = context.coordinator
-        map.showsUserLocation = true
         map.touchPOIEnabled = false
         context.coordinator.installPin(on: map)
         return map
@@ -52,6 +57,7 @@ struct AMapRouteMapView: UIViewRepresentable {
 
     func updateUIView(_ view: UIView, context: Context) {
         guard let map = view as? MAMapView else { return }
+        if map.showsUserLocation != showsUserLocation { map.showsUserLocation = showsUserLocation }
         let coordinator = context.coordinator
         coordinator.showsCenterPin = showsCenterPin
         coordinator.onCameraMove = onCameraMove
@@ -59,12 +65,14 @@ struct AMapRouteMapView: UIViewRepresentable {
         coordinator.onSelectRoute = onSelectRoute
         coordinator.onFollowChange = onFollowChange
         coordinator.reduceMotion = reduceMotion
+        coordinator.onReachTopChange = onReachTopChange
         coordinator.applyInsets(top: obscuredTop, bottom: obscuredBottom, on: map)
         coordinator.render(
             routes: routes,
             selectedRouteID: selectedRouteID,
             origin: origin,
             destination: destination,
+            reach: reach,
             on: map
         )
         coordinator.applyFollow(followsUser, recenterRequest: recenterRequest, on: map)
@@ -115,6 +123,25 @@ struct AMapRouteMapView: UIViewRepresentable {
         private var viewportBottom: NSLayoutConstraint?
         var onSelectRoute: ((UUID) -> Void)?
         var onFollowChange: ((Bool) -> Void)?
+        var onReachTopChange: ((CGPoint?) -> Void)?
+        private var reach: ReachCircle?
+        private var lastReportedReachTop: CGPoint?
+
+        /// 把圈顶的屏幕位置告诉界面；不在视图更新里直接改状态。
+        func reportReachTop(on map: MAMapView) {
+            let point = reach.map { reach -> CGPoint in
+                let top = reach.center.point(bearingDegrees: 0, distanceMeters: reach.radiusMeters)
+                return map.convert(ChinaCoordinates.toGCJ(top).clLocationCoordinate, toPointTo: map)
+            }
+            guard point != lastReportedReachTop else { return }
+            lastReportedReachTop = point
+            let callback = onReachTopChange
+            DispatchQueue.main.async { callback?(point) }
+        }
+
+        func mapViewRegionChanged(_ mapView: MAMapView) {
+            reportReachTop(on: mapView)
+        }
 
         func installPin(on map: MAMapView) {
             map.addLayoutGuide(viewport)
@@ -124,7 +151,7 @@ struct AMapRouteMapView: UIViewRepresentable {
             viewportBottom = bottom
             let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
             pinView.image = UIImage(systemName: "mappin", withConfiguration: config)?
-                .withTintColor(.systemRed, renderingMode: .alwaysOriginal)
+                .withTintColor(Theme.accent, renderingMode: .alwaysOriginal)
             pinView.translatesAutoresizingMaskIntoConstraints = false
             pinView.isUserInteractionEnabled = false
             pinView.isHidden = true
@@ -177,8 +204,15 @@ struct AMapRouteMapView: UIViewRepresentable {
             guard let target else { appliedCenterTarget = nil; return }
             guard target != appliedCenterTarget else { return }
             appliedCenterTarget = target
+            let viewport = min(map.bounds.width, map.bounds.height - appliedInsets.top - appliedInsets.bottom)
+            let zoom = MapZoom.level(
+                forSpanMeters: MapZoom.centerSpanMeters,
+                currentZoom: Double(map.zoomLevel),
+                currentMetersPerPoint: map.metersPerPointForCurrentZoom,
+                viewportPoints: Double(viewport > 0 ? viewport : map.bounds.width)
+            )
+            map.setZoomLevel(CGFloat(zoom), animated: false)
             map.setCenter(ChinaCoordinates.toGCJ(target).clLocationCoordinate, animated: !reduceMotion)
-            map.setZoomLevel(max(map.zoomLevel, 16), animated: !reduceMotion)
         }
 
         func mapView(_ mapView: MAMapView, regionWillChangeAnimated animated: Bool, wasUserAction: Bool) {
@@ -190,6 +224,7 @@ struct AMapRouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MAMapView, regionDidChangeAnimated animated: Bool, wasUserAction: Bool) {
+            reportReachTop(on: mapView)
             guard showsCenterPin else { return }
             if isPinLifted, isGestureMove { dropFeedback.impactOccurred() }
             isGestureMove = false
@@ -238,15 +273,17 @@ struct AMapRouteMapView: UIViewRepresentable {
 
         private var visibleCoordinates: [Coordinate] = []
         private var lines: [RoutePolyline] = []
+        private var reachOverlay: MACircle?
 
         func render(
             routes: [RouteCandidate],
             selectedRouteID: UUID?,
             origin: Coordinate?,
             destination: Coordinate?,
+            reach: ReachCircle?,
             on map: MAMapView
         ) {
-            let endpoints = "\(origin?.latitude ?? 0)-\(origin?.longitude ?? 0)-\(destination?.latitude ?? 0)-\(destination?.longitude ?? 0)"
+            let endpoints = "\(origin?.latitude ?? 0)-\(origin?.longitude ?? 0)-\(destination?.latitude ?? 0)-\(destination?.longitude ?? 0)-\(Int(reach?.radiusMeters ?? 0))"
             let routeIDs = routes.map(\.id.uuidString).joined(separator: ",")
             let nextAnnotationSignature = "\(routeIDs)|\(selectedRouteID?.uuidString ?? "none")|\(endpoints)"
             guard nextAnnotationSignature != annotationSignature else { return }
@@ -254,6 +291,13 @@ struct AMapRouteMapView: UIViewRepresentable {
             if let annotations = map.annotations { map.removeAnnotations(annotations.filter { !($0 is MAUserLocation) }) }
             map.removeOverlays(lines)
             lines = []
+            self.reach = reach
+            if let reachOverlay { map.remove(reachOverlay) }
+            reachOverlay = nil
+            if let reach, let circle = MACircle(center: ChinaCoordinates.toGCJ(reach.center).clLocationCoordinate, radius: reach.radiusMeters) {
+                reachOverlay = circle
+                map.add(circle)
+            }
 
             var annotations: [any MAAnnotation] = []
             // Alternatives first, so the selected route draws on top.
@@ -284,12 +328,13 @@ struct AMapRouteMapView: UIViewRepresentable {
 
             // Switching between routes of the same plan keeps the camera still: all routes are already in view.
             visibleCoordinates = routes.isEmpty
-                ? [origin, destination].compactMap { $0 }
+                ? [origin, destination].compactMap { $0 } + (reach?.outline(segments: 8) ?? [])
                 : routes.flatMap(\.coordinates)
             let nextCameraSignature = "\(routeIDs)|\(endpoints)"
             guard nextCameraSignature != cameraSignature else { return }
             cameraSignature = nextCameraSignature
             fitCamera(on: map)
+            reportReachTop(on: map)
         }
 
         private func fitCamera(on map: MAMapView) {
@@ -348,7 +393,7 @@ struct AMapRouteMapView: UIViewRepresentable {
             view.layer.cornerRadius = size / 2
             view.layer.borderWidth = 3
             view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = endpoint.kind == .origin ? .systemGreen : .systemRed
+            view.backgroundColor = endpoint.kind == .origin ? Theme.origin : Theme.accent
             view.layer.shadowColor = UIColor.black.cgColor
             view.layer.shadowOpacity = 0.25
             view.layer.shadowRadius = 3
@@ -359,11 +404,18 @@ struct AMapRouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MAMapView, rendererFor overlay: (any MAOverlay)!) -> MAOverlayRenderer? {
+            if let circle = overlay as? MACircle {
+                let renderer = MACircleRenderer(circle: circle)!
+                renderer.fillColor = Theme.accent.withAlphaComponent(0.12)
+                renderer.strokeColor = Theme.accent
+                renderer.lineWidth = 2
+                renderer.lineDashType = kMALineDashTypeSquare
+                return renderer
+            }
             guard let line = overlay as? RoutePolyline else { return nil }
             let renderer = MAPolylineRenderer(polyline: line)!
-            renderer.strokeColor = .systemBlue
-            renderer.alpha = line.isSelected ? 1 : 0.4
-            renderer.lineWidth = line.isSelected ? 6 : 4
+            renderer.strokeColor = line.isSelected ? Theme.accent : Theme.alternateRoute.withAlphaComponent(0.85)
+            renderer.lineWidth = line.isSelected ? 7 : 5
             return renderer
         }
     }

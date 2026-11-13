@@ -1,70 +1,145 @@
 import Foundation
 import Observation
 
-/// 页面阶段：选点页（App 打开时的页面）与路线页。路线详情页属于路线页内部，不是单独的阶段。
+/// 页面阶段：选点页（App 打开时的页面）→ 运动设置（弹窗）→ 路线页。
 enum PlannerPage: Equatable {
     case picker
+    case settings
     case route
 }
 
 @MainActor
 @Observable
 final class PlannerModel {
-    /// 视图只读取页面阶段，通过"选择终点""关闭路线页"切换。导航开始或停止都不改变它，因此导航停止后仍停留在路线页。
+    /// 视图只读取页面阶段，通过"选择终点""确定运动设置""返回运动设置""关闭"切换。导航开始或停止都不改变它。
     private(set) var page: PlannerPage = .picker
     private(set) var activity: Activity = .cycling
-    /// 记住的期望总耗时：只有手动拨动滚轮才改变并写回偏好存储。
+    /// 记住的期望总耗时：只有在运动设置里拨动转盘才改变并写回偏好存储。
     private(set) var rememberedDuration = TargetDuration.initial
-    /// 时长下限：直达预计耗时向上取整到档位；尚未得到直达预计耗时时为 nil。
+    /// 时长下限：直达预计耗时向上取整到 5 分钟一格（不设上限）；尚未得到直达预计耗时时为 nil。
     private(set) var durationFloor: Int?
     private(set) var pace = Pace.initial(for: .cycling)
+    /// 最近使用：最新在前，最多 8 个；出发时记录。
+    private(set) var recentPlaces: [Place] = []
     var destinationQuery = ""
     var selectedPlace: Place?
     var searchResults: [Place] = []
     /// 附近地点请求的原始结果。
     private var loadedNearby: [Place] = []
-    /// 选点页列表：大头针附近的地点，第一项是大头针所在位置；大头针离起点不到绕圈半径时第一项为"回到起点（绕圈）"。
+    /// 地图最近一次停下时的中心；附近地点还没加载（例如尚未同意地图服务）时，列表仍有一项大头针所在位置可选。
+    private var lastMapCenter: Coordinate?
+
+    /// 选点页"附近"列表：第一项是大头针所在位置；大头针离起点不到绕圈半径时第一项改名为"大头针这里"（绕圈）。
+    /// 没同意地图服务之前只有这一项：「大头针这里」+ 绕圈，不显示距离、不请求任何地图服务。
     var nearbyPlaces: [Place] {
-        guard let first = loadedNearby.first, first.isPin,
-              let origin, RoutePlanner.isLoop(origin: origin, destination: first.coordinate) else { return loadedNearby }
-        let loop = Place.pin(at: origin, name: "回到起点（绕圈）")
-        return [loop] + loadedNearby.dropFirst()
+        guard isMapServiceAllowed else {
+            // 坐标只是占位：选中时一律换成用户的位置（见 choose），绝不用地图默认中心。
+            return [Place.preConsentPin(at: origin ?? lastMapCenter ?? Coordinate(latitude: 0, longitude: 0))]
+        }
+        let places = loadedNearby.isEmpty ? (lastMapCenter.map { [Place.pin(at: $0)] } ?? []) : loadedNearby
+        guard let first = places.first, first.isPin, isLoopCandidate(first) else { return places }
+        let loop = Place.pin(at: first.coordinate, name: Place.pinName, subtitle: first.subtitle)
+        return [loop] + places.dropFirst()
     }
 
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
     var isLoop: Bool {
+        if isAwaitingOrigin { return true }
         guard let origin, let place = selectedPlace else { return false }
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
 
-    /// 选点页列表项是否为"回到起点（绕圈）"。
-    func isReturnToStart(_ place: Place) -> Bool {
+    /// 列表项是否算绕圈：离起点不到绕圈半径（200 米）。
+    func isLoopCandidate(_ place: Place) -> Bool {
         guard let origin else { return false }
-        return place.isPin && place.coordinate == origin
+        return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
 
-    /// 列表项离起点的距离文案，如"距你 120 米"；没有起点或就是起点时为 nil。
+    /// 列表项离起点的距离文案，如"离你 1.2 公里"；没有起点时为 nil。
     func distanceDescription(to place: Place) -> String? {
-        guard let origin, !isReturnToStart(place) else { return nil }
-        return "距你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
+        guard let origin else { return nil }
+        return "离你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
+    }
+
+    /// 列表项第二行：绕圈为"离你 60 米 · 跑一圈回到这里"，其余为"离你 1.2 公里 · 地址"。
+    func placeDetail(_ place: Place) -> String {
+        if place.isPreConsentPin { return place.subtitle }
+        if isLoopCandidate(place) {
+            return [distanceDescription(to: place), "\(activity == .running ? "跑" : "骑")一圈回到这里"]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+        return [distanceDescription(to: place), place.subtitle.isEmpty ? nil : place.subtitle]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private(set) var isLoadingNearby = false
+    /// 附近地点至少请求完成过一次（成功或失败）。
+    private(set) var hasLoadedNearby = false
+    /// 附近只有大头针位置、没有别的地点：显示「附近没找到地点，拖动地图试试」。
+    var isNearbyEmpty: Bool {
+        isMapServiceAllowed && hasLoadedNearby && !isLoadingNearby && nearbyPlaces.count <= 1
+    }
+    /// 正在查附近地点、列表里还没有别的地点：显示 3 行骨架。
+    var showsNearbySkeleton: Bool {
+        isMapServiceAllowed && isLoadingNearby && loadedNearby.count <= 1
+    }
     /// 地图正在移动（大头针抬起）：从开始移动到下一次附近地点请求开始。
     private(set) var isPinMoving = false
     /// 最近一次请求附近地点的中心。
     private var nearbyCenter: Coordinate?
     /// 大头针所在位置还没确定：地图移动中或附近地点加载中。此时列表第一项显示"正在定位…"。
-    var isLocatingPin: Bool { isPinMoving || isLoadingNearby }
-
-    /// 地图开始移动。
-    func mapWillMove() {
-        isPinMoving = true
+    /// 没同意地图服务或定位被拒时不显示"正在定位…"（不会有附近地点请求能结束它）。
+    var isLocatingPin: Bool {
+        guard isMapServiceAllowed, locationPrompt == nil else { return false }
+        return isPinMoving || isLoadingNearby
     }
 
-    /// 地图停下。中心没变（不会再请求附近地点）时立即结束定位状态；否则等附近地点请求开始。
+    /// 地图开始移动。只在选点页有意义（别的页面没有大头针，也不会请求附近地点）。
+    func mapWillMove() {
+        // 没同意地图服务时不会去查附近地点，大头针这一项一直可点。
+        guard isMapServiceAllowed, page == .picker else { return }
+        isPinMoving = true
+        pinMoveGeneration += 1
+    }
+
+    /// 地图停下。中心没变（不会再请求附近地点）或还没同意地图服务（不会请求附近地点）时立即结束定位状态；
+    /// 否则等附近地点请求开始——但最多等 `pinSettleTimeout`：请求没来（例如镜头移动被打断、停下事件丢了）
+    /// 也不让「正在定位…」一直挂着。
     func mapDidStop(at center: Coordinate) {
-        if center == nearbyCenter { isPinMoving = false }
+        lastMapCenter = center
+        if center == nearbyCenter || !isMapServiceAllowed || page != .picker {
+            isPinMoving = false
+            return
+        }
+        settlePinMoveSoon()
+    }
+
+    /// 地图停下之后多久还没有附近地点请求，就结束「正在定位…」。
+    static let pinSettleTimeout: Duration = .seconds(1)
+    @ObservationIgnored private var pinMoveGeneration = 0
+    @ObservationIgnored private var pinSettleTask: Task<Void, Never>?
+
+    private func settlePinMoveSoon() {
+        let generation = pinMoveGeneration
+        pinSettleTask?.cancel()
+        pinSettleTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.pinSettleTimeout)
+            guard let self, !Task.isCancelled, generation == pinMoveGeneration else { return }
+            isPinMoving = false
+        }
+    }
+
+    /// 离开或回到选点页：清掉移动/定位中的残留状态。
+    private func resetPinMotion() {
+        pinSettleTask?.cancel()
+        pinSettleTask = nil
+        pinMoveGeneration += 1
+        isPinMoving = false
+    }
+
+    /// 是否已同意地图服务；没同意之前不请求附近地点，列表第一项直接是可点的大头针位置（点了先出同意卡）。
+    var isMapServiceAllowed = true {
+        didSet { if !isMapServiceAllowed { isPinMoving = false } }
     }
     var plan: RoutePlan?
     var selectedRouteID: UUID?
@@ -81,7 +156,13 @@ final class PlannerModel {
                 cancelPlanning()
                 clearPlan()
             }
-            // 在路线页等到了当前位置（或授权恢复后有了位置）时开始规划。
+            // 先选了「大头针这里」/绕圈记录、位置还没到：位置一到就把终点放到用户的位置。
+            if isAwaitingOrigin, let origin, let place = selectedPlace {
+                selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
+                isAwaitingOrigin = false
+            }
+            if origin == nil, page == .picker { isAwaitingOrigin = false }
+            // 在路线页等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点"好"时规划。
             if page == .route, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
         }
     }
@@ -114,21 +195,43 @@ final class PlannerModel {
         activity = storedActivity ?? .cycling
         pace = Self.rememberedPace(for: activity, in: preferences)
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
-        rememberedDuration = TargetDuration.options.first { $0 == storedDuration } ?? TargetDuration.initial
+        rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
+        recentPlaces = RecentPlaces.load(from: preferences)
     }
 
     /// 有效期望总耗时 = max(记住的期望总耗时, 时长下限)。
     var durationMinutes: Int { max(rememberedDuration, durationFloor ?? 0) }
 
-    /// 记忆值低于下限、被自动调高时的提示。
-    var durationAdjustmentNotice: String? {
-        guard let floor = durationFloor, floor > rememberedDuration else { return nil }
-        return "已调整为至少 \(floor) 分钟"
+    /// 设定的时长走不到终点、按直达时长调高了：路线页只给一条"直达"路线。
+    var isDurationAdjusted: Bool {
+        guard let floor = durationFloor else { return false }
+        return floor > rememberedDuration
     }
 
-    /// 滚轮档位：只列出不低于时长下限的档位。
-    var durationOptions: [Int] {
-        TargetDuration.options.filter { $0 >= durationFloor ?? 0 }
+    /// 记忆值低于下限、被自动调高时的提示。
+    var durationAdjustmentNotice: String? {
+        guard isDurationAdjusted, let floor = durationFloor else { return nil }
+        return "你设的 \(rememberedDuration) 分钟走不到这里，已按直达时长调整为 \(floor) 分钟。"
+    }
+
+    /// 转盘档位：10–90 分钟每 5 分钟一档。
+    var durationOptions: [Int] { TargetDuration.options }
+
+    /// 记住的时长按当前配速能跑/骑到的距离（米），用于运动设置地图上的浅绿圈。
+    var reachMeters: Double {
+        pace.distance(for: TimeInterval(rememberedDuration * 60))
+    }
+
+    /// 终点是否在浅绿圈里。
+    var isDestinationReachable: Bool {
+        guard !isAwaitingOrigin, let origin, let place = selectedPlace else { return false }
+        return place.coordinate.distance(to: origin) <= reachMeters
+    }
+
+    /// 终点离起点的直线距离（米）；没有起点或终点时为 nil。
+    var destinationDistance: Double? {
+        guard !isAwaitingOrigin, let origin, let place = selectedPlace else { return nil }
+        return place.coordinate.distance(to: origin)
     }
 
     var selectedRoute: RouteCandidate? {
@@ -161,47 +264,126 @@ final class PlannerModel {
         return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 \(Int(NavigationGeometry.maximumStartDistance)) 米"
     }
 
+    /// 切换跑步/骑行：配速重置为该方式的「日常」。点已选中的方式不变。
     func chooseActivity(_ value: Activity) {
+        guard value != activity else { return }
         activity = value
         durationFloor = nil
-        pace = Self.rememberedPace(for: value, in: preferences)
+        pace = Pace.initial(for: value)
         preferences.set(value.rawValue, forKey: PreferenceKey.activity)
+        preferences.set(pace.value, forKey: PreferenceKey.pace(for: value))
         parametersChanged()
     }
 
+    /// 选配速：只接受三档预设，其它值取最近的预设。
     func choosePace(_ value: Pace) {
-        pace = value
+        let preset = Pace.nearest(to: value.value, for: value.activity)
+        guard preset.activity == activity else { return }
+        pace = preset
         durationFloor = nil
-        preferences.set(value.value, forKey: PreferenceKey.pace(for: value.activity))
+        preferences.set(preset.value, forKey: PreferenceKey.pace(for: preset.activity))
         parametersChanged()
     }
 
-    /// 手动拨动滚轮：写回偏好存储。低于时长下限的档位不可选；有效期望总耗时变化时才再次规划。
+    /// 拨动转盘：写回偏好存储。不在 10–90 分钟档位里的值不可选。
     func chooseDuration(_ minutes: Int) {
-        guard durationOptions.contains(minutes) else { return }
-        let previous = durationMinutes
+        guard TargetDuration.options.contains(minutes), minutes != rememberedDuration else { return }
         rememberedDuration = minutes
         preferences.set(minutes, forKey: PreferenceKey.duration)
-        if durationMinutes != previous { parametersChanged() }
+        durationFloor = nil
+        parametersChanged()
     }
 
-    /// 选择终点：设置终点并进入路线页；搜索词保留，以便返回选点页时继续使用。没有精确定位时不响应。
+    /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有精确定位时不响应。
     func choose(_ place: Place) {
         guard canChooseDestination else { return }
-        selectedPlace = place
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        // 最近使用里的绕圈记录、同意前的「大头针这里」：在用户现在的位置绕圈。
+        // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
+        isAwaitingOrigin = false
+        if place.isLoopRecord || place.isPreConsentPin {
+            if let origin {
+                selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
+            } else {
+                selectedPlace = place
+                isAwaitingOrigin = true
+            }
+        } else {
+            selectedPlace = place
+        }
         isPinMoving = false
+        snapLoopDestination()
+        durationFloor = nil
+        page = .settings
+    }
+
+    /// 运动设置里点"好"：进入路线页并开始规划。
+    func confirmSettings() {
+        // 界面上「好」在等位置时不可点（canConfirmSettings）；模型层仍允许先进路线页、位置到了再规划。
+        guard page == .settings, selectedPlace != nil else { return }
         snapLoopDestination()
         durationFloor = nil
         page = .route
         startPlanning()
     }
 
-    /// 关闭路线页：取消进行中的规划，清空批次，回到选点页。终点保留，供地图回到原位。
+    /// 绕圈地点在等用户的位置：终点坐标还不能用。
+    private(set) var isAwaitingOrigin = false
+
+    /// 运动设置里「好」可点：有终点且有用户的位置。
+    var canConfirmSettings: Bool {
+        page == .settings && selectedPlace != nil && origin != nil && !isAwaitingOrigin
+    }
+
+    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
+    var settingsSubtitle: String {
+        if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
+        if isLoop { return "家门口绕圈" }
+        let name = selectedPlace?.name ?? "终点"
+        guard let distance = destinationDistance else { return "去\(name)" }
+        return "去\(name) · \(Formatting.distance(distance))"
+    }
+
+    /// 路线页点 ✕：取消规划、清空批次，回到运动设置；终点保留。
+    func backToSettings() {
+        guard page == .route else { return }
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        durationFloor = nil
+        page = .settings
+    }
+
+    /// 关闭运动设置或路线页（下滑、✕、小结点完成）：取消进行中的规划，清空批次，回到选点页并取消选中的地点。
     func closeRoutePage() {
         cancelPlanning()
         clearPlan()
         durationFloor = nil
+        selectedPlace = nil
+        isAwaitingOrigin = false
         page = .picker
+        resetPinMotion()
+    }
+
+    // MARK: - 最近使用
+
+    /// 出发时记下终点：最新在前，去重（同一编号或相距不到 30 米），最多 8 个。绕圈记为「我的位置附近 · 绕圈」。
+    func recordRecent(_ place: Place) {
+        var entry = place
+        if place.isLoopRecord {
+            entry = Place.loopRecord(at: place.coordinate)
+        } else if let origin, RoutePlanner.isLoop(origin: origin, destination: place.coordinate) {
+            entry = Place.loopRecord(at: origin)
+        }
+        recentPlaces = RecentPlaces.inserting(entry, into: recentPlaces)
+        RecentPlaces.save(recentPlaces, to: preferences)
+    }
+
+    func removeRecent(_ place: Place) {
+        recentPlaces.removeAll { $0.id == place.id }
+        RecentPlaces.save(recentPlaces, to: preferences)
     }
 
     /// 换一批：在相同输入下再次规划，避开最近十条路线的签名。
@@ -254,7 +436,13 @@ final class PlannerModel {
         isLoadingNearby = true
         isPinMoving = false
         nearbyCenter = center
-        defer { if generation == nearbyGeneration { isLoadingNearby = false } }
+        defer {
+            if generation == nearbyGeneration {
+                isLoadingNearby = false
+                isPinMoving = false
+                if !Task.isCancelled { hasLoadedNearby = true }
+            }
+        }
         do {
             try await Task.sleep(for: .milliseconds(400))
             let places = try await nearbySearch.places(near: center)
@@ -290,7 +478,7 @@ final class PlannerModel {
 
     /// 绕圈时终点吸附为起点坐标。
     private func snapLoopDestination() {
-        guard isLoop, let origin, let place = selectedPlace, place.coordinate != origin else { return }
+        guard !isAwaitingOrigin, isLoop, let origin, let place = selectedPlace, place.coordinate != origin else { return }
         selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
     }
 
@@ -302,7 +490,10 @@ final class PlannerModel {
             let basis = try await planner.basis(for: request(from: origin, to: place, changingBatch: changingBatch))
             guard generation == planGeneration else { return }
             durationFloor = basis.durationFloorMinutes
-            let result = try await planner.plan(request(from: origin, to: place, changingBatch: changingBatch), basis: basis)
+            // 设定的时长走不到终点：只给直达路线，不绕行。
+            let result = isDurationAdjusted
+                ? try planner.directPlan(request(from: origin, to: place, changingBatch: false), basis: basis)
+                : try await planner.plan(request(from: origin, to: place, changingBatch: changingBatch), basis: basis)
             guard generation == planGeneration else { return }
             apply(result, origin: origin, destination: place)
         } catch {
@@ -341,7 +532,7 @@ final class PlannerModel {
         }
     }
 
-    /// 偏好存储的键。读到的值不在当前选项内时回落到初始默认值。
+    /// 偏好存储的键。读到的时长规整到最近的档位，配速取最近的预设。
     private enum PreferenceKey {
         static let activity = "activity"
         static let duration = "duration"
@@ -349,8 +540,10 @@ final class PlannerModel {
     }
 
     private static func rememberedPace(for activity: Activity, in preferences: UserDefaults) -> Pace {
-        let stored = preferences.object(forKey: PreferenceKey.pace(for: activity)) as? Double
-        return Pace.options(for: activity).first { $0.value == stored } ?? Pace.initial(for: activity)
+        guard let stored = preferences.object(forKey: PreferenceKey.pace(for: activity)) as? Double else {
+            return Pace.initial(for: activity)
+        }
+        return Pace.nearest(to: stored, for: activity)
     }
 
     func selectRoute(_ route: RouteCandidate) {
@@ -374,7 +567,7 @@ final class PlannerModel {
     /// 起点区提示；未决定和精确位置时不显示。
     var locationPrompt: String? {
         switch locationState {
-        case .denied, .restricted: "需要定位权限才能规划路线"
+        case .denied, .restricted: "打开定位后才能规划路线"
         case .approximate: "需要开启精确位置"
         case .notDetermined, .precise: nil
         }
@@ -406,6 +599,37 @@ private extension LocationState {
              (.approximate, .approximate), (.precise, .precise): true
         default: false
         }
+    }
+}
+
+/// 最近使用的地点：存在偏好存储里的 JSON，键为 "recentPlaces"。
+enum RecentPlaces {
+    static let key = "recentPlaces"
+    static let limit = 8
+
+    static func load(from preferences: UserDefaults) -> [Place] {
+        guard let data = preferences.data(forKey: key),
+              let places = try? JSONDecoder().decode([Place].self, from: data) else { return [] }
+        return Array(places.prefix(limit))
+    }
+
+    static func save(_ places: [Place], to preferences: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(places) else { return }
+        preferences.set(data, forKey: key)
+    }
+
+    /// 放到最前；去掉同一个地方的旧记录，超出 8 个时丢掉最旧的。大头针位置换成按坐标的编号，避免互相冲突。
+    static func inserting(_ place: Place, into places: [Place]) -> [Place] {
+        let entry = place.isPin
+            ? Place(id: "recent-\(place.coordinate.latitude),\(place.coordinate.longitude)", name: place.name,
+                    subtitle: place.subtitle, coordinate: place.coordinate, category: place.category)
+            : place
+        // 绕圈记录只留一条（写的都是「我的位置附近 · 绕圈」）；地点之间按同一个地方去重。
+        let rest = places.filter { other in
+            if entry.isLoopRecord || other.isLoopRecord { return entry.isLoopRecord != other.isLoopRecord }
+            return !other.isSamePlace(as: entry) && other.id != entry.id
+        }
+        return Array(([entry] + rest).prefix(limit))
     }
 }
 

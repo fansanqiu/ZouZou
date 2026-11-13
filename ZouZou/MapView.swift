@@ -2,11 +2,28 @@ import MapLibre
 import SwiftUI
 import UIKit
 
+/// 运动设置地图上的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。
+struct ReachCircle: Equatable {
+    let center: Coordinate
+    let radiusMeters: Double
+
+    /// 圆周上的点（米制近似），用于画圈与镜头取景。
+    func outline(segments: Int = 72) -> [Coordinate] {
+        (0..<segments).map { center.point(bearingDegrees: Double($0) * 360 / Double(segments), distanceMeters: radiusMeters) }
+    }
+}
+
 struct RouteMapView: UIViewRepresentable {
     let routes: [RouteCandidate]
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
+    /// 运动设置：浅绿圈；其余时候为 nil。
+    var reach: ReachCircle? = nil
+    /// 同意地图服务之后才显示我的位置：打开它会触发系统定位权限弹窗。
+    var showsUserLocation: Bool = false
+    /// 浅绿圈顶端在地图视图里的位置（放「30 分钟能跑到」标签）；没有圈时为 nil。
+    var onReachTopChange: (CGPoint?) -> Void = { _ in }
     /// 选点页：地图中心显示固定的大头针，停止移动后回报中心坐标。
     let showsCenterPin: Bool
     /// 选点页的镜头目标；值变化时把地图中心移到这里。
@@ -36,13 +53,13 @@ struct RouteMapView: UIViewRepresentable {
         let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")
         let map = MLNMapView(frame: .zero, styleURL: styleURL)
         map.delegate = context.coordinator
-        map.showsUserLocation = true
         map.automaticallyAdjustsContentInset = false
         context.coordinator.installPin(on: map)
         return map
     }
 
     func updateUIView(_ map: MLNMapView, context: Context) {
+        if map.showsUserLocation != showsUserLocation { map.showsUserLocation = showsUserLocation }
         let coordinator = context.coordinator
         coordinator.showsCenterPin = showsCenterPin
         coordinator.onCameraMove = onCameraMove
@@ -50,12 +67,14 @@ struct RouteMapView: UIViewRepresentable {
         coordinator.onSelectRoute = onSelectRoute
         coordinator.onFollowChange = onFollowChange
         coordinator.reduceMotion = reduceMotion
+        coordinator.onReachTopChange = onReachTopChange
         coordinator.applyInsets(top: obscuredTop, bottom: obscuredBottom, on: map)
         coordinator.render(
             routes: routes,
             selectedRouteID: selectedRouteID,
             origin: origin,
             destination: destination,
+            reach: reach,
             on: map
         )
         coordinator.applyFollow(followsUser, recenterRequest: recenterRequest, on: map)
@@ -106,6 +125,63 @@ struct RouteMapView: UIViewRepresentable {
         private var viewportBottom: NSLayoutConstraint?
         var onSelectRoute: ((UUID) -> Void)?
         var onFollowChange: ((Bool) -> Void)?
+        var onReachTopChange: ((CGPoint?) -> Void)?
+        /// 当前要画的浅绿圈；样式还没加载完时先记下，加载完再画。
+        private var reach: ReachCircle?
+        private var lastReportedReachTop: CGPoint?
+        private static let reachSourceID = "reach-source"
+        private static let reachFillID = "reach-fill"
+        private static let reachLineID = "reach-line"
+
+        /// 浅绿圈：tintSoft 填充 + 主色 2pt 虚线 [6,6]。用样式图层画，形状标注画不了虚线。
+        func applyReach(on map: MLNMapView) {
+            guard let style = map.style else { return }
+            let outline = reach?.outline() ?? []
+            var coordinates = outline.map(\.clLocationCoordinate)
+            let shape: MLNShape
+            if coordinates.isEmpty {
+                shape = MLNShapeCollectionFeature(shapes: [])
+            } else {
+                shape = MLNPolygonFeature(coordinates: &coordinates, count: UInt(coordinates.count))
+            }
+            if let source = style.source(withIdentifier: Self.reachSourceID) as? MLNShapeSource {
+                source.shape = shape
+                return
+            }
+            let source = MLNShapeSource(identifier: Self.reachSourceID, shape: shape, options: nil)
+            style.addSource(source)
+            let fill = MLNFillStyleLayer(identifier: Self.reachFillID, source: source)
+            fill.fillColor = NSExpression(forConstantValue: Theme.accent)
+            fill.fillOpacity = NSExpression(forConstantValue: 0.12)
+            style.addLayer(fill)
+            let line = MLNLineStyleLayer(identifier: Self.reachLineID, source: source)
+            line.lineColor = NSExpression(forConstantValue: Theme.accent)
+            line.lineWidth = NSExpression(forConstantValue: 2)
+            // 虚线长度以线宽为单位：线宽 2 时 [3, 3] 即 6pt 实 6pt 空。
+            line.lineDashPattern = NSExpression(forConstantValue: [3, 3])
+            style.addLayer(line)
+        }
+
+        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            applyReach(on: mapView)
+            reportReachTop(on: mapView)
+        }
+
+        /// 把圈顶的屏幕位置告诉界面；不在主线程的视图更新里直接改状态。
+        func reportReachTop(on map: MLNMapView) {
+            let point = reach.map { reach -> CGPoint in
+                let top = reach.center.point(bearingDegrees: 0, distanceMeters: reach.radiusMeters)
+                return map.convert(top.clLocationCoordinate, toPointTo: map)
+            }
+            guard point != lastReportedReachTop else { return }
+            lastReportedReachTop = point
+            let callback = onReachTopChange
+            DispatchQueue.main.async { callback?(point) }
+        }
+
+        func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+            reportReachTop(on: mapView)
+        }
 
         func installPin(on map: MLNMapView) {
             map.addLayoutGuide(viewport)
@@ -115,7 +191,7 @@ struct RouteMapView: UIViewRepresentable {
             viewportBottom = bottom
             let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
             pinView.image = UIImage(systemName: "mappin", withConfiguration: config)?
-                .withTintColor(.systemRed, renderingMode: .alwaysOriginal)
+                .withTintColor(Theme.accent, renderingMode: .alwaysOriginal)
             pinView.translatesAutoresizingMaskIntoConstraints = false
             pinView.isUserInteractionEnabled = false
             pinView.isHidden = true
@@ -168,7 +244,14 @@ struct RouteMapView: UIViewRepresentable {
             guard let target else { appliedCenterTarget = nil; return }
             guard target != appliedCenterTarget else { return }
             appliedCenterTarget = target
-            map.setCenter(target.clLocationCoordinate, zoomLevel: max(map.zoomLevel, 16), animated: !reduceMotion)
+            let viewport = min(map.bounds.width, map.bounds.height - appliedInsets.top - appliedInsets.bottom)
+            let zoom = MapZoom.level(
+                forSpanMeters: MapZoom.centerSpanMeters,
+                currentZoom: map.zoomLevel,
+                currentMetersPerPoint: map.metersPerPoint(atLatitude: target.latitude),
+                viewportPoints: Double(viewport > 0 ? viewport : map.bounds.width)
+            )
+            map.setCenter(target.clLocationCoordinate, zoomLevel: zoom, animated: !reduceMotion)
         }
 
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
@@ -181,6 +264,7 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            reportReachTop(on: mapView)
             guard showsCenterPin else { return }
             if isPinLifted, isGestureMove { dropFeedback.impactOccurred() }
             isGestureMove = false
@@ -229,9 +313,10 @@ struct RouteMapView: UIViewRepresentable {
             selectedRouteID: UUID?,
             origin: Coordinate?,
             destination: Coordinate?,
+            reach: ReachCircle?,
             on map: MLNMapView
         ) {
-            let endpoints = "\(origin?.latitude ?? 0)-\(origin?.longitude ?? 0)-\(destination?.latitude ?? 0)-\(destination?.longitude ?? 0)"
+            let endpoints = "\(origin?.latitude ?? 0)-\(origin?.longitude ?? 0)-\(destination?.latitude ?? 0)-\(destination?.longitude ?? 0)-\(Int(reach?.radiusMeters ?? 0))"
             let routeIDs = routes.map(\.id.uuidString).joined(separator: ",")
             let nextAnnotationSignature = "\(routeIDs)|\(selectedRouteID?.uuidString ?? "none")|\(endpoints)"
             guard nextAnnotationSignature != annotationSignature else { return }
@@ -239,6 +324,9 @@ struct RouteMapView: UIViewRepresentable {
             if let annotations = map.annotations { map.removeAnnotations(annotations) }
 
             var annotations: [MLNAnnotation] = []
+            let reachOutline = reach?.outline() ?? []
+            self.reach = reach
+            applyReach(on: map)
             // Alternatives first, so the selected route draws on top.
             let ordered = routes.filter { $0.id != selectedRouteID } + routes.filter { $0.id == selectedRouteID }
             for route in ordered {
@@ -266,15 +354,27 @@ struct RouteMapView: UIViewRepresentable {
 
             // Switching between routes of the same plan keeps the camera still: all routes are already in view.
             visibleCoordinates = routes.isEmpty
-                ? [origin, destination].compactMap { $0 }
+                ? [origin, destination].compactMap { $0 } + reachOutline
                 : routes.flatMap(\.coordinates)
             let nextCameraSignature = "\(routeIDs)|\(endpoints)"
             guard nextCameraSignature != cameraSignature else { return }
+            // 只有圈的半径变了（拨转盘、换配速）：镜头 0.18 秒跟上，不再等面板动画。
+            let isReachOnlyChange = reach != nil && routes.isEmpty && cameraSignature.hasPrefix("|")
+                && cameraSignature.split(separator: "-").dropLast().joined(separator: "-")
+                    == nextCameraSignature.split(separator: "-").dropLast().joined(separator: "-")
             cameraSignature = nextCameraSignature
-            fitCamera(on: map)
+            fitCamera(on: map, quick: isReachOnlyChange)
+            reportReachTop(on: map)
+            // 面板升起的动画过程中地图尺寸和留白还在变：稍后再取一次景。
+            guard !isReachOnlyChange else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak map] in
+                guard let self, let map, self.cameraSignature == nextCameraSignature else { return }
+                self.fitCamera(on: map)
+            }
         }
 
-        private func fitCamera(on map: MLNMapView) {
+        /// quick：浅绿圈随时长、配速变化时，镜头 0.18 秒 easeOut 跟上。
+        private func fitCamera(on map: MLNMapView, quick: Bool = false) {
             guard !isFollowing else { return }
             let visible = visibleCoordinates
             guard visible.count > 1 else {
@@ -294,6 +394,11 @@ struct RouteMapView: UIViewRepresentable {
                 )
             )
             // Content insets already exclude the floating UI; this is breathing room around the route.
+            if quick, !reduceMotion {
+                let camera = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 40, left: 32, bottom: 40, right: 32))
+                map.setCamera(camera, withDuration: 0.18, animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
+                return
+            }
             map.setVisibleCoordinateBounds(
                 bounds,
                 edgePadding: UIEdgeInsets(top: 40, left: 32, bottom: 40, right: 32),
@@ -328,7 +433,7 @@ struct RouteMapView: UIViewRepresentable {
             view.layer.cornerRadius = size / 2
             view.layer.borderWidth = 3
             view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = endpoint.kind == .origin ? .systemGreen : .systemRed
+            view.backgroundColor = endpoint.kind == .origin ? Theme.origin : Theme.accent
             view.layer.shadowColor = UIColor.black.cgColor
             view.layer.shadowOpacity = 0.25
             view.layer.shadowRadius = 3
@@ -339,15 +444,17 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, strokeColorForShapeAnnotation annotation: MLNShape) -> UIColor {
-            UIColor.systemBlue
+            return (annotation as? RoutePolyline)?.isSelected == false ? Theme.alternateRoute : Theme.accent
         }
 
+        /// 备选路线 altRoute 不透明度 0.85，选中路线不透明。
         func mapView(_ mapView: MLNMapView, alphaForShapeAnnotation annotation: MLNShape) -> CGFloat {
-            (annotation as? RoutePolyline)?.isSelected == false ? 0.4 : 1
+            (annotation as? RoutePolyline)?.isSelected == false ? 0.85 : 1
         }
 
+        /// 选中线宽 7，其余 5。
         func mapView(_ mapView: MLNMapView, lineWidthForPolylineAnnotation annotation: MLNPolyline) -> CGFloat {
-            (annotation as? RoutePolyline)?.isSelected == false ? 4 : 6
+            (annotation as? RoutePolyline)?.isSelected == false ? 5 : 7
         }
     }
 }

@@ -2,6 +2,49 @@
 @preconcurrency import CoreLocation
 import Foundation
 import Observation
+import os
+
+/// 导航调试日志，供模拟器回放路线（`xcrun simctl location … start`）。
+/// runbuild 的归档是 Release 配置，所以不用 #if DEBUG，而是默认关闭、用环境变量或启动参数 `ZZ_NAV_LOG=1` 打开。
+enum NavigationLog {
+    static let isEnabled: Bool = {
+        let info = ProcessInfo.processInfo
+        return info.environment["ZZ_NAV_LOG"] == "1" || info.arguments.contains("ZZ_NAV_LOG=1")
+    }()
+    private static let logger = Logger(subsystem: "com.sanqiu.routeplanner", category: "nav")
+
+    /// 统一日志单条约 1 KB 就会截断：每行最多 25 个点（25 × 22 字节 ≈ 550 字节）。
+    static let pointsPerLine = 25
+
+    /// 分段：`ZZROUTE <i>/<n> <lat>,<lon> <lat>,<lon> ...`，i 从 1 起，6 位小数。
+    static func routeLines(_ coordinates: [Coordinate]) -> [String] {
+        let count = max(1, (coordinates.count + pointsPerLine - 1) / pointsPerLine)
+        return (0..<count).map { chunk in
+            let points = coordinates.dropFirst(chunk * pointsPerLine).prefix(pointsPerLine)
+                .map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) }
+            return (["ZZROUTE \(chunk + 1)/\(count)"] + points).joined(separator: " ")
+        }
+    }
+
+    static func updateLine(travelled: Double, remaining: Double, far: Bool, state: NavigationState) -> String {
+        String(format: "ZZNAV travelled=%.0f remaining=%.0f far=%@ state=%@",
+               travelled, remaining, far ? "true" : "false", "\(state)")
+    }
+
+    static func route(_ coordinates: [Coordinate]) {
+        guard isEnabled else { return }
+        // 同一条路线的各段连续写出。
+        for line in routeLines(coordinates) {
+            logger.notice("\(line, privacy: .public)")
+        }
+    }
+
+    static func update(travelled: Double, remaining: Double, far: Bool, state: NavigationState) {
+        guard isEnabled else { return }
+        let line = updateLine(travelled: travelled, remaining: remaining, far: far, state: state)
+        logger.notice("\(line, privacy: .public)")
+    }
+}
 
 enum NavigationState: Equatable, Sendable {
     case idle
@@ -24,6 +67,17 @@ enum NavigationGeometry {
     static let maximumStartDistance: Double = 200
     static let offRouteDistance: Double = 60
     static let majorDeviationDistance: Double = 200
+    /// 到达半径：离终点（绕圈即起点）不超过 30 米。
+    static let arrivalRadius: Double = 30
+    /// 绕圈到达：实际走过的距离至少是路线的 80%。
+    static let loopArrivalShare: Double = 0.8
+    /// 绕圈到达：途中至少离开过起点这么远。
+    static let loopLeaveDistance: Double = 100
+    /// 开始导航后这么久之内不判到达。
+    static let minimumArrivalSeconds: TimeInterval = 10
+    /// 匹配路线位置时，超前于当前进度这么多米之后的路段要加罚，免得绕圈起点被认成终点。
+    static let lookAheadFreeMeters: Double = 100
+    static let lookAheadPenaltyPerMeter: Double = 0.1
 
     static func canStart(at location: Coordinate, routeOrigin: Coordinate) -> Bool {
         distance(from: location, to: routeOrigin) <= maximumStartDistance
@@ -44,12 +98,19 @@ enum NavigationGeometry {
         var bestDistance = Double.greatestFiniteMagnitude
 
         // ponytail: a linear scan is sufficient for personal routes; use a spatial index if measured route sizes make this slow.
+        var bestScore = Double.greatestFiniteMagnitude
+        // 进度单调：只从上次匹配点（回退 10 个点的窗口）往后找；超前太多的路段加罚
+        // （斜率 0.1 < 1，真正走到那里时距离差总能盖过罚分），绕圈的起点不会被认成终点。
         for index in start..<(coordinates.count - 1) {
             let projection = project(location, onto: coordinates[index], and: coordinates[index + 1])
-            if projection.distance < bestDistance {
+            let progress = cumulative[index] + projection.fraction * (cumulative[index + 1] - cumulative[index])
+            let ahead = max(0, progress - cumulative[start] - lookAheadFreeMeters)
+            let score = projection.distance + ahead * lookAheadPenaltyPerMeter
+            if score < bestScore {
+                bestScore = score
                 bestDistance = projection.distance
                 bestIndex = projection.fraction < 0.5 ? index : index + 1
-                bestProgress = cumulative[index] + projection.fraction * (cumulative[index + 1] - cumulative[index])
+                bestProgress = progress
             }
         }
 
@@ -116,6 +177,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private(set) var currentInstruction = ""
     private(set) var distanceToNextStep: Double?
     private(set) var distanceRemaining: Double = 0
+    /// 实际走过的距离（定位累加），小结用它。
+    var travelledDistance: Double { travelledDistanceMeters }
     /// 当前定位离路线的距离；只在引导返回时用于界面展示。
     private(set) var distanceFromRoute: Double?
     private(set) var lastSpokenText = ""
@@ -133,6 +196,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var progressShapeIndex = 0
     @ObservationIgnored private var nextStepIndex = 0
     @ObservationIgnored private var promptLevel = 0
+    @ObservationIgnored private var lastLocation: Coordinate?
+    @ObservationIgnored private var travelledDistanceMeters: Double = 0
+    @ObservationIgnored private var hasBeenFarFromStart = false
+    /// 出发点与是否绕圈：重算会换掉 origin/route，绕圈规则仍按最初的起点和整圈长度算。
+    @ObservationIgnored private var tripStart: Coordinate?
+    @ObservationIgnored private var loopDistance: Double?
     @ObservationIgnored private var offRouteUpdates = 0
     @ObservationIgnored private var majorDeviationUpdates = 0
     @ObservationIgnored private var onRouteUpdates = 0
@@ -188,6 +257,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
+        lastLocation = currentLocation
+        travelledDistanceMeters = 0
+        hasBeenFarFromStart = false
+        tripStart = context.origin
+        loopDistance = RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
+            ? context.route.distanceMeters : nil
         resetDeviation()
         distanceRemaining = context.route.distanceMeters
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
@@ -199,6 +274,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             locationManager.startUpdatingLocation()
         }
         speak(steps.first?.instruction ?? "开始导航")
+        NavigationLog.route(context.route.coordinates)
     }
 
     func stop() {
@@ -213,6 +289,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         route = nil
         origin = nil
         destination = nil
+        lastLocation = nil
+        travelledDistanceMeters = 0
+        hasBeenFarFromStart = false
+        tripStart = nil
+        loopDistance = nil
         currentInstruction = ""
         distanceToNextStep = nil
         distanceRemaining = 0
@@ -248,7 +329,20 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     func update(location: Coordinate, now: Date = .now) {
-        guard state == .navigating || state == .guidingBack, let route else { return }
+        guard state == .navigating || state == .guidingBack, let route, let tripStart else { return }
+        defer {
+            NavigationLog.update(
+                travelled: travelledDistanceMeters, remaining: distanceRemaining,
+                far: hasBeenFarFromStart, state: state
+            )
+        }
+
+        // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
+        if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
+        lastLocation = location
+        // 绕圈：是否离开过起点 100 米以上。
+        if location.distance(to: tripStart) > NavigationGeometry.loopLeaveDistance { hasBeenFarFromStart = true }
+
         let nextShapeIndex = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].shapeIndex : nil
         guard let position = NavigationGeometry.position(
             of: location,
@@ -265,13 +359,33 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceRemaining = position.distanceRemainingMeters
         distanceToNextStep = position.distanceToNextStepMeters
 
-        // 到达需同时走完路线的大半：绕圈的终点就是起点，刚出发时不能算到达。
-        if let destination, position.distanceRemainingMeters < route.distanceMeters / 2,
-           location.distance(to: destination.coordinate) <= 25 {
+        if let destination, shouldArrive(at: location, destination: destination.coordinate,
+                                         route: route, remaining: position.distanceRemainingMeters, now: now) {
             arrive()
             return
         }
+        checkDeviation(offset: offset, location: location, now: now)
+    }
+    
+    /// 到达判断。开始后 10 秒内、没动过时都不算到达。
+    /// 绕圈（设计 §7）：回到起点 30 米内，且实际走过 ≥ 路线 80%，且曾离开起点 100 米以上。
+    /// 点到点：终点 30 米内，且沿路线的进度过半。
+    private func shouldArrive(
+        at location: Coordinate, destination: Coordinate,
+        route: RouteCandidate, remaining: Double, now: Date
+    ) -> Bool {
+        guard elapsedTime(at: now) >= NavigationGeometry.minimumArrivalSeconds,
+              travelledDistanceMeters > 0,
+              location.distance(to: destination) <= NavigationGeometry.arrivalRadius else { return false }
+        if let loopDistance {
+            return hasBeenFarFromStart
+                && travelledDistanceMeters >= loopDistance * NavigationGeometry.loopArrivalShare
+        }
+        return remaining < route.distanceMeters / 2
+    }
 
+    /// 偏航判断与转向播报（到达判断之后）。
+    private func checkDeviation(offset: Double, location: Coordinate, now: Date) {
         if offset > NavigationGeometry.offRouteDistance {
             offRouteUpdates += 1
             onRouteUpdates = 0
@@ -297,7 +411,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             speak("已回到路线")
             return
         }
-        updatePrompt(distance: position.distanceToNextStepMeters)
+        updatePrompt(distance: distanceToNextStep)
     }
 
     private func guideBack(distance: Double, now: Date) {
@@ -374,6 +488,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         promptLevel = 0
         resetDeviation()
         distanceRemaining = newRoute.distanceMeters
+        NavigationLog.route(newRoute.coordinates)
         distanceToNextStep = nil
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
         state = .navigating
