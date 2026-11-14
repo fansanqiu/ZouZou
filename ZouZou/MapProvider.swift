@@ -11,18 +11,25 @@ enum MapProvider: String, CaseIterable, Identifiable {
     case personal
 
     var id: String { rawValue }
+    /// 当前构建能否使用该方案。模拟器没有高德库；真机没有配置高德 Key 时高德不可选，自动用个人版备用。
     var isSupported: Bool {
         #if targetEnvironment(simulator)
         self == .personal
         #else
-        true
+        self == .personal || MapProvider.hasAMapKey
         #endif
+    }
+
+    /// 构建时是否注入了高德 iOS Key（未配置时 Info.plist 里是空串或未展开的 $(AMAP_IOS_KEY)）。
+    static var hasAMapKey: Bool {
+        let value = (Bundle.main.object(forInfoDictionaryKey: "AMapAPIKey") as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return !value.isEmpty && !value.hasPrefix("$(")
     }
     static var defaultProvider: MapProvider {
         #if targetEnvironment(simulator)
         .personal
         #else
-        .amap
+        hasAMapKey ? .amap : .personal
         #endif
     }
     var title: String { self == .amap ? "高德地图" : "个人版备用" }
