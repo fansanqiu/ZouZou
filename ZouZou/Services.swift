@@ -306,10 +306,14 @@ struct ValhallaService: RouteProvider {
     private let endpoint = URL(string: "https://valhalla1.openstreetmap.de/route")!
 
     func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
-        let locations = [origin] + waypoints + [destination]
+        // 中间点用 through：只要求路线经过，不在该点停下掉头（避免绕进死胡同再原路出来）。
+        let locations: [Request.Location] =
+            [.init(lat: origin.latitude, lon: origin.longitude, type: nil)]
+            + waypoints.map { .init(lat: $0.latitude, lon: $0.longitude, type: "through") }
+            + [.init(lat: destination.latitude, lon: destination.longitude, type: nil)]
 
         let payload = Request(
-            locations: locations.map { .init(lat: $0.latitude, lon: $0.longitude) },
+            locations: locations,
             costing: activity.costing,
             units: "kilometers",
             language: "zh-CN"
@@ -372,7 +376,8 @@ struct ValhallaService: RouteProvider {
         let units: String
         let language: String
 
-        struct Location: Encodable { let lat: Double; let lon: Double }
+        /// type 为 nil 时不编码（Valhalla 默认 break）。
+        struct Location: Encodable { let lat: Double; let lon: Double; let type: String? }
     }
 
     private struct Response: Decodable {

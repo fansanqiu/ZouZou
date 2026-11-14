@@ -237,7 +237,8 @@ struct ContentView: View {
                 model: model,
                 isWideLayout: isWideLayout,
                 depart: depart(on:),
-                back: { withAnimation(motion) { model.backToSettings() } }
+                back: { withAnimation(motion) { model.backToSettings() } },
+                changeStart: closeRoutePage
             )
             .toolbar(.hidden, for: .navigationBar)
         case .settings:

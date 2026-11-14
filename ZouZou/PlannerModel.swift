@@ -146,7 +146,11 @@ final class PlannerModel {
     private(set) var planDestination: Place?
     var isSearching = false
     var isPlanning = false
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { if errorMessage == nil { isLoopUnavailable = false } }
+    }
+    /// 当前失败是「服务正常、但附近绕不出合适的圈」（区别于网络或服务出错）。
+    private(set) var isLoopUnavailable = false
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
@@ -359,6 +363,8 @@ final class PlannerModel {
     func closeRoutePage() {
         cancelPlanning()
         clearPlan()
+        // 路线页的失败提示只属于路线页：回到选点页时不再弹出。
+        errorMessage = nil
         durationFloor = nil
         selectedPlace = nil
         isAwaitingOrigin = false
@@ -500,6 +506,7 @@ final class PlannerModel {
             isPlanning = false
             // 失败时保留参数和终点，只给出提示。
             errorMessage = error.localizedDescription
+            if case AppError.loopUnavailable = error { isLoopUnavailable = true } else { isLoopUnavailable = false }
         }
     }
 

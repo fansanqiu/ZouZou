@@ -7,6 +7,8 @@ struct RoutePageView: View {
     let depart: (RouteCandidate) -> Void
     /// 点 ✕：回到运动设置（地点不变）。
     let back: () -> Void
+    /// 「换个起点」：回到选点页，大头针停在原来的位置。
+    let changeStart: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -135,6 +137,8 @@ struct RoutePageView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 6)
+        } else if model.errorMessage != nil, model.isLoopUnavailable {
+            loopUnavailableCard
         } else if model.errorMessage != nil {
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle")
@@ -165,6 +169,49 @@ struct RoutePageView: View {
         }
     }
 
+    /// 服务正常、附近绕不出回头路可接受的圈：引导改时长或换起点，不给「重试」（重试多半还是一样）。
+    private var loopUnavailableCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "map")
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("这附近不好绕圈")
+                .font(.body.weight(.semibold))
+            Text("挪一下大头针换个起点，或者改一下时长再试。")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            VStack(spacing: 4) {
+                Button(action: back) {
+                    Text("改时长")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 22)
+                        .frame(height: 36)
+                        .background(Color.accentSoft, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                Button(action: changeStart) {
+                    Text("换个起点")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .padding(.bottom, 10)
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+    }
+
     private var skeletonCard: some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 12).fill(Color(.tertiarySystemFill)).frame(width: 76, height: 76)
@@ -183,9 +230,13 @@ struct RoutePageView: View {
     private func routeCard(_ route: RouteCandidate, plan: RoutePlan) -> some View {
         let isSelected = model.selectedRoute?.id == route.id
         let tag: String? = model.isDurationAdjusted ? "直达" : (route.id == plan.recommendedRouteID ? "推荐" : nil)
-        let distance = model.isLoop
+        let baseDistance = model.isLoop
             ? "\(Formatting.distance(route.distanceMeters)) · 回到起点"
             : Formatting.distance(route.distanceMeters)
+        // 回头路超过 5%（兜底给出的路线）：轻轻提一句，不用警示色。
+        let distance = route.repeatedSegmentRatio > RoutePlanner.maximumRepeatedSegmentRatio
+            ? "\(baseDistance) · 有一段折返"
+            : baseDistance
         return Button {
             model.selectRoute(route)
         } label: {

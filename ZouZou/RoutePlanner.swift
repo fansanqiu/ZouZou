@@ -4,9 +4,13 @@ struct RoutePlanner: Sendable {
     static let durationTolerance = 0.10
     static let minimumTolerance: TimeInterval = 5 * 60
     static let maximumRepeatedSegmentRatio = 0.05
+    /// 没有一条候选能把回头路压到 5% 以内时的兜底上限：只取回头路最少的那一条，超过这个比例就不给路线。
+    static let fallbackRepeatedSegmentRatio = 0.15
     static let maximumGeometryOverlap = 0.70
     /// 绕圈半径（米）：终点离起点不到这个距离时视为绕圈。
     static let loopRadius: Double = 200
+    /// 从起点出发和回到起点的同一段路不算回头路：起点周边这个半径内的路段不计。
+    static let homeExclusionRadius: Double = 200
     /// 绕圈时的时长下限（分钟）：转盘最低档。
     static let loopMinimumMinutes = TargetDuration.minimum
     /// 绕圈中间点到起点的距离 = 目标距离 × 该系数（再乘 0.9–1.1 的扰动）。
@@ -58,9 +62,22 @@ struct RoutePlanner: Sendable {
         let desired = targetDistance(pace: request.pace, duration: request.targetDuration)
         guard let direct = basis.direct else {
             // 绕圈：每条候选 1 次带两个中间点的请求（最多 3 次），中间点围绕终点（即起点）生成。
+            // 三条都不能用（回头路超过兜底上限或算不出）时，换一个朝向再试一组，最多重试一次。
             var random = SystemRandomNumberGenerator()
-            let pairs = loopWaypoints(origin: request.destination, desiredDistance: desired, using: &random)
-            return try await planCandidates(request, via: pairs, direct: nil, detourBaseline: max(1, desired))
+            var failure: Error = AppError.loopUnavailable
+            for _ in 0..<2 {
+                let pairs = loopWaypoints(origin: request.destination, desiredDistance: desired, using: &random)
+                do {
+                    return try await planCandidates(request, via: pairs, direct: nil, detourBaseline: max(1, desired))
+                } catch AppError.loopUnavailable {
+                    failure = AppError.loopUnavailable
+                    try Task.checkCancellation()
+                } catch {
+                    // 网络或服务出错：不再重试，直接给出服务错误。
+                    throw error
+                }
+            }
+            throw failure
         }
         var via: [[Coordinate]] = []
         if request.targetDuration > request.pace.duration(for: direct.distanceMeters) {
@@ -83,12 +100,13 @@ struct RoutePlanner: Sendable {
             coordinates: direct.coordinates,
             navigationSteps: direct.navigationSteps,
             detourRatio: 1,
-            repeatedSegmentRatio: repeatedSegmentRatio(direct.coordinates)
+            repeatedSegmentRatio: Self.repeatedSegmentRatio(direct.coordinates)
         )
         return RoutePlan(routes: [route], recommendedRouteID: route.id, match: .direct)
     }
 
     /// 并发请求经过各组中间点的路线（单个失败时忽略），与直达路线（若有，排在第一条）一起组装为候选路线并组批。
+    /// 绕圈时分清两种失败：请求都因网络或服务出错 → 抛出该错误；服务正常但没有可接受的路线 → `loopUnavailable`。
     private func planCandidates(
         _ request: RoutePlanRequest,
         via waypointLists: [[Coordinate]],
@@ -96,15 +114,30 @@ struct RoutePlanner: Sendable {
         detourBaseline: Double
     ) async throws -> RoutePlan {
         var rawRoutes = direct.map { [$0] } ?? []
-        await withTaskGroup(of: RawRoute?.self) { group in
+        var failures: [Error] = []
+        await withTaskGroup(of: Result<RawRoute, Error>.self) { group in
             for waypoints in waypointLists {
                 group.addTask {
-                    try? await routing.route(from: request.origin, to: request.destination, via: waypoints, activity: request.activity)
+                    do {
+                        return .success(try await routing.route(from: request.origin, to: request.destination, via: waypoints, activity: request.activity))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
             }
-            for await route in group {
-                if let route { rawRoutes.append(route) }
+            for await result in group {
+                switch result {
+                case .success(let route): rawRoutes.append(route)
+                case .failure(let error): failures.append(error)
+                }
             }
+        }
+        try Task.checkCancellation()
+        let isLoop = direct == nil
+        if rawRoutes.isEmpty {
+            // 一条都没算出：有网络或服务错误就如实报出；都是"这里没路"（HTTP 4xx 等）则按没有路线处理。
+            if let serviceError = failures.first(where: Self.isServiceFailure) { throw serviceError }
+            throw isLoop ? AppError.loopUnavailable : AppError.noRoute
         }
         let candidates = rawRoutes.map { raw in
             RouteCandidate(
@@ -113,15 +146,32 @@ struct RoutePlanner: Sendable {
                 coordinates: raw.coordinates,
                 navigationSteps: raw.navigationSteps,
                 detourRatio: raw.distanceMeters / detourBaseline,
-                repeatedSegmentRatio: repeatedSegmentRatio(raw.coordinates)
+                repeatedSegmentRatio: Self.repeatedSegmentRatio(raw.coordinates)
             )
         }
-        return try Self.select(
-            candidates: candidates,
-            targetDuration: request.targetDuration,
-            excludingSignatures: request.excludingSignatures,
-            includesDirect: direct != nil
-        )
+        do {
+            return try Self.select(
+                candidates: candidates,
+                targetDuration: request.targetDuration,
+                excludingSignatures: request.excludingSignatures,
+                includesDirect: !isLoop
+            )
+        } catch AppError.noRoute where isLoop {
+            // 服务算出了路线，但回头路都超过上限。
+            throw AppError.loopUnavailable
+        }
+    }
+
+    /// 是否属于网络或地图服务本身出错（而不是"这里没有路"）。
+    /// Valhalla 在找不到路径时回 HTTP 400，属于后者；超时、断网、5xx、数据无法识别属于前者。
+    static func isServiceFailure(_ error: Error) -> Bool {
+        if error is URLError || error is DecodingError { return true }
+        switch error as? AppError {
+        case .service(let code): return !(400..<500).contains(code) || code == 429
+        case .invalidResponse: return true
+        case .noRoute, .loopUnavailable: return false
+        default: return !(error is AppError)
+        }
     }
 
     /// 绕圈中间点：三条候选，每条两个点，与起点组成三角形。
@@ -151,7 +201,14 @@ struct RoutePlanner: Sendable {
         // 包含直达路线时它是第一条候选；绕圈没有直达路线，匹配状态只有"达到目标"和"最接近目标"。
         guard let first = candidates.first else { throw AppError.noRoute }
         let directID = includesDirect ? first.id : nil
-        let eligible = candidates.filter { $0.repeatedSegmentRatio <= maximumRepeatedSegmentRatio }
+        // 回头路不超过 5% 的优先；一条都没有时，兜底只给回头路最少、且不超过 15% 的那一条。
+        var eligible = candidates.filter { $0.repeatedSegmentRatio <= maximumRepeatedSegmentRatio }
+        if eligible.isEmpty,
+           let leastRepeated = candidates
+            .filter({ $0.repeatedSegmentRatio <= fallbackRepeatedSegmentRatio })
+            .min(by: { $0.repeatedSegmentRatio < $1.repeatedSegmentRatio }) {
+            eligible = [leastRepeated]
+        }
         guard !eligible.isEmpty else { throw AppError.noRoute }
         let fresh = eligible.filter { !excludingSignatures.contains(routeSignature(for: $0)) }
         let available = fresh.isEmpty ? eligible : fresh
@@ -290,16 +347,24 @@ struct RoutePlanner: Sendable {
         return Coordinate(latitude: resultLatitude * 180 / .pi, longitude: resultLongitude * 180 / .pi)
     }
 
-    private func repeatedSegmentRatio(_ coordinates: [Coordinate]) -> Double {
-        guard coordinates.count > 1 else { return 0 }
+    /// 回头路比例：同一段路（不分方向）第二次走过的长度 ÷ 路线总长。
+    /// 起点周边 `homeExclusionRadius` 内的路段不计——从家门口出发再原路回家不算折返。
+    static func repeatedSegmentRatio(_ coordinates: [Coordinate]) -> Double {
+        guard coordinates.count > 1, let start = coordinates.first else { return 0 }
         var seen = Set<String>()
-        var repeated = 0
+        var total = 0.0
+        var repeated = 0.0
         for (a, b) in zip(coordinates, coordinates.dropFirst()) {
+            let length = a.distance(to: b)
+            total += length
             let first = "\(Int(a.latitude * 100_000)),\(Int(a.longitude * 100_000))"
             let second = "\(Int(b.latitude * 100_000)),\(Int(b.longitude * 100_000))"
             let key = first < second ? "\(first)|\(second)" : "\(second)|\(first)"
-            if !seen.insert(key).inserted { repeated += 1 }
+            if !seen.insert(key).inserted, a.distance(to: start) > homeExclusionRadius {
+                repeated += length
+            }
         }
-        return Double(repeated) / Double(coordinates.count - 1)
+        guard total > 0 else { return 0 }
+        return repeated / total
     }
 }

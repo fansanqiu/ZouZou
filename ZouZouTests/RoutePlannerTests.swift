@@ -69,11 +69,56 @@ struct RoutePlannerTests {
             distanceMeters: 5_000,
             durationSeconds: 1_800,
             coordinates: [],
-            repeatedSegmentRatio: 0.06
+            repeatedSegmentRatio: 0.16
         )
         #expect(throws: AppError.self) {
             try RoutePlanner.select(candidates: [direct], targetDuration: 1_800)
         }
+    }
+
+    @Test func fallsBackToLeastRepeatedRouteUnderFifteenPercent() throws {
+        let a = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: [], repeatedSegmentRatio: 0.12)
+        let b = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_700, coordinates: [], repeatedSegmentRatio: 0.08)
+        let c = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: [], repeatedSegmentRatio: 0.30)
+        let plan = try RoutePlanner.select(candidates: [a, b, c], targetDuration: 1_800, includesDirect: false)
+        // 都超过 5%：只给回头路最少的那一条。
+        #expect(plan.routes.map(\.id) == [b.id])
+        #expect(plan.recommendedRouteID == b.id)
+    }
+
+    @Test func prefersRoutesUnderFivePercentOverFallback() throws {
+        let clean = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_500, coordinates: [], repeatedSegmentRatio: 0.04)
+        let folded = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: [], repeatedSegmentRatio: 0.06)
+        let plan = try RoutePlanner.select(candidates: [clean, folded], targetDuration: 1_800, includesDirect: false)
+        #expect(plan.routes.map(\.id) == [clean.id])
+    }
+
+    @Test func repeatedSegmentRatioIsLengthWeightedAndIgnoresHome() {
+        // 起点向北 1 公里，再原路回来：回头路是靠近起点 200 米以外的那 800 米，占全程 1600/2000 中的 800。
+        let out = (0...10).map { Coordinate(latitude: Double($0) * 0.0009, longitude: 0) }
+        let outAndBack = out + out.reversed().dropFirst()
+        let ratio = RoutePlanner.repeatedSegmentRatio(outAndBack)
+        #expect(ratio > 0.35 && ratio < 0.45)
+
+        // 绕一个方框回家，只有家门口 100 米走了两遍：不算回头路。
+        let square = [
+            Coordinate(latitude: 0, longitude: 0),
+            Coordinate(latitude: 0.0009, longitude: 0),
+            Coordinate(latitude: 0.0099, longitude: 0),
+            Coordinate(latitude: 0.0099, longitude: 0.01),
+            Coordinate(latitude: 0.0009, longitude: 0.01),
+            Coordinate(latitude: 0.0009, longitude: 0),
+            Coordinate(latitude: 0, longitude: 0)
+        ]
+        #expect(RoutePlanner.repeatedSegmentRatio(square) == 0)
+    }
+
+    @Test func classifiesServiceFailures() {
+        #expect(RoutePlanner.isServiceFailure(URLError(.timedOut)))
+        #expect(RoutePlanner.isServiceFailure(AppError.service(502)))
+        #expect(RoutePlanner.isServiceFailure(AppError.invalidResponse))
+        #expect(!RoutePlanner.isServiceFailure(AppError.service(400)))
+        #expect(!RoutePlanner.isServiceFailure(AppError.noRoute))
     }
 
     @Test func decodesPolyline6() throws {
@@ -961,6 +1006,36 @@ struct LoopPlanningTests {
         #expect(plan.routes.allSatisfy { $0.repeatedSegmentRatio <= RoutePlanner.maximumRepeatedSegmentRatio })
     }
 
+    @Test func loopWithOnlyFoldedRoutesRetriesOnceThenReportsLoopUnavailable() async {
+        let provider = RecordingRouteProvider(meters: [5_000], repeatedIndex: -1)
+        await #expect(throws: AppError.loopUnavailable) {
+            try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
+                origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+            ))
+        }
+        // 第一组三条都不行，换朝向再试一组，然后放弃。
+        #expect(provider.requests.count == 6)
+    }
+
+    @Test func loopWithNetworkFailureReportsServiceError() async {
+        let provider = FailingRouteProvider(error: URLError(.notConnectedToInternet))
+        await #expect(throws: URLError.self) {
+            try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
+                origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+            ))
+        }
+        #expect(provider.count == 3)
+    }
+
+    @Test func loopWithNoPathAnswersReportsLoopUnavailable() async {
+        let provider = FailingRouteProvider(error: AppError.service(400))
+        await #expect(throws: AppError.loopUnavailable) {
+            try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
+                origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
+            ))
+        }
+    }
+
     @Test func loopWaypointsStayInsideConfiguredRange() {
         var random = LoopSeededGenerator(state: 7)
         let desired = 6_000.0
@@ -1096,6 +1171,7 @@ private final class RecordingRouteProvider: RouteProvider, @unchecked Sendable {
     private var recorded: [Request] = []
     var requests: [Request] { lock.withLock { recorded } }
 
+    /// repeatedIndex 为 -1 时每条都原路折返。
     init(meters: [Double], repeatedIndex: Int? = nil) {
         self.meters = meters
         self.repeatedIndex = repeatedIndex
@@ -1108,11 +1184,26 @@ private final class RecordingRouteProvider: RouteProvider, @unchecked Sendable {
         }
         let row = Double(index + 1) * 0.01
         var coordinates = (0..<10).map { Coordinate(latitude: row, longitude: Double($0) * 0.001) }
-        if index == repeatedIndex {
+        if index == repeatedIndex || repeatedIndex == -1 {
             // 原路折返：后半程全部重复。
             coordinates += coordinates.reversed().dropFirst()
         }
         return RawRoute(distanceMeters: meters[min(index, meters.count - 1)], coordinates: coordinates, navigationSteps: [])
+    }
+}
+
+/// 每次请求都失败，并记下请求次数。
+private final class FailingRouteProvider: RouteProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private let error: Error
+    private var recorded = 0
+    var count: Int { lock.withLock { recorded } }
+
+    init(error: Error) { self.error = error }
+
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        lock.withLock { recorded += 1 }
+        throw error
     }
 }
 

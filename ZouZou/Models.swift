@@ -294,11 +294,13 @@ struct RoutePlan: Sendable {
     }
 }
 
-enum AppError: LocalizedError {
+enum AppError: LocalizedError, Equatable {
     case invalidInput(String)
     case invalidResponse
     case service(Int)
     case noRoute
+    /// 地图服务正常，但附近找不到回头路可接受的绕圈路线。
+    case loopUnavailable
     case locationUnavailable
 
     var errorDescription: String? {
@@ -307,6 +309,7 @@ enum AppError: LocalizedError {
         case .invalidResponse: "公共服务返回了无法识别的数据。"
         case .service(let code): "公共服务暂时不可用（HTTP \(code)）。"
         case .noRoute: "当前条件下没有可用路线。"
+        case .loopUnavailable: "这附近不好绕圈。"
         case .locationUnavailable: "正在等待当前位置。"
         }
     }

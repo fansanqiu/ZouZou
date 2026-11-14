@@ -63,6 +63,19 @@ struct PlannerModelTests {
         #expect(model.isPlanning == false)
     }
 
+    @Test func closingRoutePageAfterFailureDoesNotCarryErrorToPicker() async {
+        let routes = StubRouteProvider(direct: .failure(StubError()))
+        let model = makeModel(routes: routes)
+        await model.planning?.value
+        #expect(model.errorMessage != nil)
+
+        model.closeRoutePage()
+
+        #expect(model.page == .picker)
+        #expect(model.errorMessage == nil)
+        #expect(model.isLoopUnavailable == false)
+    }
+
     @Test func changingBatchExcludesRoutesFromPreviousBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)), detours: [.success(route(row: 1, meters: 5_000))])
         let model = makeModel(routes: routes)
