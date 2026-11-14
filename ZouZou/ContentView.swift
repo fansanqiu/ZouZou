@@ -6,7 +6,7 @@ struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
     /// 运动设置的面板高度：地图露出上半屏，能看到浅绿圈。
-    private static let settingsDetent = PresentationDetent.fraction(0.62)
+    private static let settingsDetent = PresentationDetent.fraction(0.70)
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
     nonisolated private static let mapSpace = "map"
@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
+    /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
+    @State private var topSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
     @State private var isFollowingUser = true
@@ -108,6 +110,7 @@ struct ContentView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
         // 打开就是地图：同意过才请求定位，没同意时等用户在同意卡上确认。
         .task {
             if hasConsent { location.request() }
@@ -252,7 +255,8 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
-                submitSearch: submitSearch
+                submitSearch: submitSearch,
+                showPrivacy: { showingInfo = true }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -263,6 +267,7 @@ struct ContentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
             .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
+            .presentationBackground(Color.panelBackground)
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             // Hint toward the outcome: reveal the map when there is something new on it.
@@ -293,7 +298,7 @@ struct ContentView: View {
         }
         .frame(height: 360)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: .rect(cornerRadius: 28))
+        .background(Color.panelBackground, in: .rect(cornerRadius: 28))
         .clipShape(.rect(cornerRadius: 28))
         .ignoresSafeArea(edges: .bottom)
         .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
@@ -341,11 +346,18 @@ struct ContentView: View {
                     .transition(slide(from: .bottom))
             }
         }
-        .overlay(alignment: .topLeading) {
-            if isPickingDestination, summary == nil {
-                infoButton
-                    .padding(.horizontal)
-                    .padding(.top, 8)
+        .overlay(alignment: .top) {
+            // 状态栏下面一条渐隐遮罩：时间、电量不再压在地名上。
+            if !navigation.isActive {
+                LinearGradient(
+                    colors: [Color.statusBarScrim, Color.statusBarScrim.opacity(0)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: topSafeInset + 16)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -366,23 +378,12 @@ struct ContentView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
             mapHeight = $0
-            // 小屏（如 iPhone SE）0.62 屏放不下运动设置：改用 .large。
+            // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
             settingsNeedsLargeDetent = $0 > 0 && $0 < 700
         }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
-    }
-
-    private var infoButton: some View {
-        Button { showingInfo = true } label: {
-            Image(systemName: "info.circle")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36)
-                .glassEffect(.regular, in: .circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("使用说明与地图方案")
     }
 
     @ViewBuilder private var mapView: some View {
@@ -521,7 +522,8 @@ struct ContentView: View {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
             let travelled = navigation.travelledDistance
-            let isLoop = RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
+            let isLoop = context.destination.canBeLoop
+                && RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
             summary = WorkoutSummary(
                 activity: context.activity,
                 targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),

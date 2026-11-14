@@ -62,6 +62,31 @@ enum Theme {
     static let alternateRoute = UIColor(red: 143 / 255, green: 167 / 255, blue: 154 / 255, alpha: 1)
     /// 起点：蓝色 #0A84FF。
     static let origin = UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 1)
+
+    /// 选点大头针：主色圆（直径 26，白边 3，投影）+ 3×14 细杆，杆底就是落点。
+    static let centerPinImage: UIImage = {
+        let circle: CGFloat = 26, border: CGFloat = 3, stem = CGSize(width: 3, height: 14), pad: CGFloat = 4
+        let outer = circle + border * 2
+        let size = CGSize(width: outer + pad * 2, height: pad + outer + stem.height - border)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let cg = renderer.cgContext
+            let head = CGRect(x: pad, y: pad, width: outer, height: outer)
+            let stemRect = CGRect(x: size.width / 2 - stem.width / 2, y: head.maxY - border, width: stem.width, height: stem.height)
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: stemRect.insetBy(dx: -0.5, dy: 0), cornerRadius: 1.5).fill()
+            accent.setFill()
+            UIBezierPath(roundedRect: stemRect, cornerRadius: 1.5).fill()
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.3).cgColor)
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: head).fill()
+            cg.restoreGState()
+            accent.setFill()
+            UIBezierPath(ovalIn: head.insetBy(dx: border, dy: border)).fill()
+        }
+    }()
 }
 
 extension Color {
@@ -71,6 +96,22 @@ extension Color {
         Theme.accent.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.18 : 0.12)
     })
     static let originBlue = Color(uiColor: Theme.origin)
+    /// 面板底：实底而不是毛玻璃，避免背后的路网颜色透上来（浅色 96%，深色 94%）。
+    static let panelBackground = Color(uiColor: UIColor { traits in
+        UIColor.systemGroupedBackground
+            .resolvedColor(with: traits)
+            .withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.94 : 0.96)
+    })
+    /// 面板里的卡片：浅色纯白，深色系统深灰，都不透明。
+    static let cardBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : .white
+    })
+    /// 地图页顶部渐变遮罩的起色：85% 的窗口底色。
+    static let statusBarScrim = Color(uiColor: UIColor { traits in
+        UIColor.systemBackground
+            .resolvedColor(with: traits)
+            .withAlphaComponent(0.85)
+    })
     /// 路线小图底：浅灰，深色 #2A2C2B。
     static let thumbnailBackground = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -84,3 +125,4 @@ extension Color {
             : UIColor(red: 229 / 255, green: 72 / 255, blue: 60 / 255, alpha: 1)
     })
 }
+

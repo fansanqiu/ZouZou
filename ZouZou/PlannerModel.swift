@@ -45,7 +45,7 @@ final class PlannerModel {
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
     var isLoop: Bool {
         if isAwaitingOrigin { return true }
-        guard let origin, let place = selectedPlace else { return false }
+        guard let origin, let place = selectedPlace, place.canBeLoop else { return false }
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
 
@@ -61,12 +61,11 @@ final class PlannerModel {
         return "离你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
     }
 
-    /// 列表项第二行：绕圈为"离你 60 米 · 跑一圈回到这里"，其余为"离你 1.2 公里 · 地址"。
+    /// 列表项第二行：「大头针这里」（绕圈）只写"跑一圈回到这里"，不显示距离；其余为"离你 1.2 公里 · 地址"。
     func placeDetail(_ place: Place) -> String {
         if place.isPreConsentPin { return place.subtitle }
-        if isLoopCandidate(place) {
-            return [distanceDescription(to: place), "\(activity == .running ? "跑" : "骑")一圈回到这里"]
-                .compactMap { $0 }.joined(separator: " · ")
+        if place.isPin, isLoopCandidate(place) {
+            return "\(activity == .running ? "跑" : "骑")一圈回到这里"
         }
         return [distanceDescription(to: place), place.subtitle.isEmpty ? nil : place.subtitle]
             .compactMap { $0 }.joined(separator: " · ")
@@ -374,7 +373,7 @@ final class PlannerModel {
         var entry = place
         if place.isLoopRecord {
             entry = Place.loopRecord(at: place.coordinate)
-        } else if let origin, RoutePlanner.isLoop(origin: origin, destination: place.coordinate) {
+        } else if place.canBeLoop, let origin, RoutePlanner.isLoop(origin: origin, destination: place.coordinate) {
             entry = Place.loopRecord(at: origin)
         }
         recentPlaces = RecentPlaces.inserting(entry, into: recentPlaces)
@@ -512,7 +511,8 @@ final class PlannerModel {
             activity: activity,
             pace: pace,
             targetDuration: TimeInterval(durationMinutes * 60),
-            excludingSignatures: changingBatch ? Set(recentRouteSignatures) : []
+            excludingSignatures: changingBatch ? Set(recentRouteSignatures) : [],
+            forcesPointToPoint: !place.canBeLoop
         )
     }
 

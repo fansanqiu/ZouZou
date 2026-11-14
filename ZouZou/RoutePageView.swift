@@ -104,7 +104,7 @@ struct RoutePageView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
     }
 
     /// 规划中两张占位卡；失败显示一次提示和重试；成功显示卡片和"换一批"（调整状态下不显示）。
@@ -161,7 +161,7 @@ struct RoutePageView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(20)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+            .background(Color.cardBackground, in: .rect(cornerRadius: 16))
         }
     }
 
@@ -175,7 +175,7 @@ struct RoutePageView: View {
             Spacer()
         }
         .padding(10)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
         .accessibilityHidden(true)
     }
 
@@ -191,7 +191,6 @@ struct RoutePageView: View {
         } label: {
             HStack(spacing: 12) {
                 RouteThumbnail(coordinates: route.coordinates, isLoop: model.isLoop, lineWidth: 3)
-                    .padding(7.6)
                     .frame(width: 76, height: 76)
                     .background(Color.thumbnailBackground, in: .rect(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
@@ -230,7 +229,7 @@ struct RoutePageView: View {
             .padding(.trailing, 14)
             .background {
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(Color.cardBackground)
                     .overlay {
                         if isSelected { RoundedRectangle(cornerRadius: 16).fill(Color.accentSoft) }
                     }

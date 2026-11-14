@@ -343,7 +343,7 @@ struct PlannerModelTests {
             direct: .failure(StubError()),
             detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
         )
-        let near = Place(id: "near", name: "附近", subtitle: "", coordinate: Coordinate(latitude: 0.001, longitude: 0))
+        let near = Place.pin(at: Coordinate(latitude: 0.001, longitude: 0))
         let model = makeModel(routes: routes, durationMinutes: 30, place: near)
 
         await model.planning?.value
@@ -360,7 +360,7 @@ struct PlannerModelTests {
 
     @Test func loopDurationFloorIsTenMinutes() async {
         let routes = StubRouteProvider(direct: .failure(StubError()), detours: [.success(route(row: 1, meters: 1_700))])
-        let near = Place(id: "near", name: "附近", subtitle: "", coordinate: Coordinate(latitude: 0.0005, longitude: 0))
+        let near = Place.pin(at: Coordinate(latitude: 0.0005, longitude: 0))
         let model = makeModel(routes: routes, durationMinutes: 10, place: near)
 
         await model.planning?.value
@@ -369,6 +369,20 @@ struct PlannerModelTests {
         #expect(model.durationMinutes == 10)
         #expect(model.durationOptions.first == 10)
         #expect(model.durationAdjustmentNotice == nil)
+    }
+
+    /// 只有「大头针这里」算绕圈：离你 24 米的具体地点也按「去某地」规划。
+    @Test func namedPlaceNearOriginIsPointToPoint() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 120)), detours: [.success(route(row: 1, meters: 5_000))])
+        let shop = Place(id: "shop", name: "便利店", subtitle: "", coordinate: Coordinate(latitude: 0.0002, longitude: 0))
+        let model = makeModel(routes: routes, place: shop)
+
+        await model.planning?.value
+
+        #expect(!model.isLoop)
+        #expect(!model.isLoopCandidate(shop) || !shop.canBeLoop)
+        #expect(model.selectedPlace?.coordinate == shop.coordinate)
+        #expect(model.placeDetail(shop).hasPrefix("离你"))
     }
 
     @Test func placeBeyondTwoHundredMetersIsNotLoop() async {
@@ -437,7 +451,7 @@ struct PlannerModelTests {
         let loop = model.nearbyPlaces[0]
         #expect(model.isLoopCandidate(loop))
         #expect(model.distanceDescription(to: loop) == "离你 111 米")
-        #expect(model.placeDetail(loop) == "离你 111 米 · 骑一圈回到这里")
+        #expect(model.placeDetail(loop) == "骑一圈回到这里")
         #expect(!model.isLoopCandidate(far))
         #expect(model.distanceDescription(to: far) == "离你 1.2 公里")
         #expect(model.nearbyPlaces[1].category == .subway)

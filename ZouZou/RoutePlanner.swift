@@ -37,7 +37,8 @@ struct RoutePlanner: Sendable {
     /// 得到规划依据：终点离起点不到 `loopRadius` 且期望总耗时不低于绕圈时长下限时按绕圈，否则按点到点规则。
     /// 导航重算回到绕圈起点时，剩余目标时长不足绕圈时长下限即按点到点规则返回起点。
     func basis(for request: RoutePlanRequest) async throws -> Basis {
-        if Self.isLoop(origin: request.origin, destination: request.destination),
+        if !request.forcesPointToPoint,
+           Self.isLoop(origin: request.origin, destination: request.destination),
            request.targetDuration >= TimeInterval(Self.loopMinimumMinutes * 60) {
             return Basis(direct: nil, durationFloorMinutes: Self.loopMinimumMinutes)
         }

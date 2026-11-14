@@ -54,6 +54,8 @@ struct RouteMapView: UIViewRepresentable {
         let map = MLNMapView(frame: .zero, styleURL: styleURL)
         map.delegate = context.coordinator
         map.automaticallyAdjustsContentInset = false
+        // 我的位置一律系统蓝；绿色只留给路线和按钮。
+        map.tintColor = Theme.origin
         context.coordinator.installPin(on: map)
         return map
     }
@@ -144,18 +146,22 @@ struct RouteMapView: UIViewRepresentable {
             } else {
                 shape = MLNPolygonFeature(coordinates: &coordinates, count: UInt(coordinates.count))
             }
+            // 主色按当前深浅色解析成固定颜色：动态颜色交给地图图层会被当成灰色。
+            let isDark = map.traitCollection.userInterfaceStyle == .dark
+            let tint = Theme.accent.resolvedColor(with: map.traitCollection)
             if let source = style.source(withIdentifier: Self.reachSourceID) as? MLNShapeSource {
                 source.shape = shape
+                (style.layer(withIdentifier: Self.reachFillID) as? MLNFillStyleLayer)?.fillOpacity = NSExpression(forConstantValue: isDark ? 0.18 : 0.12)
                 return
             }
             let source = MLNShapeSource(identifier: Self.reachSourceID, shape: shape, options: nil)
             style.addSource(source)
             let fill = MLNFillStyleLayer(identifier: Self.reachFillID, source: source)
-            fill.fillColor = NSExpression(forConstantValue: Theme.accent)
-            fill.fillOpacity = NSExpression(forConstantValue: 0.12)
+            fill.fillColor = NSExpression(forConstantValue: tint)
+            fill.fillOpacity = NSExpression(forConstantValue: isDark ? 0.18 : 0.12)
             style.addLayer(fill)
             let line = MLNLineStyleLayer(identifier: Self.reachLineID, source: source)
-            line.lineColor = NSExpression(forConstantValue: Theme.accent)
+            line.lineColor = NSExpression(forConstantValue: tint)
             line.lineWidth = NSExpression(forConstantValue: 2)
             // 虚线长度以线宽为单位：线宽 2 时 [3, 3] 即 6pt 实 6pt 空。
             line.lineDashPattern = NSExpression(forConstantValue: [3, 3])
@@ -163,8 +169,28 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            Self.applyChineseLabels(to: style)
             applyReach(on: mapView)
             reportReachTop(on: mapView)
+        }
+
+        /// 底图只留中文地名，去掉公交站和兴趣点图标：路线和大头针不该被淹没。
+        /// 备用图层的标注是「拼音 + 中文」两行，这里把文本改成只取中文名。
+        static func applyChineseLabels(to style: MLNStyle) {
+            let chineseOnly: NSExpression = NSExpression(mglJSONObject: [
+                "coalesce", ["get", "name:zh-Hans"], ["get", "name:zh"], ["get", "name:nonlatin"], ["get", "name"]
+            ])
+            for layer in style.layers {
+                guard let symbol = layer as? MLNSymbolStyleLayer else { continue }
+                let identifier = symbol.identifier
+                if identifier.hasPrefix("poi_") || identifier == "airport" {
+                    style.removeLayer(symbol)
+                    continue
+                }
+                // 只有标注名字的图层才动；路口箭头、路牌编号保持原样。
+                guard symbol.text != nil else { continue }
+                symbol.text = chineseOnly
+            }
         }
 
         /// 把圈顶的屏幕位置告诉界面；不在主线程的视图更新里直接改状态。
@@ -189,9 +215,7 @@ struct RouteMapView: UIViewRepresentable {
             let bottom = viewport.bottomAnchor.constraint(equalTo: map.bottomAnchor)
             viewportTop = top
             viewportBottom = bottom
-            let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
-            pinView.image = UIImage(systemName: "mappin", withConfiguration: config)?
-                .withTintColor(Theme.accent, renderingMode: .alwaysOriginal)
+            pinView.image = Theme.centerPinImage
             pinView.translatesAutoresizingMaskIntoConstraints = false
             pinView.isUserInteractionEnabled = false
             pinView.isHidden = true
@@ -200,9 +224,10 @@ struct RouteMapView: UIViewRepresentable {
             pinShadow.translatesAutoresizingMaskIntoConstraints = false
             pinShadow.isUserInteractionEnabled = false
             pinShadow.isHidden = true
-            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.3)
-            pinShadow.layer.cornerRadius = 3
-            pinShadow.alpha = 0
+            // 杆底的小阴影点 6×3；抬起时更深一点。
+            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+            pinShadow.layer.cornerRadius = 1.5
+            pinShadow.alpha = 0.6
             map.addSubview(pinShadow)
             map.addSubview(pinView)
             NSLayoutConstraint.activate([
@@ -213,8 +238,8 @@ struct RouteMapView: UIViewRepresentable {
                 pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor),
                 pinShadow.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
                 pinShadow.centerYAnchor.constraint(equalTo: viewport.centerYAnchor),
-                pinShadow.widthAnchor.constraint(equalToConstant: 14),
-                pinShadow.heightAnchor.constraint(equalToConstant: 6)
+                pinShadow.widthAnchor.constraint(equalToConstant: 6),
+                pinShadow.heightAnchor.constraint(equalToConstant: 3)
             ])
         }
 
@@ -223,7 +248,7 @@ struct RouteMapView: UIViewRepresentable {
             guard lifted != isPinLifted else { return }
             isPinLifted = lifted
             let changes = { [self] in
-                pinShadow.alpha = lifted ? 1 : 0
+                pinShadow.alpha = lifted ? 1 : 0.6
                 if !reduceMotion {
                     pinView.transform = lifted ? CGAffineTransform(translationX: 0, y: -Self.pinLift) : .identity
                 }
@@ -299,11 +324,34 @@ struct RouteMapView: UIViewRepresentable {
             isFollowing = follows
             if follows {
                 map.setUserTrackingMode(.followWithCourse, animated: !reduceMotion, completionHandler: nil)
+                applyNavigationZoom(on: map)
             } else {
                 map.setUserTrackingMode(.none, animated: false, completionHandler: nil)
                 cameraSignature = ""
                 fitCamera(on: map)
             }
+        }
+
+        /// 导航视野：屏幕宽度约 400 米，人放在屏幕高度 65% 处，前方路线留在转向卡下方。
+        private static let navigationWidthMeters: Double = 400
+        static let navigationAnchorFraction: CGFloat = 0.65
+
+        func applyNavigationZoom(on map: MLNMapView) {
+            let width = Double(map.bounds.width)
+            guard width > 0 else { return }
+            let metersPerPoint = map.metersPerPoint(atLatitude: map.centerCoordinate.latitude)
+            let zoom = MapZoom.level(
+                forSpanMeters: Self.navigationWidthMeters,
+                currentZoom: map.zoomLevel,
+                currentMetersPerPoint: metersPerPoint,
+                viewportPoints: width
+            )
+            guard abs(zoom - map.zoomLevel) > 0.01 else { return }
+            map.setZoomLevel(zoom, animated: !reduceMotion)
+        }
+
+        func mapViewUserLocationAnchorPoint(_ mapView: MLNMapView) -> CGPoint {
+            CGPoint(x: mapView.bounds.midX, y: mapView.bounds.height * Self.navigationAnchorFraction)
         }
 
         private var visibleCoordinates: [Coordinate] = []

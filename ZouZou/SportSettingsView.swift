@@ -13,8 +13,8 @@ struct SportSettingsView: View {
     /// 面板出现的时间：刚弹出时落在"好"上的连点不算数，避免点完地点直接跳到路线页。
     @State private var appearedAt = Date.distantPast
 
-    /// 面板一屏放下所需的高度（不含底部安全区）：标题 46 + 方式 44 + 转盘 212 + 说明 + 配速 + 可达说明 + "好"。
-    static let contentHeight: CGFloat = 560
+    /// 面板一屏放下所需的高度（不含底部安全区）：标题 46 + 方式 44 + 转盘 188 + 说明 + 配速 + 可达说明 + "好"。
+    static let contentHeight: CGFloat = 530
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
     private var verb: String { model.activity == .running ? "跑" : "骑" }
@@ -37,7 +37,7 @@ struct SportSettingsView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!model.canConfirmSettings)
             .padding(.horizontal, 20)
-            .padding(.top, 10)
+            .padding(.top, 16)
             .padding(.bottom, 8)
             .accessibilityHint(model.canConfirmSettings ? "按这些设置找路线" : "正在找你的位置")
         }
@@ -49,21 +49,22 @@ struct SportSettingsView: View {
     private var controls: some View {
         VStack(spacing: 0) {
             modeButtons
+                .padding(.top, 10)
             DurationDial(
                 minutes: model.rememberedDuration,
                 kilometers: model.reachMeters / 1_000,
                 onChange: { model.chooseDuration($0) }
             )
             .frame(width: DurationDial.diameter, height: DurationDial.diameter)
-            .padding(.top, 16)
+            .padding(.top, 12)
             Text("拖动圆点 · \(TargetDuration.minimum) 到 \(TargetDuration.maximum) 分钟")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-                .padding(.top, 8)
+                .padding(.top, 6)
             paceChips
-                .padding(.top, 12)
+                .padding(.top, 10)
             reachLine
-                .padding(.top, 16)
+                .padding(.top, 12)
         }
         .padding(.horizontal, 20)
     }
@@ -95,16 +96,23 @@ struct SportSettingsView: View {
         .padding(.leading, 20)
         .padding(.trailing, 10)
         .padding(.top, isWideLayout ? 6 : 12)
-        .padding(.bottom, 4)
+        .padding(.bottom, 0)
     }
 
     private var subtitle: String { model.settingsSubtitle }
 
     /// 跑步/骑行：两个等宽胶囊，高 44，间距 8。
     private var modeButtons: some View {
+        // 不用 ForEach：深色/浅色切换时 SwiftUI 会在后台渲染线程里懒执行 ForEach 的行闭包，
+        // 闭包读主线程的 model 会触发隔离检查直接闪退。按钮固定两个，直接在 body 里铺开。
         HStack(spacing: 8) {
-            ForEach(Activity.allCases) { activity in
-                let isOn = model.activity == activity
+            modeButton(.running, isOn: model.activity == .running)
+            modeButton(.cycling, isOn: model.activity == .cycling)
+        }
+        .sensoryFeedback(.selection, trigger: model.activity)
+    }
+
+    private func modeButton(_ activity: Activity, isOn: Bool) -> some View {
                 Button { model.chooseActivity(activity) } label: {
                     Label(activity.title, systemImage: activity.symbol)
                         .font(.system(size: 15, weight: .semibold))
@@ -115,16 +123,22 @@ struct SportSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-        }
-        .sensoryFeedback(.selection, trigger: model.activity)
     }
 
     /// 配速三块：上行分:秒/公里（骑行也是），下行名字。选中 tintSoft 底 + 1.5pt 主色内描边。
     private var paceChips: some View {
-        HStack(spacing: 8) {
-            ForEach(Pace.presets(for: model.activity), id: \.value) { pace in
-                let isOn = model.pace == pace
+        // 同上，不用 ForEach；每种运动固定三档。
+        let presets = Pace.presets(for: model.activity)
+        let current = model.pace
+        return HStack(spacing: 8) {
+            paceChip(presets[0], isOn: current == presets[0])
+            paceChip(presets[1], isOn: current == presets[1])
+            paceChip(presets[2], isOn: current == presets[2])
+        }
+        .sensoryFeedback(.selection, trigger: model.pace)
+    }
+
+    private func paceChip(_ pace: Pace, isOn: Bool) -> some View {
                 Button { model.choosePace(pace) } label: {
                     VStack(spacing: 2) {
                         Text(pace.shortLabel)
@@ -150,9 +164,6 @@ struct SportSettingsView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("配速 \(pace.presetName ?? "")，每公里 \(pace.shortLabel)")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-        }
-        .sensoryFeedback(.selection, trigger: model.pace)
     }
 
     /// 可达说明：圈里 / 圈外 / 绕圈三种说法，公里数加粗。
@@ -186,15 +197,15 @@ struct SportSettingsView: View {
     }
 }
 
-/// 时长转盘：直径 212，环宽 20，17 根刻度；拖动圆点在 10–90 分钟之间每 5 分钟吸附一档，拖到两端停住。
+/// 时长转盘：直径 188，环宽 18，17 根刻度；拖动圆点在 10–90 分钟之间每 5 分钟吸附一档，拖到两端停住。
 struct DurationDial: View {
     let minutes: Int
     let kilometers: Double
     let onChange: (Int) -> Void
 
-    static let diameter: CGFloat = 212
-    private let lineWidth: CGFloat = 20
-    private let handleSize: CGFloat = 30
+    static let diameter: CGFloat = 188
+    private let lineWidth: CGFloat = 18
+    private let handleSize: CGFloat = 28
     @State private var isDragging = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -205,7 +216,7 @@ struct DurationDial: View {
     var body: some View {
         GeometryReader { proxy in
             let size = min(proxy.size.width, proxy.size.height)
-            // 环的中线半径：外沿正好是直径 212。
+            // 环的中线半径：外沿正好是直径 188。
             let radius = (size - lineWidth) / 2
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
             let angle = fraction * 2 * .pi - .pi / 2
@@ -279,7 +290,7 @@ struct DurationDial: View {
         VStack(spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(minutes)")
-                    .font(.system(size: 44, weight: .bold))
+                    .font(.system(size: 40, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(minutes)))
                 Text("分钟")

@@ -149,9 +149,7 @@ struct AMapRouteMapView: UIViewRepresentable {
             let bottom = viewport.bottomAnchor.constraint(equalTo: map.bottomAnchor)
             viewportTop = top
             viewportBottom = bottom
-            let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
-            pinView.image = UIImage(systemName: "mappin", withConfiguration: config)?
-                .withTintColor(Theme.accent, renderingMode: .alwaysOriginal)
+            pinView.image = Theme.centerPinImage
             pinView.translatesAutoresizingMaskIntoConstraints = false
             pinView.isUserInteractionEnabled = false
             pinView.isHidden = true
@@ -160,9 +158,10 @@ struct AMapRouteMapView: UIViewRepresentable {
             pinShadow.translatesAutoresizingMaskIntoConstraints = false
             pinShadow.isUserInteractionEnabled = false
             pinShadow.isHidden = true
-            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.3)
-            pinShadow.layer.cornerRadius = 3
-            pinShadow.alpha = 0
+            // 杆底的小阴影点 6×3；抬起时更深一点。
+            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+            pinShadow.layer.cornerRadius = 1.5
+            pinShadow.alpha = 0.6
             map.addSubview(pinShadow)
             map.addSubview(pinView)
             NSLayoutConstraint.activate([
@@ -173,8 +172,8 @@ struct AMapRouteMapView: UIViewRepresentable {
                 pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor),
                 pinShadow.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
                 pinShadow.centerYAnchor.constraint(equalTo: viewport.centerYAnchor),
-                pinShadow.widthAnchor.constraint(equalToConstant: 14),
-                pinShadow.heightAnchor.constraint(equalToConstant: 6)
+                pinShadow.widthAnchor.constraint(equalToConstant: 6),
+                pinShadow.heightAnchor.constraint(equalToConstant: 3)
             ])
         }
 
@@ -183,7 +182,7 @@ struct AMapRouteMapView: UIViewRepresentable {
             guard lifted != isPinLifted else { return }
             isPinLifted = lifted
             let changes = { [self] in
-                pinShadow.alpha = lifted ? 1 : 0
+                pinShadow.alpha = lifted ? 1 : 0.6
                 if !reduceMotion {
                     pinView.transform = lifted ? CGAffineTransform(translationX: 0, y: -Self.pinLift) : .identity
                 }
@@ -250,11 +249,21 @@ struct AMapRouteMapView: UIViewRepresentable {
             viewportTop?.constant = insets.top
             viewportBottom?.constant = -insets.bottom
             guard map.bounds.height > 0 else { return }
-            map.screenAnchor = CGPoint(x: 0.5, y: (insets.top + map.bounds.height - insets.bottom) / (2 * map.bounds.height))
+            applyScreenAnchor(on: map)
             map.compassOrigin = CGPoint(x: max(8, map.bounds.width - 48), y: insets.top + 8)
             map.scaleOrigin = CGPoint(x: 12, y: map.bounds.height - insets.bottom - 30)
             map.logoCenter = CGPoint(x: 55, y: map.bounds.height - insets.bottom - 58)
             fitCamera(on: map)
+        }
+
+        /// 平常锚在可见区域中心；导航时人下移到屏幕 65%，把前方路线露出来。
+        private func applyScreenAnchor(on map: MAMapView) {
+            guard map.bounds.height > 0 else { return }
+            let insets = appliedInsets
+            let anchorY = isFollowing
+                ? Self.navigationAnchorFraction
+                : (insets.top + map.bounds.height - insets.bottom) / (2 * map.bounds.height)
+            map.screenAnchor = CGPoint(x: 0.5, y: anchorY)
         }
 
         func applyFollow(_ follows: Bool, recenterRequest: Int, on map: MAMapView) {
@@ -263,12 +272,32 @@ struct AMapRouteMapView: UIViewRepresentable {
             guard follows != isFollowing || (follows && recenter) else { return }
             isFollowing = follows
             if follows {
+                applyScreenAnchor(on: map)
                 map.setUserTrackingMode(.followWithHeading, animated: !reduceMotion)
+                applyNavigationZoom(on: map)
             } else {
+                applyScreenAnchor(on: map)
                 map.setUserTrackingMode(.none, animated: false)
                 cameraSignature = ""
                 fitCamera(on: map)
             }
+        }
+
+        /// 导航视野：屏幕宽度约 400 米；人放在屏幕高度 65%（屏幕锚点已按浮层留白算好）。
+        private static let navigationWidthMeters: Double = 400
+        static let navigationAnchorFraction: CGFloat = 0.65
+
+        func applyNavigationZoom(on map: MAMapView) {
+            let width = Double(map.bounds.width)
+            guard width > 0, map.metersPerPointForCurrentZoom > 0 else { return }
+            let zoom = MapZoom.level(
+                forSpanMeters: Self.navigationWidthMeters,
+                currentZoom: Double(map.zoomLevel),
+                currentMetersPerPoint: map.metersPerPointForCurrentZoom,
+                viewportPoints: width
+            )
+            guard abs(zoom - Double(map.zoomLevel)) > 0.01 else { return }
+            map.setZoomLevel(CGFloat(zoom), animated: !reduceMotion)
         }
 
         private var visibleCoordinates: [Coordinate] = []

@@ -169,6 +169,8 @@ extension Place {
 
     /// 是否是一条绕圈记录。
     var isLoopRecord: Bool { id.hasPrefix("recent-loop-") }
+    /// 只有「大头针这里」和最近使用里的绕圈记录才可能绕圈；其他地点再近也按「去某地」。
+    var canBeLoop: Bool { isPin || isLoopRecord }
 
     /// 大头针所在位置：坐标保持原值，名称来自反向地理编码。
     static func pin(at coordinate: Coordinate, name: String = unnamedPinName, subtitle: String = "") -> Place {
@@ -202,6 +204,8 @@ struct RoutePlanRequest: Sendable {
     let pace: Pace
     let targetDuration: TimeInterval
     var excludingSignatures: Set<String> = []
+    /// 终点是具体地点（不是大头针）：再近也按点到点规划。
+    var forcesPointToPoint = false
 }
 
 struct NavigationStep: Codable, Equatable, Sendable {

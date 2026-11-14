@@ -9,6 +9,8 @@ struct DestinationPickerView: View {
     let choose: (Place) -> Void
     /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
     var submitSearch: () -> Void = {}
+    /// 面板底部「隐私说明」：打开完整说明。
+    var showPrivacy: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -32,6 +34,15 @@ struct DestinationPickerView: View {
                         recentSection
                     }
                     nearbySection
+                }
+                if let showPrivacy {
+                    Section {
+                        Button("隐私说明", action: showPrivacy)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -119,6 +130,7 @@ struct DestinationPickerView: View {
                 }
             }
         }
+        .listRowBackground(Color.cardBackground)
     }
 
     /// 最近使用：只有地址的浅绿胶囊，最新在左，长按可移除。
@@ -133,7 +145,7 @@ struct DestinationPickerView: View {
                                     .font(.system(size: 18, weight: .regular))
                                     .foregroundStyle(Color.accentColor)
                                     .frame(width: 36, height: 36)
-                                    .background(Color(.secondarySystemGroupedBackground), in: .circle)
+                                    .background(Color.cardBackground, in: .circle)
                                 Text(place.recentChipText)
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(Color.accentColor)
@@ -159,6 +171,8 @@ struct DestinationPickerView: View {
             }
             .scrollIndicators(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            // 胶囊直接放在面板底色上，外面不再套一条灰底。
+            .listRowBackground(Color.clear)
         } header: {
             Text("最近使用")
                 .textCase(nil)
@@ -183,7 +197,7 @@ struct DestinationPickerView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(model.nearbyPlaces.dropFirst()) { place in
-                        placeRow(place, icon: PlaceIcon(category: place.category, fallback: .nearby), showsLoopTag: model.isLoopCandidate(place))
+                        placeRow(place, icon: PlaceIcon(category: place.category, fallback: .nearby))
                     }
                 }
             } else {
@@ -197,6 +211,8 @@ struct DestinationPickerView: View {
                 .font(.headline)
                 .foregroundStyle(.primary)
         }
+        // 卡片实底：不让面板后面的地图颜色透进来。
+        .listRowBackground(Color.cardBackground)
     }
 
     /// 第一项：地图移动或加载期间显示"正在定位…"，保留其余各项，列表不闪烁。
@@ -210,7 +226,7 @@ struct DestinationPickerView: View {
                 Spacer()
             }
             .accessibilityElement(children: .combine)
-        } else if place.isPreConsentPin || model.isLoopCandidate(place) {
+        } else if place.isPreConsentPin || (place.isPin && model.isLoopCandidate(place)) {
             placeRow(place, icon: .pin, showsLoopTag: true)
         } else {
             placeRow(place, icon: .pin)

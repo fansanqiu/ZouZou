@@ -118,7 +118,7 @@ struct SummaryView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .combine)
     }
 }
@@ -132,16 +132,16 @@ struct RouteThumbnail: View {
     var body: some View {
         Canvas { context, size in
             guard coordinates.count > 1 else { return }
-            let dot = lineWidth * 1.5
-            let inset = dot + 2
+            // 起终点圆点直径 7（外圈白边）。
+            let dot: CGFloat = 3.5
             let midLatitude = coordinates.map(\.latitude).reduce(0, +) / Double(coordinates.count)
             let xScale = cos(midLatitude * .pi / 180)
             let xs = coordinates.map { $0.longitude * xScale }
             let ys = coordinates.map(\.latitude)
             let minX = xs.min()!, maxX = xs.max()!, minY = ys.min()!, maxY = ys.max()!
             let spanX = max(maxX - minX, 1e-9), spanY = max(maxY - minY, 1e-9)
-            let available = CGSize(width: size.width - inset * 2, height: size.height - inset * 2)
-            let scale = min(available.width / spanX, available.height / spanY)
+            // 路线外框等比缩放到 80%，四周各留 10%，再居中。
+            let scale = min(size.width * 0.8 / spanX, size.height * 0.8 / spanY)
             let offsetX = (size.width - spanX * scale) / 2
             let offsetY = (size.height - spanY * scale) / 2
             let points = zip(xs, ys).map { x, y in
@@ -153,7 +153,7 @@ struct RouteThumbnail: View {
             func endpoint(_ point: CGPoint, _ color: Color) {
                 let rect = CGRect(x: point.x - dot, y: point.y - dot, width: dot * 2, height: dot * 2)
                 context.fill(Path(ellipseIn: rect), with: .color(.white))
-                let inner = rect.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)
+                let inner = rect.insetBy(dx: 1.5, dy: 1.5)
                 context.fill(Path(ellipseIn: inner), with: .color(color))
             }
             if !isLoop, let last = points.last { endpoint(last, .accentColor) }
