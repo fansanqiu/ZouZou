@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs live as local markdown files under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+Issues, specs, and tickets live in GitHub Issues. See `docs/agents/issue-tracker.md`. `.scratch/` is read-only history from before the migration.
 
 ### Triage labels
 
@@ -11,3 +11,26 @@ Default five canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## 分支与合并流程
+
+动代码前从 `develop` 切分支；只有 PR 能合并分支。完整规则见 `docs/agents/git-workflow.md`。
+
+- `main`：只接受来自 `develop` 的 PR，不直接修改。
+- `develop`：集成分支。功能分支经 PR 合入，合入后自动删分支、关关联 issue。
+- 功能分支：`git switch develop && git pull --ff-only && git switch -c feat/<slug>`（或 `fix/` `chore/` `docs/`）。
+- PR 正文必须含 `Closes #<issue>`。合并用 `gh pr merge --squash`。
+
+日常顺序：
+
+```
+/grill-with-docs → /to-spec → /to-tickets → /implement-spec → PR 合入 develop
+```
+
+四个命令都是人触发的斜杠命令，不要自动串起来跑；每一步结束后等人确认再进下一步。
+
+首次克隆后启用防止直接推送的钩子：
+
+```bash
+git config core.hooksPath .githooks
+```

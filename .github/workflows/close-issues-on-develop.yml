@@ -1,0 +1,43 @@
+name: Close issues on develop merge
+
+# GitHub 原生只在 PR 合入默认分支时用 "Closes #N" 自动关 issue。
+# 本仓库的集成分支是 develop，所以这里手工补上这一步。
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  close-linked-issues:
+    name: 关闭关联 issue
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 解析并关闭
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          numbers=$(printf '%s' "$BODY" \
+            | grep -Eoi '(closes|fixes|resolves)[[:space:]]+#[0-9]+' \
+            | grep -Eo '[0-9]+' | sort -un || true)
+
+          if [ -z "$numbers" ]; then
+            echo "PR 正文没有关联 issue，跳过。"
+            exit 0
+          fi
+
+          for n in $numbers; do
+            echo "关闭 #$n"
+            gh issue close "$n" --repo "$REPO" --reason completed \
+              --comment "由 PR #$PR_NUMBER「$PR_TITLE」合入 develop 后自动关闭。"
+          done
