@@ -18,7 +18,7 @@ feat/* fix/* chore/* docs/* ← 从 develop 切出，用完即删
 - **PR 标题就是提交主题。** 仓库只允许 squash 合并，PR 标题会原样成为目标分支上的提交主题，因此标题格式受检查约束：
   - 目标 `develop`：`feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 scope，如 `chore(ci): 收紧检查`。
   - 目标 `main`：只能是 `release:`，如 `release: 分支流程与 PR 自动化`。
-- **每个进 develop 的 PR 关联 issue。** 正文必须写 `Closes #<issue>`，多个用 `Closes #1, #2`。
+- **每个进 develop 的 PR 关联 issue。** 正文必须有一行独立的 `Closes #<issue>`，多个用 `Closes #1, #2`。关键词必须独占一行（可以带 `-` 列表符），写在句子中间不算——否则正文里引用这类语法作为示例时，会被当成真实关联去关闭 issue。
 - **合入 develop 后自动删分支、关 issue。** 两件事都由 `on-pr-merge.yml` 做。删分支刻意不用仓库设置 `delete_branch_on_merge`：那个设置不区分分支，`develop` 合入 `main` 时会把 `develop` 一起删掉。关 issue 也不用 GitHub 原生机制，因为原生只在合入默认分支时触发。
 - **合并方式为 squash。** 仓库已关闭 merge commit 和 rebase merge。
 

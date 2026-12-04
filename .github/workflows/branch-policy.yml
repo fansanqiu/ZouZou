@@ -71,15 +71,18 @@ jobs:
     steps:
       # 只认正文关键词。GitHub 的 closingIssuesReferences 对 develop 目标的 PR 恒为空
       # （它编码的是"合入默认分支才关闭"的规则），所以侧栏手动 link 的 issue 在这里不算数。
+      #
+      # 关键词必须独占一行（允许 - / * 列表符），不能在句中。否则正文里引用
+      # "Closes #1, #2" 这类示例文本会被当成真实关联。
       - env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           if printf '%s' "$BODY" \
-            | grep -Eqi '(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*'; then
+            | grep -Eqi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*'; then
             echo "已关联 issue，允许。"
             exit 0
           fi
-          echo "::error::PR 正文必须写 'Closes #<issue>'，多个用 'Closes #1, #2'。在侧栏手动 link 不算。"
+          echo "::error::PR 正文必须有一行 'Closes #<issue>'，多个用 'Closes #1, #2'。这一行不能混在句子里，侧栏 link 也不算。"
           exit 1
 
   version-bumped:
