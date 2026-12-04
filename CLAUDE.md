@@ -19,7 +19,9 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - `main`：只接受来自 `develop` 的 PR，不直接修改。
 - `develop`：集成分支。功能分支经 PR 合入，合入后自动删分支、关关联 issue。
 - 功能分支：`git switch develop && git pull --ff-only && git switch -c feat/<slug>`（或 `fix/` `chore/` `docs/`）。
-- PR 正文必须含 `Closes #<issue>`。合并用 `gh pr merge --squash`。
+- PR 正文必须含 `Closes #<issue>`，多个用 `Closes #1, #2`。合并用 `gh pr merge --squash`。
+- PR 标题会成为目标分支上的提交主题（只允许 squash 合并），因此：进 `develop` 用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；进 `main` 只能是 `release:`。
+- 发版两步：先在 `develop` 上提升 `MARKETING_VERSION`，再提 `release:` PR 合入 `main`；合入后自动打 tag 并建 release。版本号没前进会被 required check 挡住。
 
 日常顺序：
 

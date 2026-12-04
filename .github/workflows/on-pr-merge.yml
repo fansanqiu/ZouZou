@@ -1,8 +1,9 @@
 name: On merge
 
-# 两件事都在这里做，因为两者都需要在合并的瞬间执行：
+# 三件事都在这里做，因为都需要在合并的瞬间执行：
 #   1. 合入 develop 的 PR 关闭它关联的 issue（GitHub 原生只在合入默认分支时自动关闭）
 #   2. 删除已合并的功能分支，但保留 develop 和 main
+#   3. 合入 main 时按 MARKETING_VERSION 打 tag 并建 release
 #
 # 分支删除不交给仓库设置 delete_branch_on_merge：那个设置会连 develop 一起删掉，
 # 而 develop 合入 main 时正是 head 分支。
@@ -31,9 +32,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          # 'Closes #1, #2 and #3' 里的每个编号都要抓到，早先的实现只认第一个。
           numbers=$(printf '%s' "$BODY" \
-            | grep -Eoi '(closes|fixes|resolves)[[:space:]]+#[0-9]+' \
-            | grep -Eo '[0-9]+' | sort -un || true)
+            | grep -Eoi '(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*' \
+            | grep -Eo '#[0-9]+' | tr -d '#' | sort -un || true)
 
           if [ -z "$numbers" ]; then
             echo "PR 正文没有关联 issue，跳过。"
@@ -68,3 +70,46 @@ jobs:
           gh api -X DELETE "repos/$REPO/git/refs/heads/$HEAD_REF" \
             && echo "已删除 $HEAD_REF" \
             || echo "删除 $HEAD_REF 失败或分支已不存在，跳过。"
+
+  create-release:
+    name: 打 tag 并建 release
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 读取版本并建 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          pbx="$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$REPO/contents/ZouZou.xcodeproj/project.pbxproj?ref=main")"
+
+          version="$(printf '%s' "$pbx" \
+            | grep -o 'MARKETING_VERSION = [^;]*;' \
+            | head -1 | sed 's/.*= //; s/;//' | tr -d ' "')"
+          build="$(printf '%s' "$pbx" \
+            | grep -o 'CURRENT_PROJECT_VERSION = [^;]*;' \
+            | head -1 | sed 's/.*= //; s/;//' | tr -d ' "')"
+
+          if [ -z "$version" ]; then
+            echo "::error::没有在 project.pbxproj 里找到 MARKETING_VERSION。"
+            exit 1
+          fi
+
+          tag="v$version"
+          echo "版本 $version，构建号 $build，tag $tag"
+
+          # tag 已存在只可能是重跑工作流；版本号没前进的情况已被 branch-policy 的
+          # '版本号必须前进' 检查挡在合并之前，不会走到这里。
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::warning::tag $tag 已存在，跳过。"
+            exit 0
+          fi
+
+          gh release create "$tag" \
+            --repo "$REPO" \
+            --target main \
+            --title "$tag (build $build)" \
+            --generate-notes

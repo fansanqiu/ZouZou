@@ -1,0 +1,67 @@
+name: iOS CI
+
+# 只在 develop → main 的发版 PR 上跑构建和测试。
+#
+# 功能分支进 develop 不设构建门槛，这是刻意的取舍：develop 是可以返工的集成区，
+# main 才是发布线。代价是坏代码能进 develop，但进不了 main。
+#
+# 触发范围收窄还有一个现实原因：GitHub 免费版私有仓库每月 $12 计算额度，
+# macOS runner $0.062/分钟，约 193 分钟。只在发版时跑，一次 8–10 分钟，用不完。
+#
+# 这里验证的是模拟器构建与单元测试，不是高德真机行为。
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+concurrency:
+  group: ios-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: 发版前构建与测试
+    if: github.event.pull_request.draft == false
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: 选择 Xcode
+        run: |
+          # 工程 IPHONEOS_DEPLOYMENT_TARGET = 26.0，需要 Xcode 26 及以上。
+          # macos-26 的默认 Xcode 是 26.6，显式指定避免镜像更新后默认值变化。
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          else
+            echo "::warning::镜像里没有 Xcode_26.6.app，使用镜像默认版本。"
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -i ios || true
+
+      - name: 补齐高德 SDK 的构建输入
+        run: |
+          # 模拟器构建整段排除高德：三个 AMap 源文件的 import 都在
+          # #if !targetEnvironment(simulator) 里，链接参数只在 sdk=iphoneos* 生效。
+          # 唯一挡路的是 project.pbxproj 把 AMap.bundle 无条件放进了 Resources 阶段，
+          # 文件不存在就报 "Build input file cannot be found"。
+          # 放一个占位 bundle 让构建输入成立，不引入 340 MB 的私有二进制。
+          if [ ! -d Vendor/AMap ]; then
+            mkdir -p Vendor/AMap/MAMapKit.framework/AMap.bundle
+            echo "已创建占位 AMap.bundle。模拟器不加载高德资源，这不影响被测代码。"
+          fi
+
+      - name: 构建并测试
+        run: |
+          xcodebuild test \
+            -project ZouZou.xcodeproj \
+            -scheme ZouZou \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -only-testing:ZouZouTests \
+            CODE_SIGNING_ALLOWED=NO
