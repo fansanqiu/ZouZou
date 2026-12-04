@@ -20,7 +20,7 @@ feat/* fix/* chore/* docs/* ← 从 develop 切出，用完即删
   - 目标 `main`：只能是 `release:`，如 `release: 分支流程与 PR 自动化`。
 - **每个进 develop 的 PR 关联 issue。** 正文必须有一行独立的 `Closes #<issue>`，多个用 `Closes #1, #2`。关键词必须独占一行（可以带 `-` 列表符），写在句子中间不算——否则正文里引用这类语法作为示例时，会被当成真实关联去关闭 issue。
 - **合入 develop 后自动删分支、关 issue。** 两件事都由 `on-pr-merge.yml` 做。删分支刻意不用仓库设置 `delete_branch_on_merge`：那个设置不区分分支，`develop` 合入 `main` 时会把 `develop` 一起删掉。关 issue 也不用 GitHub 原生机制，因为原生只在合入默认分支时触发。
-- **合并方式为 squash。** 仓库已关闭 merge commit 和 rebase merge。
+- **合并方式按目标分支分两种。** 功能分支 → `develop` 用 squash，一个 PR 一个提交；`develop → main` 用 merge commit。原因见「为什么发版用 merge commit」。
 
 ## 开一个任务
 
@@ -39,6 +39,8 @@ gh pr create --base develop --title "feat: <摘要>" --body "Closes #<issue>"
 ```
 
 ## 合并
+
+功能分支合入 `develop` 用 squash：
 
 ```bash
 gh pr merge --squash
@@ -64,8 +66,18 @@ gh pr merge --squash
 
 ```bash
 gh pr create --base main --head develop --title "release: <摘要>"
-gh pr merge --squash
+gh pr merge --merge
 ```
+
+这里必须用 merge commit，不能用 squash。
+
+### 为什么发版用 merge commit
+
+squash 合入 `main` 后，`main` 上是一个与 `develop` 没有共享历史的新提交，两条分支的真实合并基点停在上一次同步的位置。此后 `develop` 改过的每个文件，在下次发版 PR 里都会被判定为"双方都改过"——冲突面是自上次发版以来改过的所有文件。
+
+而且 GitHub 对存在合并冲突的 PR **完全不触发** `pull_request` 工作流，所以发版 PR 连检查都不会跑，表现为"什么都没发生"。
+
+merge commit 让 `main` 真正包含 `develop` 的历史，下次发版是快进或普通合并，不再冲突，`git merge-base --is-ancestor` 这类判断也重新有意义。
 
 发版 PR 不要求关联 issue——它是流程动作，不是工作项，用 `release:` 前缀标识身份。
 
@@ -101,7 +113,7 @@ CI 在模拟器上跑，验证的是编译和单元测试。三个 AMap 源文�
 ## 已知限制
 
 - **issue 只能靠正文关键词关联。** GitHub 的 `closingIssuesReferences` 对目标为 `develop` 的 PR 恒为空——它编码的正是"只在合入默认分支时才关闭"的规则，所以这个字段不能用来替代正则。在 PR 侧栏手动 link 的 issue 不会被识别，必须写进正文。
-- **`main` 与 `develop` 不共享提交历史。** feat→develop 和 develop→main 各 squash 一次，两条分支的 SHA 永远不同，`develop ahead N / main ahead M` 可以同时成立。不要用 `git merge-base --is-ancestor` 或"领先 0 个提交"判断合并安全性，唯一可靠的判据是 `git diff --stat origin/main origin/develop`。
+- **同步 `main` 到 `develop` 也用 merge commit。** 如果哪次发版前 `main` 有 `develop` 没有的内容（例如直接在 `main` 上做了紧急修复），从 `develop` 切分支、合入 `main`、再 PR 回 `develop`。这个 PR 同样必须用 merge commit，squash 会把同步白做掉。
 - **`gh pr merge --admin` 仍可绕过 ruleset。** 这是 GitHub 的设计，管理员保留应急通道。三条 ruleset 都没有 `bypass_actors`，正常合并路径无法绕过。
 
 ## Ruleset
