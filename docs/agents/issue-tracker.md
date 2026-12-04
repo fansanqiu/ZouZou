@@ -1,30 +1,42 @@
-# Issue tracker: Local Markdown
+# Issue tracker: GitHub Issues
 
-Issues and specs for this repo live as markdown files in `.scratch/`.
+Issues, specs, and tickets for this repo live in GitHub Issues on `fansanqiu/ZouZou`. Use the `gh` CLI.
 
 ## Conventions
 
-- One feature per directory: `.scratch/<feature-slug>/`
-- The spec is `.scratch/<feature-slug>/spec.md`
-- Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
-- Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
-- Comments and conversation history append to the bottom of the file under a `## Comments` heading
+- Specs are issues with the triage label `ready-for-agent`.
+- Tickets are issues whose body has a `## Parent` section pointing at the spec issue.
+- Blocking relationships use a `Blocked by` section listing the blocking issue numbers. The repo has no native issue dependencies, so this stays prose.
+- Triage state is a label, not a line of text (see `triage-labels.md`).
+- Comments and progress go on the issue itself, not in local files.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+Create an issue:
+
+```bash
+gh issue create --title "<title>" --body-file <file> --label <label>
+```
+
+Write the body to a temp file first; `--body` with a long markdown string breaks on quoting.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read the file at the referenced path. The user will normally pass the path or the issue number directly.
+```bash
+gh issue view <number> --json number,title,body,labels,state
+gh issue view <number> --comments
+```
 
-## Wayfinding operations
+The user will normally pass the issue number or URL.
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
+## Closing work
 
-- **Map**: `.scratch/<effort>/map.md` (the Notes / Decisions-so-far / Fog body).
-- **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
-- **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
-- **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+A PR into `develop` closes its issues when its body contains `Closes #N`. GitHub's native auto-close only fires on merges into the default branch, so `close-issues-on-develop.yml` does it for `develop`. Never close an issue by hand if a PR is about to land — let the PR do it.
+
+## Frontier
+
+An issue is ready to grab when it is open, labelled `ready-for-agent`, and every issue in its `Blocked by` section is closed. Lowest number first.
+
+## `.scratch/`
+
+`.scratch/` holds the pre-migration markdown issues (`zouzou-v1`, `zouzou-v3`) and design research. Treat it as read-only history. New work does not go there.

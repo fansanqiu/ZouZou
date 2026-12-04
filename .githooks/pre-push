@@ -1,0 +1,18 @@
+#!/bin/sh
+# 阻止直接推送到 main / develop。合并只走 PR。
+# 启用：git config core.hooksPath .githooks
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/develop)
+      # 删除分支时 local_sha 全零，放行
+      if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+        echo "拒绝：不允许直接推送到 $remote_ref。" >&2
+        echo "请从 develop 切功能分支，改走 PR。" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+exit 0
