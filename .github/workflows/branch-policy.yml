@@ -63,6 +63,9 @@ jobs:
           fi
 
           echo "::error::PR 标题必须形如 'feat: 中文描述'。前缀取 feat/fix/chore/docs/test/refactor，可带 (scope)，如 'chore(ci): 收紧检查'。当前为 '$TITLE'。"
+          # 没有这一行时，脚本以 0 退出，GitHub 按退出码判定步骤，这个检查就
+          # 永远通过——::error:: 只是注解，不改变结果。
+          exit 1
 
   require-linked-issue:
     name: PR 必须关联 issue
