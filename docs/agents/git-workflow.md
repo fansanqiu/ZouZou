@@ -63,22 +63,32 @@ gh pr merge --squash
 | PR 进 `develop`，来源是 `main` | 失败 |
 | PR 进 `develop`，正文没有 `Closes #N` | 失败 |
 
-这些检查只是报警，不拦人：它们没有被设为 required checks，红色叉号挡不住手动 `gh pr merge`。真正拦住直接推送的是本地 `pre-push` 钩子。
+三项检查已设为 required checks，红色叉号会真正挡住合并，不是建议。
 
 ## Ruleset
 
-`protect-long-lived-branches` 规则集（仓库 Settings → Rules → Rulesets）对 `develop` 和 `main` 生效：
+三条 repository ruleset 叠加在 `develop` 和 `main` 上（Settings → Rules → Rulesets）：
 
-- 禁止删除分支
-- 禁止强制推送
+| 规则集 | 生效分支 | 作用 |
+| --- | --- | --- |
+| `protect-long-lived-branches` | develop, main | 禁止删除、禁止强制推送、必须走 PR、只允许 squash |
+| `require-branch-policy-main` | main | 必须通过 `main 只接受来自 develop 的 PR` |
+| `require-branch-policy-develop` | develop | 必须通过 `develop 不接受来自 main 的 PR` 与 `PR 必须关联 issue` |
 
-功能分支不受影响，合并后照常由 `on-pr-merge.yml` 删除。
+required checks 按分支拆开，是因为 `branch-policy.yml` 的三个 job 各带 `if` 条件：PR 进 `main` 时只跑 main 那条，进 `develop` 时只跑另外两条。合成一条规则集会让 skipped 的 job 卡住合并。
 
-这条规则集是实验确认的：免费个人账号的私有仓库可以创建 repository ruleset，不需要 Pro。之前那版文档说"没有 Pro 就没有保护"是错的，已改正。
+三条规则集都没有 `bypass_actors`，仓库所有者自己也不能绕过。
 
-分支删除因此有三重兜底：仓库设置 `delete_branch_on_merge` 关闭；`on-pr-merge.yml` 删除前跳过 `develop`/`main`；ruleset 在服务端拒绝删除。任何一层失效，长驻分支都还在。
+免费个人账号的私有仓库可以创建 repository ruleset，不需要 Pro。这条是实测结论，早期版本文档写的"没有 Pro 就没有保护"是错的。
 
-若要连"非 PR 合并"一起堵死，可以给规则集加上 `pull_request` 规则。尚未启用，因为需要先确认它与现有的三个检查 job 如何交互。
+分支删除因此有三重兜底：仓库设置 `delete_branch_on_merge` 已关闭；`on-pr-merge.yml` 删除前跳过 `develop`/`main`；ruleset 在服务端拒绝删除。`develop` 合入 `main` 之后仍然存在，靠的是后两层。
+
+绕开 PR 直接推送会被服务端拒绝：
+
+```
+remote: error: GH013: Repository rule violations found for refs/heads/develop.
+remote: - Changes must be made through a pull request.
+```
 
 首次克隆后需要启用钩子：
 
