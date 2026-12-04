@@ -1,0 +1,53 @@
+name: Branch policy
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  main-only-from-develop:
+    name: main 只接受来自 develop 的 PR
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ "$HEAD_REF" = "develop" ]; then
+            echo "来源为 develop，允许。"
+            exit 0
+          fi
+          echo "::error::main 只接受来自 develop 的合并，本 PR 来源为 '$HEAD_REF'。请改为向 develop 提交 PR。"
+          exit 1
+
+  develop-not-from-main:
+    name: develop 不接受来自 main 的 PR
+    if: github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ "$HEAD_REF" = "main" ]; then
+            echo "::error::develop 是集成分支，不接受来自 main 的 PR。"
+            exit 1
+          fi
+          echo "来源为 '$HEAD_REF'，允许。"
+
+  require-linked-issue:
+    name: PR 必须关联 issue
+    if: github.event.pull_request.base.ref == 'develop' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s' "$BODY" | grep -Eqi '(closes|fixes|resolves)[[:space:]]+#[0-9]+'; then
+            echo "已关联 issue，允许。"
+            exit 0
+          fi
+          echo "::error::PR 正文必须含一行 'Closes #<issue>'，合入 develop 后据此自动关闭 issue。"
+          exit 1
