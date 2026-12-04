@@ -63,7 +63,22 @@ gh pr merge --squash
 | PR 进 `develop`，来源是 `main` | 失败 |
 | PR 进 `develop`，正文没有 `Closes #N` | 失败 |
 
-这些检查在免费私有仓库上**只报警不拦截**——不买 GitHub Pro 就没有 branch protection，红色叉号拦不住手动 `gh pr merge`。真正拦住直接推送的是本地 `pre-push` 钩子。升级到 Pro 后，把这三项设为 required checks 即可变成硬拦截。
+这些检查只是报警，不拦人：它们没有被设为 required checks，红色叉号挡不住手动 `gh pr merge`。真正拦住直接推送的是本地 `pre-push` 钩子。
+
+## Ruleset
+
+`protect-long-lived-branches` 规则集（仓库 Settings → Rules → Rulesets）对 `develop` 和 `main` 生效：
+
+- 禁止删除分支
+- 禁止强制推送
+
+功能分支不受影响，合并后照常由 `on-pr-merge.yml` 删除。
+
+这条规则集是实验确认的：免费个人账号的私有仓库可以创建 repository ruleset，不需要 Pro。之前那版文档说"没有 Pro 就没有保护"是错的，已改正。
+
+分支删除因此有三重兜底：仓库设置 `delete_branch_on_merge` 关闭；`on-pr-merge.yml` 删除前跳过 `develop`/`main`；ruleset 在服务端拒绝删除。任何一层失效，长驻分支都还在。
+
+若要连"非 PR 合并"一起堵死，可以给规则集加上 `pull_request` 规则。尚未启用，因为需要先确认它与现有的三个检查 job 如何交互。
 
 首次克隆后需要启用钩子：
 
