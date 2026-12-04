@@ -31,7 +31,9 @@ The user will normally pass the issue number or URL.
 
 ## Closing work
 
-A PR into `develop` closes its issues when its body contains `Closes #N`. GitHub's native auto-close only fires on merges into the default branch, so `close-issues-on-develop.yml` does it for `develop`. Never close an issue by hand if a PR is about to land — let the PR do it.
+A PR into `develop` closes its issues when its body contains a line that starts with `Closes #N`; several at once work as `Closes #1, #2`. The keyword must be the first thing on its line (a leading `-` or `*` is fine) — mid-sentence mentions are ignored, so quoting the syntax inside prose or a code span is safe. GitHub's native auto-close only fires on merges into the default branch, so the `close-linked-issues` job in `on-pr-merge.yml` does it for `develop`. Never close an issue by hand if a PR is about to land — let the PR do it.
+
+Link the issue **in the PR body**. Linking it from the sidebar does not count: `closingIssuesReferences` returns nothing for PRs targeting `develop`, because that field encodes the default-branch-only rule. The policy check parses the body text for the same reason.
 
 ## Frontier
 

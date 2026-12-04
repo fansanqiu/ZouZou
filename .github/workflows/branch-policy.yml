@@ -37,17 +37,102 @@ jobs:
           fi
           echo "来源为 '$HEAD_REF'，允许。"
 
+  pr-title:
+    name: PR 标题符合规范
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      # 仓库只允许 squash 合并，PR 标题会原样成为 develop / main 上的提交主题，
+      # 所以标题格式就是提交历史格式。
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ "$BASE_REF" = "main" ]; then
+            if printf '%s' "$TITLE" | grep -Eq '^release(\([a-z0-9._-]+\))?!?: .+'; then
+              echo "发版 PR 标题合规：$TITLE"
+              exit 0
+            fi
+            echo "::error::main 目标的 PR 标题必须形如 'release: <摘要>'，当前为 '$TITLE'。"
+            exit 1
+          fi
+
+          if printf '%s' "$TITLE" | grep -Eq '^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._-]+\))?!?: .+'; then
+            echo "标题合规：$TITLE"
+            exit 0
+          fi
+
+          echo "::error::PR 标题必须形如 'feat: 中文描述'。前缀取 feat/fix/chore/docs/test/refactor，可带 (scope)，如 'chore(ci): 收紧检查'。当前为 '$TITLE'。"
+
   require-linked-issue:
     name: PR 必须关联 issue
     if: github.event.pull_request.base.ref == 'develop' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
+      # 只认正文关键词。GitHub 的 closingIssuesReferences 对 develop 目标的 PR 恒为空
+      # （它编码的是"合入默认分支才关闭"的规则），所以侧栏手动 link 的 issue 在这里不算数。
+      #
+      # 关键词必须独占一行（允许 - / * 列表符），不能在句中。否则正文里引用
+      # "Closes #1, #2" 这类示例文本会被当成真实关联。
       - env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          if printf '%s' "$BODY" | grep -Eqi '(closes|fixes|resolves)[[:space:]]+#[0-9]+'; then
+          if printf '%s' "$BODY" \
+            | grep -Eqi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*'; then
             echo "已关联 issue，允许。"
             exit 0
           fi
-          echo "::error::PR 正文必须含一行 'Closes #<issue>'，合入 develop 后据此自动关闭 issue。"
+          echo "::error::PR 正文必须有一行 'Closes #<issue>'，多个用 'Closes #1, #2'。这一行不能混在句子里，侧栏 link 也不算。"
+          exit 1
+
+  version-bumped:
+    name: 版本号必须前进
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      # 没有这道检查，忘记改 MARKETING_VERSION 时发版工作流会因 tag 已存在而静默跳过，
+      # 看起来像发了版，实际没有。
+      - name: 读取待合入的版本号
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pbx="$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$REPO/contents/ZouZou.xcodeproj/project.pbxproj?ref=$SHA")"
+          version="$(printf '%s' "$pbx" \
+            | grep -o 'MARKETING_VERSION = [^;]*;' \
+            | head -1 | sed 's/.*= //; s/;//' | tr -d ' "')"
+
+          if [ -z "$version" ]; then
+            echo "::error::没有在 project.pbxproj 里找到 MARKETING_VERSION。"
+            exit 1
+          fi
+
+          echo "待发版版本号：$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 与最近 tag 比较
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          latest="$(gh api "repos/$REPO/git/matching-refs/tags/v" \
+            --jq '.[].ref' 2>/dev/null \
+            | sed 's|refs/tags/v||' | sort -V | tail -1 || true)"
+
+          if [ -z "$latest" ]; then
+            echo "还没有 v* tag，这是首次发版，允许 $VERSION。"
+            exit 0
+          fi
+
+          echo "最近 tag：v$latest，待发版：$VERSION"
+          highest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)"
+
+          if [ "$highest" = "$VERSION" ] && [ "$latest" != "$VERSION" ]; then
+            echo "版本号已前进：v$latest → v$VERSION"
+            exit 0
+          fi
+
+          echo "::error::MARKETING_VERSION 必须大于最近 tag（当前 v$latest，待发版 $VERSION）。请在 develop 上先提交版本号提升。"
           exit 1
