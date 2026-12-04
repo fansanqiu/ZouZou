@@ -32,9 +32,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          # 'Closes #1, #2 and #3' 里的每个编号都要抓到，早先的实现只认第一个。
+          # 关键词必须独占一行（允许 - / * 列表符），不能在句中。
+          # 早先的实现会在正文任意位置匹配，把"Closes #1, #2"这类示例文本当成真实关联。
           numbers=$(printf '%s' "$BODY" \
-            | grep -Eoi '(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*' \
+            | grep -Eoi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*' \
             | grep -Eo '#[0-9]+' | tr -d '#' | sort -un || true)
 
           if [ -z "$numbers" ]; then
@@ -42,11 +43,29 @@ jobs:
             exit 0
           fi
 
+          failed=0
           for n in $numbers; do
-            echo "关闭 #$n"
+            info="$(gh api "repos/$REPO/issues/$n" 2>/dev/null || true)"
+
+            if [ -z "$info" ]; then
+              echo "::warning::#$n 不存在，跳过。"
+              continue
+            fi
+            if printf '%s' "$info" | jq -e 'has("pull_request")' >/dev/null; then
+              echo "::warning::#$n 是 PR 不是 issue，跳过。"
+              continue
+            fi
+            if [ "$(printf '%s' "$info" | jq -r .state)" = "closed" ]; then
+              echo "#$n 已关闭，跳过。"
+              continue
+            fi
+
             gh issue close "$n" --repo "$REPO" --reason completed \
-              --comment "由 PR #$PR_NUMBER「$PR_TITLE」合入 develop 后自动关闭。"
+              --comment "由 PR #$PR_NUMBER「$PR_TITLE」合入 develop 后自动关闭。" \
+              || failed=1
           done
+
+          [ "$failed" -eq 0 ] || exit 1
 
   delete-head-branch:
     name: 删除已合并的功能分支
