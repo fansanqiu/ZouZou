@@ -15,8 +15,8 @@ struct SportSettingsView: View {
     /// 面板出现的时间：刚弹出时落在"好"上的连点不算数，避免点完地点直接跳到路线页。
     @State private var appearedAt = Date.distantPast
 
-    /// 面板一屏放下所需的高度（不含底部安全区）：标题 46 + 方式 44 + 转盘 188 + 说明 + 配速 + 可达说明 + "好"。
-    static let contentHeight: CGFloat = 530
+    /// 面板一屏放下所需的高度（不含底部安全区）：标题 46 + 方式 44 + 转盘 212 + 说明 + 配速 + 可达说明 + "好"。
+    static let contentHeight: CGFloat = 554
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
     private var verb: String { model.activity == .running ? "跑" : "骑" }
@@ -54,7 +54,7 @@ struct SportSettingsView: View {
                 .padding(.top, 10)
             dialRow
                 .padding(.top, 12)
-            Text("拖动圆点或按 − ＋ · \(TargetDuration.minimum) 到 \(TargetDuration.maximum) 分钟")
+            Text("拖动转盘或按 − ＋ · \(TargetDuration.minimum) 到 \(TargetDuration.maximum) 分钟")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
@@ -245,7 +245,9 @@ struct SportSettingsView: View {
     }
 }
 
-/// 时长转盘：直径 188，环宽 18，17 根刻度；拖动圆点在 10–90 分钟之间每 5 分钟吸附一档，拖到两端停住。
+/// 时长转盘（v25 健康 App 式）：外径 212 的刻度环 + 中央 130 的内容区。
+/// 10 分钟固定在 12 点，顺时针转到 90 分钟正好一整圈；拖拽时整环旋转、中央数字不转，
+/// 12 点有一根不动的 tint 指示针指着当前刻度。松手吸附到最近的 5 分钟档。
 struct DurationDial: View {
     let minutes: Int
     let kilometers: Double
@@ -253,57 +255,33 @@ struct DurationDial: View {
     /// 拖动开始 / 结束：期间可达圈呼吸暂停（v25 §4）。
     var onDraggingChange: (Bool) -> Void = { _ in }
 
-    static let diameter: CGFloat = 188
-    private let lineWidth: CGFloat = 18
-    private let handleSize: CGFloat = 28
+    static let diameter: CGFloat = 212
+    /// 中央内容区直径（刻度内沿再留一点空隙）。
+    static let contentDiameter: CGFloat = 130
+    /// 10→90 分钟对应的整圈角度。
+    private static let fullTurnMinutes: Double = Double(TargetDuration.maximum - TargetDuration.minimum)
+
     @State private var isDragging = false
+    /// 拖动中的连续角度（度，0 = 12 点，顺时针为正）：松手吸附后置 nil，环动画回到档位角度。
+    @State private var dragDegrees: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var range: Double { Double(TargetDuration.maximum - TargetDuration.minimum) }
-    private var fraction: Double { Double(minutes - TargetDuration.minimum) / range }
-    private var tickCount: Int { TargetDuration.options.count }
+    /// 刻度环当前旋转角：拖动时跟手，静止时由分钟档位决定。
+    private var ringDegrees: Double {
+        dragDegrees ?? (Double(minutes - TargetDuration.minimum) / Self.fullTurnMinutes) * 360
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            let size = min(proxy.size.width, proxy.size.height)
-            // 环的中线半径：外沿正好是直径 188。
-            let radius = (size - lineWidth) / 2
-            let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
-            let angle = fraction * 2 * .pi - .pi / 2
-            ZStack {
-                Circle()
-                    .stroke(Color(.tertiarySystemFill), lineWidth: lineWidth)
-                    .frame(width: radius * 2, height: radius * 2)
-                Circle()
-                    .trim(from: 0, to: max(0.001, fraction))
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: radius * 2, height: radius * 2)
-                ticks(center: center, radius: radius)
-                Circle()
-                    .fill(.white)
-                    .frame(width: handleSize, height: handleSize)
-                    .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                    .position(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
-                centerLabel
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .contentShape(.circle)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !isDragging {
-                            isDragging = true
-                            onDraggingChange(true)
-                        }
-                        drag(to: value.location, center: center)
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        onDraggingChange(false)
-                    }
-            )
+        ZStack {
+            tickRing
+                .rotationEffect(.degrees(ringDegrees))
+                .animation(isDragging ? nil : .easeOut(duration: reduceMotion ? 0.05 : 0.15), value: ringDegrees)
+            indicator
+            centerLabel
         }
+        .frame(width: Self.diameter, height: Self.diameter)
+        .contentShape(.circle)
+        .gesture(dragGesture)
         .sensoryFeedback(.selection, trigger: minutes)
         .sensoryFeedback(.impact(weight: .light), trigger: minutes) { _, new in
             new == TargetDuration.minimum || new == TargetDuration.maximum
@@ -321,38 +299,59 @@ struct DurationDial: View {
         .accessibilityIdentifier("duration-dial")
     }
 
-    /// 每 5 分钟一根刻度（长 7、宽 2，在环内侧）；被进度弧盖住的变成白色 45%。
-    private func ticks(center: CGPoint, radius: CGFloat) -> some View {
-        Canvas { context, _ in
-            let inner = radius - lineWidth / 2 + 2
-            for index in 0..<tickCount {
-                let tickFraction = Double(index) / Double(tickCount - 1)
-                let a = tickFraction * 2 * .pi - .pi / 2
+    // MARK: - 刻度环
+
+    /// 80 根分钟短刻度 + 17 根 5 分钟主刻度（主刻度位置不重复画短刻度）。
+    /// 颜色按当前值分界：之前（含）= tint，之后 = 填充色。无底环、无外描边。
+    private var tickRing: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let tint = Color.accentColor
+            let fill = Color(.secondarySystemFill)
+            for minute in 0..<80 {
+                let a = Double(minute) / 80 * 2 * .pi - .pi / 2
+                let isMajor = minute % TargetDuration.step == 0
+                // 主刻度：长 14、宽 3，半径 92–106；短刻度：长 7、宽 2，半径 99–106。
+                let inner = isMajor ? CGFloat(92) : CGFloat(99)
+                let outer = CGFloat(106)
                 var path = Path()
                 path.move(to: CGPoint(x: center.x + inner * cos(a), y: center.y + inner * sin(a)))
-                path.addLine(to: CGPoint(x: center.x + (inner + 7) * cos(a), y: center.y + (inner + 7) * sin(a)))
-                let covered = tickFraction <= fraction + 0.0001
+                path.addLine(to: CGPoint(x: center.x + outer * cos(a), y: center.y + outer * sin(a)))
+                let before = Double(minute) <= Double(minutes - TargetDuration.minimum) + 0.0001
+                let color = isMajor
+                    ? (before ? tint : fill)
+                    : (before ? tint.opacity(0.6) : fill)
                 context.stroke(
                     path,
-                    with: .color(covered ? Color.white.opacity(0.45) : Color(.tertiaryLabel)),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                    with: .color(color),
+                    style: StrokeStyle(lineWidth: isMajor ? 3 : 2, lineCap: .round)
                 )
             }
         }
+        .frame(width: Self.diameter, height: Self.diameter)
         .allowsHitTesting(false)
     }
 
+    /// 12 点位置的固定指示针：高 24、宽 4、圆角 2，顶在半径 110 处垂直向下，不随环转。
+    private var indicator: some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Color.accentColor)
+            .frame(width: 4, height: 24)
+            .offset(y: -Self.diameter / 2 + 12 + 2) // 半径 110 顶部向下 24pt
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - 中央内容（不旋转）
+
     private var centerLabel: some View {
-        VStack(spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(minutes)")
-                    .font(.system(size: 40, weight: .bold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(minutes)))
-                Text("分钟")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
+        VStack(spacing: 3) {
+            Text("\(minutes)")
+                .font(.system(size: 44, weight: .bold))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(minutes)))
+            Text("分钟")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
             Text("大约 \(Text(String(format: "%.1f", kilometers)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor)) 公里")
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
@@ -363,22 +362,50 @@ struct DurationDial: View {
                 .opacity(isDragging ? 1 : 0)
                 .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.25), value: isDragging)
         }
-        .padding(.top, 14)
+        .frame(width: Self.contentDiameter)
+        .allowsHitTesting(false)
     }
 
-    /// 按手指角度换算成分钟：正上方为 0，顺时针增加；跨过 12 点时贴在端点，不绕圈跳变。
-    private func drag(to location: CGPoint, center: CGPoint) {
-        let dx = location.x - center.x
-        let dy = location.y - center.y
+    // MARK: - 拖拽
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if !isDragging {
+                    isDragging = true
+                    onDraggingChange(true)
+                }
+                drag(to: value.location)
+            }
+            .onEnded { _ in
+                isDragging = false
+                onDraggingChange(false)
+                // 松手吸附最近的 5 分钟档：清掉连续角度，环动画回到档位刻度。
+                dragDegrees = nil
+            }
+    }
+
+    /// 按手指角度换算分钟：正上方 = 10 分钟，顺时针增加；到 10/90 停住，跨过 12 点不绕圈跳变。
+    private func drag(to location: CGPoint) {
+        let center = Self.diameter / 2
+        let dx = location.x - center
+        let dy = location.y - center
         var turn = atan2(dy, dx) + .pi / 2
         if turn < 0 { turn += 2 * .pi }
-        var f = turn / (2 * .pi)
-        if fraction > 0.75, f < 0.25 { f = 1 }
-        if fraction < 0.25, f > 0.75 { f = 0 }
-        let steps = (f * range / Double(TargetDuration.step)).rounded()
-        let value = TargetDuration.minimum + Int(steps) * TargetDuration.step
-        let clamped = min(TargetDuration.maximum, max(TargetDuration.minimum, value))
-        if clamped != minutes { onChange(clamped) }
+        let degrees = turn / (2 * .pi) * 360
+        let raw = Double(TargetDuration.minimum) + degrees / 360 * Self.fullTurnMinutes
+        // 端点滞回：已经贴在 90 时往上过 12 点停在 90，贴在 10 时往回过 12 点停在 10。
+        let clamped: Double
+        if minutes >= TargetDuration.maximum, degrees < 90 {
+            clamped = Double(TargetDuration.maximum)
+        } else if minutes <= TargetDuration.minimum, degrees > 270 {
+            clamped = Double(TargetDuration.minimum)
+        } else {
+            clamped = min(Double(TargetDuration.maximum), max(Double(TargetDuration.minimum), raw))
+        }
+        dragDegrees = (clamped - Double(TargetDuration.minimum)) / Self.fullTurnMinutes * 360
+        let stepped = TargetDuration.sanitized(Int(clamped.rounded()))
+        if stepped != minutes { onChange(stepped) }
     }
 }
 
