@@ -19,6 +19,12 @@ final class PlannerModel {
     /// 时长下限：直达预计耗时向上取整到 5 分钟一格（不设上限）；尚未得到直达预计耗时时为 nil。
     private(set) var durationFloor: Int?
     private(set) var pace = Pace.initial(for: .cycling)
+    /// 选点页三选一模式（v25 §1）：记住上次选择。
+    private(set) var mode: PlannerMode = .destination
+    /// 上次出发的完整设置：快速开始条用它直接出发；出发过一次才有。
+    private(set) var lastDeparture: LastDeparture?
+    /// 拨转盘或按 −/＋ 期间为 true：可达圈呼吸暂停（v25 §4）。由视图层写入。
+    var isAdjustingDuration = false
     /// 最近使用：最新在前，最多 8 个；出发时记录。
     private(set) var recentPlaces: [Place] = []
     var destinationQuery = ""
@@ -140,6 +146,9 @@ final class PlannerModel {
         pace = Self.rememberedPace(for: activity, in: preferences)
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
         rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
+        mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
+        lastDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
+            .flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
         recentPlaces = RecentPlaces.load(from: preferences)
     }
 
@@ -263,26 +272,125 @@ final class PlannerModel {
         page = .settings
     }
 
-    /// 运动设置里点"好"：进入路线页并开始规划。
+    /// 运动设置里点「好」：进入路线页并开始规划。
     func confirmSettings() {
         // 界面上「好」在等位置时不可点（canConfirmSettings）；模型层仍允许先进路线页、位置到了再规划。
         guard page == .settings, selectedPlace != nil else { return }
         snapLoopDestination()
         durationFloor = nil
+        recordLastDeparture(mode: isLoop ? .loop : .destination, place: selectedPlace)
         page = .route
         startPlanning()
     }
 
+    /// 定时往返设置里点「好」：不进路线页，调用方直接开始导航（无路线、无可达圈）。
+    func confirmTimedSettings() {
+        guard page == .settings, mode == .timedTrip, selectedPlace == nil, origin != nil else { return }
+        recordLastDeparture(mode: .timedTrip, place: nil)
+    }
+
+    /// 出发（或确认设置）时记下这次的完整设置，快速开始条下次直接用。
+    private func recordLastDeparture(mode modeValue: PlannerMode, place: Place?) {
+        let departure = LastDeparture(
+            mode: modeValue,
+            activity: activity,
+            minutes: durationMinutes,
+            paceValue: pace.value,
+            place: place
+        )
+        lastDeparture = departure
+        if let data = try? JSONEncoder().encode(departure) {
+            preferences.set(data, forKey: PreferenceKey.lastDeparture)
+        }
+    }
+
+    /// 快速开始（v25 §1）：按上次的设置直接出发，全程不弹设置。
+    /// 去某地 / 绕圈进路线页开始算路；定时往返准备好后由调用方直接开始导航。
+    func quickStart() {
+        guard let last = lastDeparture, canChooseDestination else { return }
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        setMode(last.mode)
+        if activity != last.activity {
+            activity = last.activity
+            preferences.set(activity.rawValue, forKey: PreferenceKey.activity)
+        }
+        pace = Pace.nearest(to: last.paceValue, for: last.activity)
+        rememberedDuration = TargetDuration.sanitized(last.minutes)
+        preferences.set(rememberedDuration, forKey: PreferenceKey.duration)
+        switch last.mode {
+        case .destination:
+            guard let place = last.place else { return }
+            selectedPlace = place
+            isAwaitingOrigin = false
+            snapLoopDestination()
+            durationFloor = nil
+            page = .route
+            startPlanning()
+        case .loop:
+            selectedPlace = Place.pin(at: origin ?? Coordinate(latitude: 0, longitude: 0))
+            isAwaitingOrigin = origin == nil
+            durationFloor = nil
+            page = .route
+            startPlanning()
+        case .timedTrip:
+            selectedPlace = nil
+            isAwaitingOrigin = false
+        }
+    }
+
+    // MARK: - 三选一模式（v25 §1）
+
+    /// 记住模式选择。
+    func setMode(_ value: PlannerMode) {
+        mode = value
+        preferences.set(value.rawValue, forKey: PreferenceKey.mode)
+    }
+
+    /// 点「绕圈」胶囊：不经过选点，直接弹运动设置（家门口绕圈）。
+    func chooseLoopDirectly() {
+        guard canChooseDestination else { return }
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        setMode(.loop)
+        selectedPlace = Place.pin(at: origin ?? Coordinate(latitude: 0, longitude: 0))
+        isAwaitingOrigin = origin == nil
+        isPinMoving = false
+        durationFloor = nil
+        page = .settings
+    }
+
+    /// 点「定时往返」胶囊：不经过选点，直接弹定时往返设置。
+    func chooseTimedTripDirectly() {
+        guard canChooseDestination else { return }
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        setMode(.timedTrip)
+        selectedPlace = nil
+        isAwaitingOrigin = false
+        isPinMoving = false
+        durationFloor = nil
+        page = .settings
+    }
+
+    /// 当前运动设置是不是定时往返：模式为定时往返且没有选终点。
+    var isTimedSettings: Bool { page == .settings && mode == .timedTrip && selectedPlace == nil }
+
     /// 绕圈地点在等用户的位置：终点坐标还不能用。
     private(set) var isAwaitingOrigin = false
 
-    /// 运动设置里「好」可点：有终点且有用户的位置。
+    /// 运动设置里「好」可点：定时往返有位置即可；其余要有终点且有用户的位置。
     var canConfirmSettings: Bool {
-        page == .settings && selectedPlace != nil && origin != nil && !isAwaitingOrigin
+        guard page == .settings, origin != nil, !isAwaitingOrigin else { return false }
+        return mode == .timedTrip || selectedPlace != nil
     }
 
-    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
+    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，定时往返「不选终点 · 到时间提醒往回走」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
     var settingsSubtitle: String {
+        if isTimedSettings { return "不选终点 · 到时间提醒往回走" }
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
         if isLoop { return "家门口绕圈" }
         let name = selectedPlace?.name ?? "终点"
@@ -454,6 +562,8 @@ final class PlannerModel {
     private enum PreferenceKey {
         static let activity = "activity"
         static let duration = "duration"
+        static let mode = "plannerMode"
+        static let lastDeparture = "lastDeparture"
         static func pace(for activity: Activity) -> String { "pace.\(activity.rawValue)" }
     }
 

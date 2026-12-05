@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 选点页：顶部固定搜索框；大头针行（拖地图移动大头针，点它用这里出发）+ 最近使用横排胶囊。点任意一项即确定终点（进运动设置）。
+/// 选点页：顶部快速开始条（v25 §1）与固定搜索框；大头针行（拖地图移动大头针，点它用这里出发）+ 定时往返胶囊 + 最近使用横排胶囊。点任意一项即确定终点（进运动设置）。
 struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
     var isDestinationFocused: FocusState<Bool>.Binding
@@ -11,6 +11,12 @@ struct DestinationPickerView: View {
     var submitSearch: () -> Void = {}
     /// 面板底部「隐私说明」：打开完整说明。
     var showPrivacy: (() -> Void)? = nil
+    /// 点快速开始条：按上次的设置直接出发（v25 §1）。
+    var quickStart: () -> Void = {}
+    /// 点模式胶囊：去某地只切模式；绕圈 / 定时往返由调用方直接弹设置。
+    var chooseMode: (PlannerMode) -> Void = { _ in }
+    /// 未同意地图服务之前：不出快速开始条和模式胶囊（占位面板保持 v24 样子）。
+    var showsV25Entries: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -18,7 +24,17 @@ struct DestinationPickerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 搜索框固定在顶部，不随列表滚动。
+            // 快速开始条、模式胶囊与搜索框固定在顶部，不随列表滚动。
+            if showsV25Entries {
+                if let last = model.lastDeparture {
+                    QuickStartBar(last: last, start: quickStart)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                }
+                modeCapsuleRow
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             searchField
             List {
                 if let prompt = model.locationPrompt {
@@ -83,6 +99,32 @@ struct DestinationPickerView: View {
     /// 没同意地图服务之前不显示搜索结果（还没搜），列表保持大头针行和最近使用。
     private var isSearchActive: Bool {
         model.isMapServiceAllowed && !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 三选一模式胶囊（v25 §1）：去某地 / 绕圈 / 定时往返，等宽 h44，记住上次选择。
+    private var modeCapsuleRow: some View {
+        HStack(spacing: 8) {
+            modeCapsule(.destination)
+            modeCapsule(.loop)
+            modeCapsule(.timedTrip)
+        }
+        .sensoryFeedback(.selection, trigger: model.mode)
+    }
+
+    private func modeCapsule(_ mode: PlannerMode) -> some View {
+        let isOn = model.mode == mode
+        return Button {
+            chooseMode(mode)
+        } label: {
+            Label(mode.title, systemImage: mode.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(isOn ? Color.onAccent : .primary)
+                .background(isOn ? Color.accentColor : Color(.tertiarySystemFill), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var searchField: some View {
@@ -223,6 +265,53 @@ struct DestinationPickerView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.locationPrompt != nil)
+    }
+}
+
+/// 快速开始条（v25 §1）：按上次的设置直接出发。
+private struct QuickStartBar: View {
+    let last: LastDeparture
+    let start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            HStack(spacing: 12) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.accentColor, in: .circle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("快速开始")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("上次 · \(last.line)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 22))
+                    Text("出发")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 14)
+            .frame(height: 52)
+            .background(Color.accentSoft, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("快速开始，按上次的设置出发")
+        .accessibilityValue("上次 · \(last.line)")
     }
 }
 

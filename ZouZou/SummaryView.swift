@@ -8,17 +8,23 @@ struct WorkoutSummary: Identifiable, Equatable {
     let elapsedSeconds: TimeInterval
     let travelledMeters: Double
     let coordinates: [Coordinate]
-    /// 终点名；绕圈时为 nil。
+    /// 终点名；绕圈 / 定时往返为 nil。
     let destinationName: String?
     /// 长按「结束」提前结束（没到终点）。
     var endedEarly: Bool = false
+    /// 定时往返：路线一格写「定时往返」，点评按时到家文案（v25 §5）。
+    var isTimedTrip: Bool = false
+    /// 所选配速（秒/公里）；点评快慢用。骑行也换算成分/公里。
+    var targetPaceSecondsPerKilometer: Double = 0
+    /// 结束时间：定时往返点评里写到家时刻。
+    var endedAt: Date = .now
 
-    var isLoop: Bool { destinationName == nil }
+    var isLoop: Bool { destinationName == nil && !isTimedTrip }
 
-    /// 「跑完了」/「骑完了」；提前结束「这次先到这里」。
+    /// 「跑完了」/「骑完了」/「走完了」；提前结束「这次先到这里」。
     var title: String {
         if endedEarly { return "这次先到这里" }
-        return activity == .running ? "跑完了" : "骑完了"
+        return "\(activity.verb)完了"
     }
 
     /// 「目标 30 分钟，用时 30:42」。
@@ -29,6 +35,50 @@ struct WorkoutSummary: Identifiable, Equatable {
     /// 平均配速：跑步、骑行都写分:秒/公里。
     var averagePace: String {
         Formatting.averagePace(meters: travelledMeters, seconds: elapsedSeconds, activity: activity)
+    }
+
+    /// 即时点评（v25 §5）：只由本次数据算出，不存储不比较历史；一条命中即止。
+    var comment: String? {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        let elapsedMinutes = Int((elapsedSeconds / 60).rounded())
+        // 提前结束：只陈述长短。
+        if endedEarly {
+            let short = targetMinutes - elapsedMinutes
+            guard short > 0 else { return nil }
+            return String(format: "这次 %d 分钟，比目标短了 %d 分钟。", elapsedMinutes, short)
+        }
+        // 定时往返按时回家：写定时与到家时刻。
+        if isTimedTrip {
+            return String(format: "定时 %d 分钟，%@ 到家，赶上了。", targetMinutes, formatter.string(from: endedAt))
+        }
+        // 用时在目标 ±10%（压线）：达成，配速点评在它后面（v25 §5）。
+        if elapsedSeconds >= TimeInterval(targetMinutes) * 60 * 0.9,
+           elapsedSeconds <= TimeInterval(targetMinutes) * 60 * 1.1 {
+            return String(format: "目标 %d 分钟，用时 %@，压线。", targetMinutes, Formatting.elapsed(elapsedSeconds))
+        }
+        // 配速比较：平均配速换算成分:秒/公里。
+        if targetPaceSecondsPerKilometer > 0, travelledMeters >= 10 {
+            let perKm = Int((elapsedSeconds / (travelledMeters / 1_000)).rounded())
+            let actual = String(format: "%d:%02d", perKm / 60, perKm % 60)
+            let target = String(
+                format: "%d:%02d",
+                Int(targetPaceSecondsPerKilometer) / 60,
+                Int(targetPaceSecondsPerKilometer) % 60
+            )
+            let difference = Int(targetPaceSecondsPerKilometer) - perKm
+            if difference > 0 {
+                return String(format: "平均配速 %@，比目标 %@ 快了 %d 秒。", actual, target, difference)
+            }
+            if difference < 0 {
+                return String(format: "配速 %@，比目标慢了 %d 秒。", actual, -difference)
+            }
+        }
+        // 绕圈完成：只陈述距离。
+        if isLoop {
+            return String(format: "绕了一圈回到起点，距离 %@。", Formatting.distance(travelledMeters))
+        }
+        return nil
     }
 }
 
@@ -57,6 +107,15 @@ struct SummaryView: View {
                         Text(summary.subtitle)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                        // 即时点评（v25 §5）：副标题下 10pt，13pt secondary 居中，最多一行。
+                        if let comment = summary.comment {
+                            Text(comment)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .padding(.top, 10)
+                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -78,7 +137,7 @@ struct SummaryView: View {
                         }
                         GridRow {
                             stat("平均配速", summary.averagePace, unit: "/公里")
-                            stat("路线", summary.destinationName ?? "绕圈", isText: true)
+                            stat("路线", summary.isTimedTrip ? "定时往返" : (summary.destinationName ?? "绕圈"), isText: true)
                         }
                     }
                 }
