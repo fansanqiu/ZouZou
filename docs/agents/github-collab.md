@@ -19,10 +19,6 @@ develop 在这个仓库里买到的是一条发版门禁：功能分支先进 de
 - `CODEOWNERS`：3 个贡献者身份属于同一维护者，没有需要按路径分派的 reviewer。
 - `delete_branch_on_merge`：保持关闭；开启会在 develop 合入 main 时把 develop 一起删掉。
 
-## Known gaps
-
-`branch-policy.yml` 的 `pr-title` job 在非 main 目标（即 develop）路径上只打印 `::error::` 注解，没有 `exit 1`，所以标题不合规时该 job 仍然通过。required check 的名称是 `PR 标题符合规范`，因此 develop 上的标题门禁目前是空的。修法是补一行 `exit 1`；本次运行按“不覆盖已有文件”没有改。
-
 ## Rerunning
 
 重跑只补缺口：已存在的 workflow、PR 模板、pre-push 钩子和 `docs/agents/git-workflow.md` 都不覆盖。决策以本文件末尾的 fenced block 为准；ruleset 是否可写这类能力每次重新探测，不落盘。
