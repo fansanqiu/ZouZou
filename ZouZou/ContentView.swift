@@ -144,10 +144,6 @@ struct ContentView: View {
             guard old == settings, new != settings, new != .large else { return }
             closeRoutePage()
         }
-        .task(id: NearbyKey(center: isPickingDestination ? mapCenter : nil, hasConsent: hasConsent)) {
-            guard hasConsent, isPickingDestination, let mapCenter else { return }
-            await model.loadNearby(around: mapCenter)
-        }
         // 同意之后再搜：第一次提交搜索时先出同意卡，同意后这里重新执行。
         .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent)) {
             guard hasConsent else { return }
@@ -483,7 +479,8 @@ struct ContentView: View {
     }
 
     private func chooseDestination(_ place: Place) {
-        guard hasConsent else {
+        // 大头针行只是预览位置（不传数据），不要同意卡；其余地点仍要先同意地图服务。
+        if !place.isPin, !hasConsent {
             pendingPlace = place
             showingConsent = true
             return
@@ -546,12 +543,6 @@ struct ContentView: View {
         withAnimation(motion) { model.closeRoutePage() }
         if let origin { centerTarget = origin } else if let mapCenter { centerTarget = mapCenter }
     }
-}
-
-/// 搜索任务的标识：搜索词或同意状态变了都重新搜。
-private struct NearbyKey: Equatable {
-    let center: Coordinate?
-    let hasConsent: Bool
 }
 
 private struct SearchKey: Equatable {

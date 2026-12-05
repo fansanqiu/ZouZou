@@ -24,22 +24,12 @@ final class PlannerModel {
     var destinationQuery = ""
     var selectedPlace: Place?
     var searchResults: [Place] = []
-    /// 附近地点请求的原始结果。
-    private var loadedNearby: [Place] = []
-    /// 地图最近一次停下时的中心；附近地点还没加载（例如尚未同意地图服务）时，列表仍有一项大头针所在位置可选。
+    /// 地图最近一次停下时的中心；大头针还没定位时，列表的大头针行用它占位（坐标只是占位，选中时一律换成用户的位置）。
     private var lastMapCenter: Coordinate?
 
-    /// 选点页"附近"列表：第一项是大头针所在位置；大头针离起点不到绕圈半径时第一项改名为"大头针这里"（绕圈）。
-    /// 没同意地图服务之前只有这一项：「大头针这里」+ 绕圈，不显示距离、不请求任何地图服务。
-    var nearbyPlaces: [Place] {
-        guard isMapServiceAllowed else {
-            // 坐标只是占位：选中时一律换成用户的位置（见 choose），绝不用地图默认中心。
-            return [Place.preConsentPin(at: origin ?? lastMapCenter ?? Coordinate(latitude: 0, longitude: 0))]
-        }
-        let places = loadedNearby.isEmpty ? (lastMapCenter.map { [Place.pin(at: $0)] } ?? []) : loadedNearby
-        guard let first = places.first, first.isPin, isLoopCandidate(first) else { return places }
-        let loop = Place.pin(at: first.coordinate, name: Place.pinName, subtitle: first.subtitle)
-        return [loop] + places.dropFirst()
+    /// 选点页大头针行：拖地图移动大头针，点它用当前大头针位置出发。离起点不到绕圈半径时显示绕圈。
+    var pinPlace: Place {
+        Place.pin(at: origin ?? lastMapCenter ?? Coordinate(latitude: 0, longitude: 0))
     }
 
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
@@ -61,80 +51,35 @@ final class PlannerModel {
         return "离你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
     }
 
-    /// 列表项第二行：「大头针这里」（绕圈）只写"跑一圈回到这里"，不显示距离；其余为"离你 1.2 公里 · 地址"。
+    /// 列表项第二行：大头针行写"拖地图移动大头针，点这行用这里出发"（Colo 原型 v5）；搜索结果为"离你 1.2 公里 · 地址"。
     func placeDetail(_ place: Place) -> String {
-        if place.isPreConsentPin { return place.subtitle }
-        if place.isPin, isLoopCandidate(place) {
-            return "\(activity == .running ? "跑" : "骑")一圈回到这里"
-        }
+        if place.isPin { return "拖地图移动大头针，点这行用这里出发" }
         return [distanceDescription(to: place), place.subtitle.isEmpty ? nil : place.subtitle]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    private(set) var isLoadingNearby = false
-    /// 附近地点至少请求完成过一次（成功或失败）。
-    private(set) var hasLoadedNearby = false
-    /// 附近只有大头针位置、没有别的地点：显示「附近没找到地点，拖动地图试试」。
-    var isNearbyEmpty: Bool {
-        isMapServiceAllowed && hasLoadedNearby && !isLoadingNearby && nearbyPlaces.count <= 1
-    }
-    /// 正在查附近地点、列表里还没有别的地点：显示 3 行骨架。
-    var showsNearbySkeleton: Bool {
-        isMapServiceAllowed && isLoadingNearby && loadedNearby.count <= 1
-    }
-    /// 地图正在移动（大头针抬起）：从开始移动到下一次附近地点请求开始。
+    /// 地图正在移动（大头针抬起）：从镜头开始移动到停下事件。此时大头针行显示"正在定位…"。
     private(set) var isPinMoving = false
-    /// 最近一次请求附近地点的中心。
-    private var nearbyCenter: Coordinate?
-    /// 大头针所在位置还没确定：地图移动中或附近地点加载中。此时列表第一项显示"正在定位…"。
-    /// 没同意地图服务或定位被拒时不显示"正在定位…"（不会有附近地点请求能结束它）。
+    /// 大头针所在位置还没确定：地图移动中。没同意地图服务或定位被拒时不显示"正在定位…"。
     var isLocatingPin: Bool {
         guard isMapServiceAllowed, locationPrompt == nil else { return false }
-        return isPinMoving || isLoadingNearby
+        return isPinMoving
     }
 
-    /// 地图开始移动。只在选点页有意义（别的页面没有大头针，也不会请求附近地点）。
+    /// 地图开始移动。只在选点页有意义（别的页面没有大头针）。
     func mapWillMove() {
-        // 没同意地图服务时不会去查附近地点，大头针这一项一直可点。
         guard isMapServiceAllowed, page == .picker else { return }
         isPinMoving = true
         pinMoveGeneration += 1
     }
 
-    /// 地图停下。中心没变（不会再请求附近地点）或还没同意地图服务（不会请求附近地点）时立即结束定位状态；
-    /// 否则等附近地点请求开始——但最多等 `pinSettleTimeout`：请求没来（例如镜头移动被打断、停下事件丢了）
-    /// 也不让「正在定位…」一直挂着。
+    /// 地图停下：立即结束定位状态；中心没变时不用动。
     func mapDidStop(at center: Coordinate) {
         lastMapCenter = center
-        if center == nearbyCenter || !isMapServiceAllowed || page != .picker {
-            isPinMoving = false
-            return
-        }
-        settlePinMoveSoon()
-    }
-
-    /// 地图停下之后多久还没有附近地点请求，就结束「正在定位…」。
-    static let pinSettleTimeout: Duration = .seconds(1)
-    @ObservationIgnored private var pinMoveGeneration = 0
-    @ObservationIgnored private var pinSettleTask: Task<Void, Never>?
-
-    private func settlePinMoveSoon() {
-        let generation = pinMoveGeneration
-        pinSettleTask?.cancel()
-        pinSettleTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.pinSettleTimeout)
-            guard let self, !Task.isCancelled, generation == pinMoveGeneration else { return }
-            isPinMoving = false
-        }
-    }
-
-    /// 离开或回到选点页：清掉移动/定位中的残留状态。
-    private func resetPinMotion() {
-        pinSettleTask?.cancel()
-        pinSettleTask = nil
-        pinMoveGeneration += 1
         isPinMoving = false
     }
+
+    @ObservationIgnored private var pinMoveGeneration = 0
 
     /// 是否已同意地图服务；没同意之前不请求附近地点，列表第一项直接是可点的大头针位置（点了先出同意卡）。
     var isMapServiceAllowed = true {
@@ -171,12 +116,10 @@ final class PlannerModel {
     }
 
     private let placeSearch: any PlaceSearching
-    private let nearbySearch: any NearbyPlaceSearching
     private let planner: RoutePlanner
     /// 偏好存储；测试时传入独立的 suite。
     let preferences: UserDefaults
     private var recentRouteSignatures: [String] = []
-    private var nearbyGeneration = 0
     /// 每次规划的代号；结果返回时代号不是最新的就丢弃。
     private var planGeneration = 0
     /// 当前（或最近一次）规划任务；新规划开始或关闭路线页时取消。测试可等待它完成。
@@ -185,13 +128,11 @@ final class PlannerModel {
     init(
         planner: RoutePlanner = RoutePlanner(),
         placeSearch: any PlaceSearching = MapKitPlaceService(),
-        nearbySearch: any NearbyPlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined
     ) {
         self.planner = planner
         self.placeSearch = placeSearch
-        self.nearbySearch = nearbySearch
         self.preferences = preferences
         self.locationState = locationState
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
@@ -303,10 +244,10 @@ final class PlannerModel {
         cancelPlanning()
         clearPlan()
         errorMessage = nil
-        // 最近使用里的绕圈记录、同意前的「大头针这里」：在用户现在的位置绕圈。
+        // 最近使用里的绕圈记录：在用户现在的位置绕圈。
         // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
         isAwaitingOrigin = false
-        if place.isLoopRecord || place.isPreConsentPin {
+        if place.isLoopRecord || place.isPin {
             if let origin {
                 selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
             } else {
@@ -369,7 +310,6 @@ final class PlannerModel {
         selectedPlace = nil
         isAwaitingOrigin = false
         page = .picker
-        resetPinMotion()
     }
 
     // MARK: - 最近使用
@@ -432,35 +372,6 @@ final class PlannerModel {
     var canChooseDestination: Bool {
         if case .precise = locationState { return true }
         return false
-    }
-
-    /// 地图停止拖动后调用：防抖后请求附近地点。调用方取消任务时丢弃结果。
-    func loadNearby(around center: Coordinate) async {
-        nearbyGeneration += 1
-        let generation = nearbyGeneration
-        isLoadingNearby = true
-        isPinMoving = false
-        nearbyCenter = center
-        defer {
-            if generation == nearbyGeneration {
-                isLoadingNearby = false
-                isPinMoving = false
-                if !Task.isCancelled { hasLoadedNearby = true }
-            }
-        }
-        do {
-            try await Task.sleep(for: .milliseconds(400))
-            let places = try await nearbySearch.places(near: center)
-            try Task.checkCancellation()
-            // 有更新的请求时，旧结果不改写列表。
-            if generation == nearbyGeneration { loadedNearby = places }
-        } catch is CancellationError {
-        } catch {
-            // 附近列表失败时只保留大头针所在位置，不弹错误。
-            if !Task.isCancelled, generation == nearbyGeneration {
-                loadedNearby = [Place.pin(at: center)]
-            }
-        }
     }
 
     func search() async {

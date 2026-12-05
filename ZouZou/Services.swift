@@ -98,22 +98,9 @@ enum LocationState: Equatable, Sendable {
     case precise(Coordinate?)
 }
 
-/// 附近地点：输入坐标，返回按距离排序的地点列表；第一项是该坐标本身。
-protocol NearbyPlaceSearching: Sendable {
-    func places(near coordinate: Coordinate) async throws -> [Place]
-}
-
 /// Apple MapKit 的地点搜索与附近地点。MapKit 在中国大陆按 GCJ-02 解释输入、返回 GCJ-02，
 /// 坐标转换只在这里完成，领域模型始终是 WGS-84。
-struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
-    /// 附近地点的搜索半径（米）。
-    static let nearbyRadius: Double = 300
-    /// 类别词不超过 4 个，避免触发 MapKit 限流；每个类别词对应列表里的一种图标。
-    static let nearbyCategories: [(query: String, category: PlaceCategory)] = [
-        ("地铁站", .subway), ("小区", .residential), ("大厦", .office), ("餐厅", .restaurant)
-    ]
-    /// 反向地理编码只给出区县一级名称时，借用这个距离内最近的附近地点命名大头针所在位置。
-    static let pinLandmarkRadius: Double = 100
+struct MapKitPlaceService: PlaceSearching {
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         let region = coordinate.map {
@@ -128,42 +115,6 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
         return places.sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
     }
 
-    func places(near coordinate: Coordinate) async throws -> [Place] {
-        let gcj = ChinaCoordinates.toGCJ(coordinate)
-        let region = MKCoordinateRegion(
-            center: gcj.clLocationCoordinate,
-            latitudinalMeters: Self.nearbyRadius * 2,
-            longitudinalMeters: Self.nearbyRadius * 2
-        )
-        async let geocoded = Self.reverseGeocode(gcj)
-        let nearby = await withTaskGroup(of: [Place].self) { group in
-            for (query, category) in Self.nearbyCategories {
-                // 单个类别失败（包括限流）时忽略，列表至少保留第一项。
-                group.addTask {
-                    let places = (try? await Self.localSearch(query: query, region: region, resultTypes: .pointOfInterest)) ?? []
-                    return places.map { $0.with(category: category) }
-                }
-            }
-            var merged: [Place] = []
-            for await places in group { merged += places }
-            return merged
-        }
-        try Task.checkCancellation()
-        let rest = Self.nearbyList(nearby, around: coordinate)
-        let pin = Place.pin(at: coordinate, name: Self.pinName(geocoded: await geocoded, nearby: rest, at: coordinate))
-        return [pin] + rest
-    }
-
-    /// 附近地点：半径内按距离从近到远，按名称去重，最多 20 条。
-    static func nearbyList(_ places: [Place], around coordinate: Coordinate) -> [Place] {
-        var seen = Set<String>()
-        let sorted = places
-            .filter { $0.coordinate.distance(to: coordinate) <= nearbyRadius }
-            .sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
-            .filter { seen.insert($0.name).inserted }
-        return Array(sorted.prefix(20))
-    }
-
     /// 反向地理编码结果中与命名有关的字段。
     struct GeocodedName: Equatable, Sendable {
         /// 地图服务给的名称：可能是道路门牌，也可能只是区县名（如"Pudong"）。
@@ -173,16 +124,11 @@ struct MapKitPlaceService: PlaceSearching, NearbyPlaceSearching {
         var cityName: String?
     }
 
-    /// 大头针所在位置的名称：优先用道路或地点名；反向地理编码只到区县一级时，借用附近最近的地点（"XX附近"）；
-    /// 都取不到时为"地图上的位置"。
-    static func pinName(geocoded: GeocodedName?, nearby: [Place], at coordinate: Coordinate) -> String {
+    /// 大头针所在位置的名称：优先用道路或地点名；取不到时为"地图上的位置"。
+    static func pinName(geocoded: GeocodedName?) -> String {
         if let geocoded, let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
            isStreetLevel(geocoded) {
             return name
-        }
-        if let landmark = nearby.min(by: { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }),
-           landmark.coordinate.distance(to: coordinate) <= pinLandmarkRadius {
-            return "\(landmark.name)附近"
         }
         return Place.unnamedPinName
     }
