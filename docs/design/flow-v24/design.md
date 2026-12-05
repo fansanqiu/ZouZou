@@ -168,3 +168,10 @@ magnifyingglass, info.circle, mappin.and.ellipse, arrow.triangle.capsulepath, fi
 - 07「时长比直达短」截图的大地图里还画着两条线，应只画一条直达路线。
 - 截图里的地图是米色占位，实际用系统地图。
 - 示意图里「最近使用」胶囊图标是普通地点针，绕圈记录请用 arrow.triangle.capsulepath。
+
+### 实现与本文的差异（2026-12-05 按代码核对）
+
+- 时长转盘实现为直径 188pt、环宽 18、手柄 28pt（`DurationDial`）；本文的 212 / 20 / 30 是设计稿尺寸。
+- 运动设置面板实现高度比例为 0.70（`ContentView.settingsDetent`），小屏改用 `.large`；本文写 0.62。
+- 选点页和路线页使用 `.medium` 档（系统约一半屏高），可拉到 `.large`；本文的「约 60%」「约 52%」是示意。
+- 附近列表里只有「大头针这里」和最近使用里的绕圈记录会按绕圈规划，具体地点即使不足 200 米也按点到点（`Place.canBeLoop`）。
