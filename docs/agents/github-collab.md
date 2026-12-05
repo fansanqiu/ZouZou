@@ -38,4 +38,5 @@ required_checks:
   - main 只接受来自 develop 的 PR
   - 发版前构建与测试
   - 版本号必须前进
+agent_rules: agents-md
 ```

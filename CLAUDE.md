@@ -37,3 +37,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ```bash
 git config core.hooksPath .githooks
 ```
+
+## Agent instructions
+
+Project rules for agents live in `AGENTS.md`; read it before changing code,
+branches, CI or merge settings.
