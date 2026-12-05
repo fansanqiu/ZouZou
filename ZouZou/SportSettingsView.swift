@@ -7,8 +7,10 @@ struct SportSettingsView: View {
     let isWideLayout: Bool
     /// 点 ✕：回到选点页。
     let close: () -> Void
-    /// 点"好"：进路线页开始算路。这是唯一进入路线页的入口。
+    /// 点"好"：进路线页开始算路（定时往返由调用方直接进导航）。
     let confirm: () -> Void
+    /// 拨转盘或按 −/＋ 期间为 true：可达圈呼吸暂停（v25 §4）。
+    var onAdjustingChange: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 面板出现的时间：刚弹出时落在"好"上的连点不算数，避免点完地点直接跳到路线页。
     @State private var appearedAt = Date.distantPast
@@ -50,23 +52,68 @@ struct SportSettingsView: View {
         VStack(spacing: 0) {
             modeButtons
                 .padding(.top, 10)
-            DurationDial(
-                minutes: model.rememberedDuration,
-                kilometers: model.reachMeters / 1_000,
-                onChange: { model.chooseDuration($0) }
-            )
-            .frame(width: DurationDial.diameter, height: DurationDial.diameter)
-            .padding(.top, 12)
-            Text("拖动圆点 · \(TargetDuration.minimum) 到 \(TargetDuration.maximum) 分钟")
+            dialRow
+                .padding(.top, 12)
+            Text("拖动圆点或按 − ＋ · \(TargetDuration.minimum) 到 \(TargetDuration.maximum) 分钟")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
-            paceChips
-                .padding(.top, 10)
-            reachLine
-                .padding(.top, 12)
+            if model.isTimedSettings {
+                reminderNote
+                    .padding(.top, 14)
+            } else {
+                paceChips
+                    .padding(.top, 10)
+                reachLine
+                    .padding(.top, 12)
+            }
         }
         .padding(.horizontal, 20)
+    }
+
+    /// 转盘与左右 −/＋ 粗调（v25 §2）：点击 ±5 分钟，长按 0.4 秒后每 0.15 秒连发。
+    private var dialRow: some View {
+        HStack(spacing: 12) {
+            DurationStepper(symbol: "minus", label: "减 5 分钟", minutes: model.rememberedDuration,
+                            step: -TargetDuration.step, adjust: stepDuration, onHoldChange: setAdjusting)
+            DurationDial(
+                minutes: model.rememberedDuration,
+                kilometers: model.reachMeters / 1_000,
+                onChange: { model.chooseDuration($0) },
+                onDraggingChange: setAdjusting
+            )
+            .frame(width: DurationDial.diameter, height: DurationDial.diameter)
+            DurationStepper(symbol: "plus", label: "加 5 分钟", minutes: model.rememberedDuration,
+                            step: TargetDuration.step, adjust: stepDuration, onHoldChange: setAdjusting)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// ± 一步：到边界停下。
+    private func stepDuration(_ step: Int) {
+        model.chooseDuration(min(TargetDuration.maximum, max(TargetDuration.minimum, model.rememberedDuration + step)))
+    }
+
+    private func setAdjusting(_ adjusting: Bool) {
+        onAdjustingChange(adjusting)
+    }
+
+    /// 定时往返提醒说明：提醒时机固定在总时长一半（v25 §6③）。
+    private var reminderNote: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "timer")
+                .font(.system(size: 26))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text("走到大约一半时间（\(Text("\(model.rememberedDuration / 2)").bold()) 分钟）会提醒你往回走。")
+                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.accentSoft, in: .rect(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
     }
 
     /// 标题与地点同一行：「运动设置」headline + 「去人民公园 · 1.2 公里」13pt secondary。
@@ -104,8 +151,9 @@ struct SportSettingsView: View {
     /// 跑步/骑行：两个等宽胶囊，高 44，间距 8。
     private var modeButtons: some View {
         // 不用 ForEach：深色/浅色切换时 SwiftUI 会在后台渲染线程里懒执行 ForEach 的行闭包，
-        // 闭包读主线程的 model 会触发隔离检查直接闪退。按钮固定两个，直接在 body 里铺开。
+        // 闭包读主线程的 model 会触发隔离检查直接闪退。按钮固定三个，直接在 body 里铺开。
         HStack(spacing: 8) {
+            modeButton(.walking, isOn: model.activity == .walking)
             modeButton(.running, isOn: model.activity == .running)
             modeButton(.cycling, isOn: model.activity == .cycling)
         }
@@ -202,6 +250,8 @@ struct DurationDial: View {
     let minutes: Int
     let kilometers: Double
     let onChange: (Int) -> Void
+    /// 拖动开始 / 结束：期间可达圈呼吸暂停（v25 §4）。
+    var onDraggingChange: (Bool) -> Void = { _ in }
 
     static let diameter: CGFloat = 188
     private let lineWidth: CGFloat = 18
@@ -242,10 +292,16 @@ struct DurationDial: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if !isDragging { isDragging = true }
+                        if !isDragging {
+                            isDragging = true
+                            onDraggingChange(true)
+                        }
                         drag(to: value.location, center: center)
                     }
-                    .onEnded { _ in isDragging = false }
+                    .onEnded { _ in
+                        isDragging = false
+                        onDraggingChange(false)
+                    }
             )
         }
         .sensoryFeedback(.selection, trigger: minutes)
@@ -323,5 +379,65 @@ struct DurationDial: View {
         let value = TargetDuration.minimum + Int(steps) * TargetDuration.step
         let clamped = min(TargetDuration.maximum, max(TargetDuration.minimum, value))
         if clamped != minutes { onChange(clamped) }
+    }
+}
+
+/// −/＋ 粗调按钮（v25 §2）：44×44 圆形，点击 ±5 分钟，按住 0.4 秒后每 0.15 秒连发，松手停。
+struct DurationStepper: View {
+    let symbol: String
+    let label: String
+    let minutes: Int
+    let step: Int
+    let adjust: (Int) -> Void
+    /// 按住期间为 true：可达圈呼吸暂停。
+    var onHoldChange: (Bool) -> Void = { _ in }
+    @State private var repeatTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            adjust(step)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .background(Color(.tertiarySystemFill), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(step < 0 ? minutes <= TargetDuration.minimum : minutes >= TargetDuration.maximum)
+        .sensoryFeedback(.selection, trigger: minutes)
+        .sensoryFeedback(.impact(weight: .light), trigger: minutes) { _, new in
+            new == TargetDuration.minimum || new == TargetDuration.maximum
+        }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.4)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .onChanged { value in
+                    if case .second = value { startRepeating() }
+                }
+                .onEnded { _ in stopRepeating() }
+        )
+        .accessibilityLabel(label)
+    }
+
+    private func startRepeating() {
+        guard repeatTask == nil else { return }
+        onHoldChange(true)
+        adjust(step)
+        repeatTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(0.15))
+                if Task.isCancelled { break }
+                adjust(step)
+            }
+        }
+    }
+
+    private func stopRepeating() {
+        guard repeatTask != nil else { return }
+        repeatTask?.cancel()
+        repeatTask = nil
+        onHoldChange(false)
     }
 }

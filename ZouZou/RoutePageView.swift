@@ -109,29 +109,52 @@ struct RoutePageView: View {
         .background(Color.cardBackground, in: .rect(cornerRadius: 16))
     }
 
-    /// 规划中两张占位卡；失败显示一次提示和重试；成功显示卡片和"换一批"（调整状态下不显示）。
+    /// 成功时当前卡片满宽横滑（v25 §3），页点 + 右侧「换一批」；算路中骨架卡也走横滑。
     @ViewBuilder
     private var planContent: some View {
         if let plan = model.plan {
-            ForEach(plan.routes) { route in
-                routeCard(route, plan: plan)
-            }
+            RouteCardPager(
+                routes: plan.routes,
+                selectedID: Binding(
+                    get: { model.selectedRoute?.id },
+                    set: { id in
+                        guard let id, let route = plan.routes.first(where: { $0.id == id }) else { return }
+                        model.selectRoute(route)
+                    }
+                ),
+                isLoop: model.isLoop,
+                isDurationAdjusted: model.isDurationAdjusted,
+                recommendedID: plan.recommendedRouteID,
+                isPlanning: model.isPlanning,
+                reduceMotion: reduceMotion,
+                onSelect: { model.selectRoute($0) }
+            )
             if !model.isDurationAdjusted {
-                Button {
-                    model.changeBatch()
-                } label: {
-                    Label(model.isPlanning ? "正在更换路线" : "换一批", systemImage: "arrow.clockwise")
-                        .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                HStack {
+                    Spacer()
+                    Button {
+                        model.changeBatch()
+                    } label: {
+                        Label(model.isPlanning ? "正在更换路线" : "换一批", systemImage: "arrow.clockwise")
+                            .symbolEffect(.rotate, isActive: model.isPlanning && !reduceMotion)
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .disabled(model.isPlanning)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .disabled(model.isPlanning)
             }
         } else if model.isPlanning {
-            skeletonCard
-            skeletonCard.opacity(0.6)
+            RouteCardPager(
+                routes: [],
+                selectedID: .constant(nil),
+                isLoop: model.isLoop,
+                isDurationAdjusted: false,
+                recommendedID: nil,
+                isPlanning: true,
+                reduceMotion: reduceMotion,
+                onSelect: { _ in }
+            )
             Text("正在找一条正好 \(model.durationMinutes) 分钟的路线…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -319,5 +342,154 @@ struct RoutePageView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
+    }
+}
+
+/// 路线卡片横滑（v25 §3）：TabView 横滑切换候选，页点指示器在下方。
+struct RouteCardPager: View {
+    let routes: [RouteCandidate]
+    /// 当前选中：横滑 / 页点会写回（调用方经 model.selectRoute 落库）。
+    @Binding var selectedID: UUID?
+    let isLoop: Bool
+    let isDurationAdjusted: Bool
+    let recommendedID: UUID?
+    let isPlanning: Bool
+    let reduceMotion: Bool
+    let onSelect: (RouteCandidate) -> Void
+
+    /// 页点在骨架（无路线）时固定显示 2 个。
+    private var pageCount: Int { isPlanning && routes.isEmpty ? 2 : routes.count }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            TabView(selection: $selectedID) {
+                if isPlanning && routes.isEmpty {
+                    skeletonCard.tag(UUID())
+                    skeletonCard.opacity(0.6).tag(UUID())
+                } else {
+                    ForEach(routes) { route in
+                        card(route).tag(route.id)
+                    }
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: cardHeight)
+            .onChange(of: selectedID) { _, id in
+                if let id, let route = routes.first(where: { $0.id == id }) { onSelect(route) }
+            }
+            .animation(.smooth(duration: reduceMotion ? 0.2 : 0.25), value: selectedID)
+
+            HStack(spacing: 6) {
+                ForEach(0..<max(pageCount, 1), id: \.self) { index in
+                    Circle()
+                        .fill(isSelected(index) ? Color.accentColor : Color(.separator))
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityValue(pageText)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "上一条路线") { step(-1) }
+        .accessibilityAction(named: "下一条路线") { step(1) }
+    }
+
+    private func isSelected(_ index: Int) -> Bool {
+        guard pageCount > 0, let id = selectedID else { return index == 0 }
+        let position = routes.firstIndex(where: { $0.id == id }) ?? 0
+        return position == index
+    }
+
+    private var pageText: String {
+        let position = routes.firstIndex(where: { $0.id == selectedID }).map { $0 + 1 } ?? 1
+        return "第 \(position) 张，共 \(max(pageCount, 1)) 张"
+    }
+
+    private func step(_ delta: Int) {
+        guard let current = selectedID ?? routes.first?.id,
+              let index = routes.firstIndex(where: { $0.id == current }) else { return }
+        let next = min(routes.count - 1, max(0, index + delta))
+        guard next != index else { return }
+        selectedID = routes[next].id
+    }
+
+    private var cardHeight: CGFloat { routes.isEmpty && isPlanning ? 100 : 118 }
+
+    @ViewBuilder
+    private func card(_ route: RouteCandidate) -> some View {
+        let tag: String? = isDurationAdjusted ? "直达" : (route.id == recommendedID ? "推荐" : nil)
+        let baseDistance = isLoop
+            ? "\(Formatting.distance(route.distanceMeters)) · 回到起点"
+            : Formatting.distance(route.distanceMeters)
+        let distance = route.repeatedSegmentRatio > RoutePlanner.maximumRepeatedSegmentRatio
+            ? "\(baseDistance) · 有一段折返"
+            : baseDistance
+        HStack(spacing: 12) {
+            RouteThumbnail(coordinates: route.coordinates, isLoop: isLoop, lineWidth: 3)
+                .frame(width: 76, height: 76)
+                .background(Color.thumbnailBackground, in: .rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(Formatting.duration(route.durationSeconds))
+                        .font(.system(size: 26, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                    if let tag {
+                        Text(tag)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.accentSoft, in: .rect(cornerRadius: 8))
+                    }
+                }
+                Text(distance)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ZStack {
+                Circle()
+                    .strokeBorder(selectedID == route.id ? Color.accentColor : Color(.separator), lineWidth: 2)
+                if selectedID == route.id {
+                    Circle().fill(Color.accentColor)
+                    Circle().fill(Color.onAccent).frame(width: 8, height: 8)
+                }
+            }
+            .frame(width: 22, height: 22)
+        }
+        .padding(.vertical, 10)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .background {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.cardBackground)
+                .overlay {
+                    if selectedID == route.id { RoundedRectangle(cornerRadius: 16).fill(Color.accentSoft) }
+                }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(selectedID == route.id ? Color.accentColor : .clear, lineWidth: 2)
+        }
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(tag.map { "\($0)路线，" } ?? "")\(Formatting.duration(route.durationSeconds))，\(distance)")
+        .accessibilityAddTraits(selectedID == route.id ? .isSelected : [])
+    }
+
+    private var skeletonCard: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 12).fill(Color(.tertiarySystemFill)).frame(width: 76, height: 76)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 90, height: 18)
+                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 60, height: 12)
+            }
+            Spacer()
+        }
+        .padding(10)
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+        .accessibilityHidden(true)
     }
 }

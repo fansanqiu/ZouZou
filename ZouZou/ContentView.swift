@@ -76,9 +76,9 @@ struct ContentView: View {
     private var mapSelectedRouteID: UUID? {
         navigation.route?.id ?? model.selectedRoute?.id
     }
-    /// 运动设置里的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。
+    /// 运动设置里的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。拖动时长时不画（v25 §2）。
     private var mapReach: ReachCircle? {
-        guard model.page == .settings, !navigation.isActive, let origin else { return nil }
+        guard model.page == .settings, !navigation.isActive, !model.isAdjustingDuration, let origin else { return nil }
         return ReachCircle(center: origin, radiusMeters: model.reachMeters)
     }
 
@@ -162,6 +162,9 @@ struct ContentView: View {
         .sensoryFeedback(trigger: navigation.state) { old, new in
             (old, new) == (.idle, .navigating) ? .start : nil
         }
+        // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
+        .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
+        .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
         .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
         .sheet(isPresented: $showingConsent) {
@@ -242,8 +245,10 @@ struct ContentView: View {
                 model: model,
                 isWideLayout: isWideLayout,
                 close: closeRoutePage,
-                // 只有「好」能进路线页。
-                confirm: { withAnimation(motion) { model.confirmSettings() } }
+                // 只有「好」能进路线页；定时往返由「好」直接进导航。
+                confirm: confirmSettings,
+                // 拨转盘或按 −/＋ 期间暂停可达圈呼吸（v25 §4）。
+                onAdjustingChange: { model.isAdjustingDuration = $0 }
             )
             .toolbar(.hidden, for: .navigationBar)
         case .picker:
@@ -253,7 +258,9 @@ struct ContentView: View {
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
                 submitSearch: submitSearch,
-                showPrivacy: { showingInfo = true }
+                showPrivacy: { showingInfo = true },
+                quickStart: { withAnimation(motion) { quickStart() } },
+                chooseMode: { mode in withAnimation(motion) { chooseMode(mode) } }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -278,6 +285,7 @@ struct ContentView: View {
     }
 
     /// 同意地图服务之前的面板：只有搜索框和地图上的位置，点任意一处先出同意卡。
+    /// 同意前占位面板：保持 v24 样子，不出快速开始条和模式胶囊。
     private var preConsentPanel: some View {
         VStack(spacing: 0) {
             Capsule()
@@ -290,7 +298,8 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
-                submitSearch: submitSearch
+                submitSearch: submitSearch,
+                showsV25Entries: false
             )
         }
         .frame(height: 360)
@@ -321,11 +330,19 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive {
-                    NavigationCard(navigation: navigation)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.frame(in: .named(Self.mapSpace)).maxY
-                        } action: { navigationCardBottom = $0 }
-                        .transition(slide(from: .top))
+                    if navigation.isTimedTrip {
+                        TimedNavigationCard(navigation: navigation, totalSeconds: activeContext?.targetDurationSeconds ?? 0)
+                            .onGeometryChange(for: CGFloat.self) {
+                                $0.frame(in: .named(Self.mapSpace)).maxY
+                            } action: { navigationCardBottom = $0 }
+                            .transition(slide(from: .top))
+                    } else {
+                        NavigationCard(navigation: navigation)
+                            .onGeometryChange(for: CGFloat.self) {
+                                $0.frame(in: .named(Self.mapSpace)).maxY
+                            } action: { navigationCardBottom = $0 }
+                            .transition(slide(from: .top))
+                    }
                 }
             }
         }
@@ -505,6 +522,60 @@ struct ContentView: View {
         withAnimation(motion) { model.closeRoutePage() }
     }
 
+    /// 运动设置里点「好」：定时往返直接进导航；其余进路线页算路。
+    private func confirmSettings() {
+        if model.isTimedSettings {
+            withAnimation(motion) {
+                model.confirmTimedSettings()
+                startTimedNavigation()
+            }
+        } else {
+            withAnimation(motion) { model.confirmSettings() }
+        }
+    }
+
+    /// 快速开始（v25 §1）：定时往返直接进导航，其余进路线页算路。
+    private func quickStart() {
+        guard model.lastDeparture != nil else { return }
+        model.quickStart()
+        if model.isTimedSettings, model.lastDeparture?.mode == .timedTrip {
+            startTimedNavigation()
+        }
+    }
+
+    /// 选点页模式胶囊：绕圈 / 定时往返不经过选点直接弹设置；去某地只切模式。
+    private func chooseMode(_ mode: PlannerMode) {
+        switch mode {
+        case .destination:
+            model.setMode(mode)
+        case .loop:
+            model.chooseLoopDirectly()
+        case .timedTrip:
+            model.chooseTimedTripDirectly()
+        }
+    }
+
+    /// 定时往返（v25 §6）：无路线页直接进导航。地图不画路线，顶部换计时卡。
+    private func startTimedNavigation() {
+        guard let origin = model.origin, model.isTimedSettings else { return }
+        let minutes = model.durationMinutes
+        let context = NavigationContext(
+            route: RouteCandidate(
+                distanceMeters: 0,
+                durationSeconds: TimeInterval(minutes * 60),
+                coordinates: [origin, origin]
+            ),
+            origin: origin,
+            destination: Place.pin(at: origin, name: "定时往返", subtitle: "不选终点 · 到时间提醒往回走"),
+            activity: model.activity,
+            pace: model.pace,
+            targetDurationSeconds: TimeInterval(minutes * 60),
+            isTimedTrip: true
+        )
+        activeContext = context
+        navigation.start(context: context, currentLocation: origin)
+    }
+
     private func selectRouteOnMap(_ id: UUID) {
         guard !navigation.isActive,
               let route = model.plan?.routes.first(where: { $0.id == id }) else { return }
@@ -529,7 +600,10 @@ struct ContentView: View {
                 travelledMeters: travelled,
                 coordinates: route.coordinates,
                 destinationName: isLoop ? nil : context.destination.name,
-                endedEarly: !arrived
+                endedEarly: !arrived,
+                isTimedTrip: context.isTimedTrip,
+                targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
+                endedAt: .now
             )
         }
         navigation.stop()
