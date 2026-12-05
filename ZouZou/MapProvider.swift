@@ -49,7 +49,7 @@ enum MapProvider: String, CaseIterable, Identifiable {
         #else
         switch self {
         case .amap:
-            PlannerModel(planner: RoutePlanner(routing: AMapRouteService()), placeSearch: AMapPlaceService(), nearbySearch: AMapPlaceService())
+            PlannerModel(planner: RoutePlanner(routing: AMapRouteService()), placeSearch: AMapPlaceService())
         case .personal:
             PlannerModel()
         }

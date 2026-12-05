@@ -140,7 +140,7 @@ enum PlaceCategory: String, Codable, Hashable, Sendable {
 }
 
 extension Place {
-    /// 大头针所在位置的标识：附近地点的第一项总是它。
+    /// 大头针所在位置的标识：选点页大头针行用它。
     static let pinID = "pin"
     /// 反向地理编码取不到名称时，大头针所在位置的名称。
     static let unnamedPinName = "地图上的位置"
@@ -176,16 +176,6 @@ extension Place {
     static func pin(at coordinate: Coordinate, name: String = unnamedPinName, subtitle: String = "") -> Place {
         Place(id: pinID, name: name, subtitle: subtitle, coordinate: coordinate)
     }
-
-    /// 同意地图服务之前，附近列表里唯一的一项的副标题。
-    static let preConsentPinSubtitle = "从这里出发跑一圈"
-
-    /// 同意地图服务之前的唯一一项：「大头针这里」，绕圈。同意并拿到位置后换成当前位置的绕圈。
-    static func preConsentPin(at coordinate: Coordinate) -> Place {
-        pin(at: coordinate, name: pinName, subtitle: preConsentPinSubtitle)
-    }
-
-    var isPreConsentPin: Bool { isPin && subtitle == Self.preConsentPinSubtitle }
 
     /// 是否为大头针所在位置。
     var isPin: Bool { id == Self.pinID }
