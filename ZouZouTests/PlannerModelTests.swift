@@ -323,38 +323,49 @@ struct PlannerModelTests {
         #expect(model.pace == Pace(activity: .running, value: 6))
     }
 
-    @Test func firstLaunchDefaultsToThirtyMinutesFromSeventeenOptions() {
-        let model = makeBareModel(preferences: isolatedPreferences())
-
-        #expect(model.durationMinutes == 30)
-        #expect(TargetDuration.options == Array(stride(from: 10, through: 90, by: 5)))
-        #expect(model.durationOptions.count == 17)
+    @Test func firstLaunchDefaultsToThirtyMinutes() {
+        #expect(makeBareModel(preferences: isolatedPreferences()).durationMinutes == 30)
     }
 
-    @Test func restoresChosenDurationAfterRelaunch() {
+    @Test func restoresExactChosenDurationAfterRelaunch() {
         let preferences = isolatedPreferences()
-        makeBareModel(preferences: preferences).chooseDuration(85)
-
-        let relaunched = makeBareModel(preferences: preferences)
-
-        #expect(relaunched.durationMinutes == 85)
+        makeBareModel(preferences: preferences).chooseDuration(37)
+        #expect(makeBareModel(preferences: preferences).durationMinutes == 37)
     }
 
-    @Test(arguments: [(241, 90), (105, 90), (5, 10), (72, 70), (73, 75)])
-    func rememberedDurationIsSanitizedToOptions(stored: Int, expected: Int) {
+    @Test(arguments: [(241, 240), (105, 105), (5, 10), (72, 72), (73, 73)])
+    func rememberedDurationIsClampedWithoutRounding(stored: Int, expected: Int) {
         let preferences = isolatedPreferences()
         preferences.set(stored, forKey: "duration")
-
         #expect(makeBareModel(preferences: preferences).durationMinutes == expected)
     }
 
-    @Test func durationOutsideOptionsCannotBeChosen() {
+    @Test func durationOutsideRangeCannotBeChosen() {
         let model = makeBareModel(preferences: isolatedPreferences())
-
-        model.chooseDuration(72)
-        model.chooseDuration(120)
-
+        model.chooseDuration(9)
+        model.chooseDuration(241)
         #expect(model.durationMinutes == 30)
+        model.chooseDuration(240)
+        #expect(model.durationMinutes == 240)
+    }
+
+    @Test func nonuniformDialScaleMapsFixedStopsAndSnapsTiesUp() {
+        #expect(DurationDialScale.stops == [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
+                                            70, 80, 90, 100, 110, 120, 135, 150, 165, 180, 210, 240])
+        #expect(DurationDialScale.angle(for: 60) == 360)
+        #expect(DurationDialScale.angle(for: 120) == 455)
+        for minutes in 10...240 {
+            #expect(abs(DurationDialScale.minutes(at: DurationDialScale.angle(for: Double(minutes))) - Double(minutes)) < 1e-9)
+        }
+        #expect(DurationDialScale.nearest(to: 37) == 35)
+        #expect(DurationDialScale.nearest(to: 37.5) == 40)
+        #expect(DurationDialScale.nearest(to: 127.5) == 135)
+    }
+
+    @Test(arguments: [("３７", 37), ("", 61), ("3", 10), ("000", 10), ("00037", 37),
+                      ("241", 240), ("99999999999999999999999999999", 240)])
+    func numericDurationInputClampsAndPreservesExactMinutes(input: String, expected: Int) {
+        #expect(DurationDialScale.commit(input, previous: 61) == expected)
     }
 
     @Test func changingDurationClearsBatch() async {
@@ -402,7 +413,6 @@ struct PlannerModelTests {
 
         #expect(model.durationFloor == 10)
         #expect(model.durationMinutes == 10)
-        #expect(model.durationOptions.first == 10)
         #expect(model.durationAdjustmentNotice == nil)
     }
 
@@ -702,13 +712,11 @@ struct PlannerModelTests {
         #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
     }
 
-    @Test func wheelListsAllOptionsAndManualChoiceWritesBack() async {
+    @Test func manualDurationChoiceWritesBackWithoutChangingRoutingFloor() async {
         // 直达 5.1 公里 = 30.6 分钟，下限 35。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         await model.planning?.value
-        #expect(model.durationOptions.first == 10)
-        #expect(model.durationOptions.last == 90)
         #expect(model.durationMinutes == 35)
         #expect(model.preferences.integer(forKey: "duration") == 20)
 

@@ -5,7 +5,7 @@ struct ContentView: View {
     let changeProvider: (MapProvider) -> Void
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
-    /// 运动设置的面板高度：地图露出上半屏，能看到浅绿圈。
+    /// 运动设置的常规面板高度。
     private static let settingsDetent = PresentationDetent.fraction(0.70)
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
@@ -39,8 +39,7 @@ struct ContentView: View {
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
     @State private var isFollowingUser = true
-    /// 浅绿圈顶端在地图上的位置：「30 分钟能跑到」标签贴在这里。
-    @State private var reachTop: CGPoint?
+    @State private var durationPreEditDetent: PresentationDetent?
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
     @State private var recenterRequest = 0
@@ -77,12 +76,6 @@ struct ContentView: View {
     private var mapSelectedRouteID: UUID? {
         navigation.route?.id ?? model.selectedRoute?.id
     }
-    /// 运动设置里的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。拖动时长时不画（v25 §2）。
-    private var mapReach: ReachCircle? {
-        guard model.page == .settings, !navigation.isActive, !model.isAdjustingDuration, let origin else { return nil }
-        return ReachCircle(center: origin, radiusMeters: model.reachMeters)
-    }
-
     private var isPlannerSheetPresented: Bool {
         hasConsent && !isWideLayout && !navigation.isActive && summary == nil
     }
@@ -133,6 +126,7 @@ struct ContentView: View {
             centerTarget = origin
         }
         .onChange(of: model.page) { _, page in
+            durationPreEditDetent = nil
             switch page {
             case .settings:
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
@@ -144,9 +138,11 @@ struct ContentView: View {
         }
         .onChange(of: sheetDetent) { old, new in
             // 在运动设置里把面板往下拖 = 回到选点页重选（并取消选中）。
-            guard model.page == .settings else { return }
-            let settings = settingsNeedsLargeDetent ? PresentationDetent.large : Self.settingsDetent
-            guard old == settings, new != settings, new != .large else { return }
+            guard model.page == .settings, durationPreEditDetent == nil else { return }
+            // Returning from the keyboard's .large detent to the normal settings
+            // height is not a dismissal, even if the map briefly resized.
+            guard old == Self.settingsDetent || old == .large,
+                  new == .medium || new == Self.peekDetent else { return }
             closeRoutePage()
         }
         // 同意状态同步到模型后，用保留的搜索词重新执行。
@@ -263,8 +259,7 @@ struct ContentView: View {
                 close: closeRoutePage,
                 // 只有「好」能进路线页；定时往返由「好」直接进导航。
                 confirm: confirmSettings,
-                // 拨转盘或按 −/＋ 期间暂停可达圈呼吸（v25 §4）。
-                onAdjustingChange: { model.isAdjustingDuration = $0 }
+                onDurationEditingChange: durationEditingChanged
             )
             .toolbar(.hidden, for: .navigationBar)
         case .picker:
@@ -281,6 +276,18 @@ struct ContentView: View {
                 showsV25Entries: hasConsent
             )
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private func durationEditingChanged(_ editing: Bool) {
+        guard model.page == .settings, !isWideLayout else { return }
+        if editing {
+            guard durationPreEditDetent == nil else { return }
+            durationPreEditDetent = sheetDetent
+            sheetDetent = .large
+        } else if let previous = durationPreEditDetent {
+            durationPreEditDetent = nil
+            sheetDetent = previous
         }
     }
 
@@ -400,22 +407,6 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             }
         }
-        .overlay(alignment: .topLeading) {
-            // 运动设置：圈顶一句"30 分钟能跑到"，贴在浅绿圈顶端。
-            if model.page == .settings, !navigation.isActive, let reachTop {
-                Text("\(model.rememberedDuration) 分钟能\(model.activity == .running ? "跑" : "骑")到")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                    .fixedSize()
-                    .position(x: reachTop.x, y: max(24, reachTop.y))
-                    .animation(.easeOut(duration: 0.18), value: reachTop)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
-        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
             mapHeight = $0
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
@@ -433,8 +424,8 @@ struct ContentView: View {
             #else
             AMapRouteMapView(
                 routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
-                origin: mapOrigin, destination: mapDestination, reach: mapReach,
-                showsUserLocation: hasConsent, onReachTopChange: { reachTop = $0 },
+                origin: mapOrigin, destination: mapDestination,
+                showsUserLocation: hasConsent,
                 showsCenterPin: isPickingDestination, centerTarget: centerTarget,
                 followsUser: navigation.isActive, recenterRequest: recenterRequest,
                 obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
@@ -449,9 +440,7 @@ struct ContentView: View {
                 selectedRouteID: mapSelectedRouteID,
                 origin: mapOrigin,
                 destination: mapDestination,
-                reach: mapReach,
                 showsUserLocation: hasConsent,
-                onReachTopChange: { reachTop = $0 },
                 showsCenterPin: isPickingDestination,
                 centerTarget: centerTarget,
                 followsUser: navigation.isActive,

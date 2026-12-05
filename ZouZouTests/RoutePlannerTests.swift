@@ -1276,21 +1276,20 @@ private func startTimedTrip(
 
 @MainActor
 @Test func timedTripRemindsAtHalfDurationOnce() {
-    let (controller, startedAt, origin) = startTimedTrip(durationSeconds: 600)
+    let (controller, startedAt, _) = startTimedTrip(durationSeconds: 37 * 60)
     // 出门走到约 220 米：既出门了也没到半程。
     let out = Coordinate(latitude: 0.002, longitude: 0)
-    controller.update(location: out, now: startedAt.addingTimeInterval(299))
+    controller.update(location: out, now: startedAt.addingTimeInterval(1_109))
     #expect(!controller.hasRemindedReturn)
     #expect(controller.lastSpokenText != "该往回走了")
     // 半程：提醒一次。
-    controller.update(location: out, now: startedAt.addingTimeInterval(301))
+    controller.update(location: out, now: startedAt.addingTimeInterval(1_110))
     #expect(controller.hasRemindedReturn)
     #expect(controller.isReminderActive)
     #expect(controller.lastSpokenText == "该往回走了")
     // 再更新：不重复提醒。
-    controller.update(location: out, now: startedAt.addingTimeInterval(400))
+    controller.update(location: out, now: startedAt.addingTimeInterval(1_200))
     #expect(controller.lastSpokenText == "该往回走了")
-    _ = origin
 }
 
 @MainActor
