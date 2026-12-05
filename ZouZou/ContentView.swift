@@ -111,9 +111,13 @@ struct ContentView: View {
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
-        // 打开就是地图：同意过才请求定位，没同意时等用户在同意卡上确认。
+        // 打开就是地图：同意过才请求定位；首次启动就弹地图服务说明卡（用户拍板）。
         .task {
-            if hasConsent { location.request() }
+            if hasConsent {
+                location.request()
+            } else {
+                showingConsent = true
+            }
         }
         .onChange(of: hasConsent, initial: true) { _, consent in
             model.isMapServiceAllowed = consent
@@ -193,7 +197,13 @@ struct ContentView: View {
     /// iPhone portrait: the map fills the screen. Before consent the picker sits on the map and
     /// tapping anything asks for consent; afterwards the planner floats over it in a resizable sheet.
     private var compactLayout: some View {
-        mapLayer
+        Group {
+            if hasConsent {
+                mapLayer
+            } else {
+                noMapBackground
+            }
+        }
             .overlay(alignment: .bottom) {
                 if !hasConsent { preConsentPanel }
             }
@@ -211,8 +221,13 @@ struct ContentView: View {
     /// Landscape and wide windows: map and form side by side.
     private var wideLayout: some View {
         HStack(spacing: 0) {
-            mapLayer
-                .frame(minWidth: 360, maxWidth: .infinity)
+            if hasConsent {
+                mapLayer
+                    .frame(minWidth: 360, maxWidth: .infinity)
+            } else {
+                noMapBackground
+                    .frame(minWidth: 360, maxWidth: .infinity)
+            }
 
             if !navigation.isActive, summary == nil {
                 // 侧栏有自己的导航栈，选点、运动设置、路线依次切换。
@@ -299,6 +314,7 @@ struct ContentView: View {
                 isWideLayout: false,
                 choose: chooseDestination,
                 submitSearch: submitSearch,
+                showPrivacy: { showingInfo = true },
                 showsV25Entries: false
             )
         }
@@ -308,6 +324,12 @@ struct ContentView: View {
         .clipShape(.rect(cornerRadius: 28))
         .ignoresSafeArea(edges: .bottom)
         .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
+    }
+
+    /// 未同意地图服务时的背景：无地图，纯面板色（原型 v6「选点 · 未开启地图」）。
+    private var noMapBackground: some View {
+        Color.panelBackground
+            .ignoresSafeArea(edges: isWideLayout ? [] : .all)
     }
 
     // MARK: - Map
@@ -463,7 +485,7 @@ struct ContentView: View {
         location.request()
     }
 
-    /// 暂不：收起同意卡，回到选点页（地图和搜索都不工作）。
+    /// 暂不：收起同意卡，进入无地图态（地图隐藏、大头针行灰态引导）。
     private func decline() {
         showingConsent = false
         pendingPlace = nil

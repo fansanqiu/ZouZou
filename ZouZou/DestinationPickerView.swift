@@ -223,10 +223,33 @@ struct DestinationPickerView: View {
     }
 
     /// 大头针行（原型 v5）：独立一行，不在「附近」分组下；图标墨绿。地图移动时显示"正在定位…"。
+    /// 未同意地图服务（原型 v6）：灰态「未开启地图」一行，点它引导去系统设置。
     @ViewBuilder
     private var pinSection: some View {
         Section {
-            if model.isLocatingPin {
+            if !model.isMapServiceAllowed {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    HStack(spacing: 12) {
+                        PlaceIcon.pinDisabled
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("未开启地图")
+                                .foregroundStyle(.secondary)
+                            Text("地图服务说明可重新查看")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("未开启地图")
+                .accessibilityHint("查看地图服务说明")
+            } else if model.isLocatingPin {
                 HStack(spacing: 12) {
                     PlaceIcon.pin
                     Text("正在定位…")
@@ -321,6 +344,7 @@ private struct PlaceIcon: View {
     let color: Color
 
     static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
+    static let pinDisabled = PlaceIcon(symbol: "mappin", color: .gray)
     static let loop = PlaceIcon(symbol: "arrow.triangle.2.circlepath", color: .accentColor)
 
     init(symbol: String, color: Color) {
