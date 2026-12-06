@@ -253,6 +253,14 @@ struct RouteMapView: UIViewRepresentable {
         private var recenterToken = 0
         private var recenterRequestID: UUID?
         private weak var installedMap: LayoutMap?
+        private var tweenLink: CADisplayLink?
+        private var tweenStart: CFTimeInterval = 0
+        private var tweenDuration: TimeInterval = 0
+        private var tweenFrom: MKMapCamera?
+        private var tweenTo: MKMapCamera?
+        private var tweenCurve: CameraCurve = .easeInOut
+        private var tweenToken = 0
+        private var tweenCompletion: (() -> Void)?
         private var following = false
         private var pinLifted = false
         private var gestureMove = false
@@ -298,6 +306,7 @@ struct RouteMapView: UIViewRepresentable {
             layoutTask?.cancel()
             idleTask?.cancel()
             plannerCommandTask?.cancel()
+            endTween()
             recenterToken += 1
             recenterStage = .idle
             recenterRequestID = nil
@@ -536,30 +545,85 @@ struct RouteMapView: UIViewRepresentable {
             func zoom() {
                 guard plan.zoomScale < 1 else { finishRecenter(requestID: requestID, token: token, on: map); return }
                 recenterStage = .zooming
-                let camera = map.camera
+                let base = map.camera.copy() as! MKMapCamera
+                let camera = base.copy() as! MKMapCamera
                 camera.centerCoordinate = plan.finalCenter
                 camera.centerCoordinateDistance *= plan.zoomScale
-                animateCamera(camera, duration: plan.zoomDuration, curve: .curveEaseOut, token: token, on: map) { [weak self, weak map] in
+                animateCamera(from: base, to: camera, duration: plan.zoomDuration, curve: .easeOut, token: token, on: map) { [weak self, weak map] in
                     guard let self, let map else { return }
                     self.finishRecenter(requestID: requestID, token: token, on: map)
                 }
             }
             guard let panCenter = plan.panCenter else { zoom(); return }
             recenterStage = .panning
-            let camera = map.camera
+            let base = map.camera.copy() as! MKMapCamera
+            let camera = base.copy() as! MKMapCamera
             camera.centerCoordinate = panCenter
-            animateCamera(camera, duration: plan.panDuration, curve: .curveEaseInOut, token: token, on: map) { zoom() }
+            animateCamera(from: base, to: camera, duration: plan.panDuration, curve: .easeInOut, token: token, on: map) { zoom() }
         }
 
-        private func animateCamera(_ camera: MKMapCamera, duration: TimeInterval, curve: UIView.AnimationOptions,
-                                   token: Int, on map: LayoutMap, then next: @escaping () -> Void) {
-            UIView.animate(withDuration: duration, delay: 0, options: [curve, .allowUserInteraction, .beginFromCurrentState]) {
-                map.camera = camera
-            } completion: { [weak self] _ in
-                // A user gesture, a cancel or a newer request voids this; the stale callback starts nothing.
-                guard let self, self.recenterToken == token, self.recenterStage != .idle else { return }
-                next()
+        private enum CameraCurve {
+            case easeInOut, easeOut
+
+            func value(_ t: Double) -> Double {
+                let t = min(1, max(0, t))
+                switch self {
+                case .easeInOut: return t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+                case .easeOut: return 1 - pow(1 - t, 3)
+                }
             }
+        }
+
+        /// MapKit has no camera animation with a chosen duration, so each segment is stepped by hand:
+        /// one camera write per frame, which also makes a user gesture stop exactly where the map is.
+        private func animateCamera(from base: MKMapCamera, to camera: MKMapCamera, duration: TimeInterval, curve: CameraCurve,
+                                   token: Int, on map: LayoutMap, then next: @escaping () -> Void) {
+            endTween()
+            guard duration > 0 else { map.setCamera(camera, animated: false); next(); return }
+            tweenFrom = base
+            tweenTo = camera
+            tweenDuration = duration
+            tweenCurve = curve
+            tweenStart = CACurrentMediaTime()
+            tweenToken = token
+            tweenCompletion = next
+            let link = CADisplayLink(target: self, selector: #selector(stepTween))
+            link.add(to: .main, forMode: .common)
+            tweenLink = link
+        }
+
+        @objc private func stepTween() {
+            guard let map = installedMap, let from = tweenFrom, let to = tweenTo else { endTween(); return }
+            let raw = tweenDuration > 0 ? (CACurrentMediaTime() - tweenStart) / tweenDuration : 1
+            applyTween(from: from, to: to, progress: tweenCurve.value(raw), on: map)
+            guard raw >= 1, recenterToken == tweenToken else { return }
+            let completion = tweenCompletion
+            endTween()
+            completion?()
+        }
+
+        private func applyTween(from: MKMapCamera, to: MKMapCamera, progress: Double, on map: LayoutMap) {
+            let camera = map.camera.copy() as! MKMapCamera
+            let start = MKMapPoint(from.centerCoordinate), end = MKMapPoint(to.centerCoordinate)
+            let world = MKMapRect.world.width
+            var dx = end.x - start.x
+            if dx > world / 2 { dx -= world } else if dx < -world / 2 { dx += world }
+            var x = (start.x + dx * progress).truncatingRemainder(dividingBy: world)
+            if x < 0 { x += world }
+            let y = start.y + (end.y - start.y) * progress
+            camera.centerCoordinate = MKMapPoint(x: x, y: y).coordinate
+            // Distance grows geometrically, so the zoom reads as even rather than slow then sudden.
+            let ratio = to.centerCoordinateDistance / from.centerCoordinateDistance
+            camera.centerCoordinateDistance = from.centerCoordinateDistance * pow(ratio, progress)
+            map.setCamera(camera, animated: false)
+        }
+
+        private func endTween() {
+            tweenLink?.invalidate()
+            tweenLink = nil
+            tweenFrom = nil
+            tweenTo = nil
+            tweenCompletion = nil
         }
 
         private func finishRecenter(requestID: UUID, token: Int, on map: LayoutMap) {
@@ -577,7 +641,7 @@ struct RouteMapView: UIViewRepresentable {
             recenterToken += 1
             recenterStage = .idle
             recenterRequestID = nil
-            UIView.performWithoutAnimation { map.setCamera(map.camera, animated: false) }
+            endTween()
         }
 
         private let observedCameraGestures = NSHashTable<UIGestureRecognizer>.weakObjects()
