@@ -110,60 +110,149 @@ struct PlannerMapViewportTests {
 
 @MainActor
 struct PlannerLocationRequestTests {
-    private let now = Date(timeIntervalSince1970: 100)
+    private let tap = Date(timeIntervalSince1970: 100)
+    private let precise = PlannerLocationAccess(authorization: .authorizedWhenInUse, accuracy: .fullAccuracy)
 
-    private func fix(age: Double = 0, horizontalAccuracy: Double = 20,
-                     accuracy: CLAccuracyAuthorization = .fullAccuracy, latitude: Double = 31) -> PlannerLocationFix {
-        let location = CLLocation(coordinate: .init(latitude: latitude, longitude: 121), altitude: 0,
-                                  horizontalAccuracy: horizontalAccuracy, verticalAccuracy: -1,
-                                  timestamp: now.addingTimeInterval(-age))
-        return PlannerLocationFix(location, authorization: .authorizedWhenInUse, accuracy: accuracy)
+    private func fix(at timestamp: Date, horizontalAccuracy: Double = 20,
+                     nativeLatitude: Double = 31, reportedLatitude: Double = 31) -> PlannerLocationFix? {
+        let location = CLLocation(coordinate: .init(latitude: reportedLatitude, longitude: 121), altitude: 0,
+                                  horizontalAccuracy: horizontalAccuracy, verticalAccuracy: -1, timestamp: timestamp)
+        return PlannerLocationFix(coordinate: .init(latitude: nativeLatitude, longitude: 121), location: location)
     }
 
-    @Test func freshnessRejectsStaleFutureInvalidOrMismatchedFixes() {
-        func usable(_ fix: PlannerLocationFix, contextAge: Double = 60,
-                    authorization: CLAuthorizationStatus = .authorizedWhenInUse,
-                    accuracy: CLAccuracyAuthorization = .fullAccuracy) -> Bool {
-            fix.isUsable(at: now, since: now.addingTimeInterval(-contextAge), authorization: authorization, accuracy: accuracy)
-        }
-        #expect(usable(fix(age: 15)))
-        #expect(!usable(fix(age: 15.001)))
-        #expect(!usable(fix(age: -1)))
-        #expect(!usable(fix(age: 5), contextAge: 3))
-        #expect(!usable(fix(horizontalAccuracy: -1)))
-        #expect(!usable(fix(horizontalAccuracy: .infinity)))
-        #expect(!usable(fix(latitude: 95)))
-        #expect(!usable(fix(), authorization: .authorizedAlways))
-        #expect(!usable(fix(), authorization: .denied))
-        #expect(!usable(fix(), accuracy: .reducedAccuracy))
-        #expect(usable(fix(horizontalAccuracy: 5_000, accuracy: .reducedAccuracy), accuracy: .reducedAccuracy))
-    }
-
-    @Test func cancellationAndDedupRejectLateResults() throws {
+    private func refreshing() throws -> (PlannerLocationRequest, UUID) {
         var request = PlannerLocationRequest()
-        let firstResult = request.begin()
-        let first = try #require(firstResult)
-        let duplicate = request.begin()
-        let premature = request.advance(first, to: .ready(fix()))
-        let awaiting = request.advance(first, to: .awaitingAuthorization)
-        let refreshing = request.advance(first, to: .refreshing)
-        #expect(duplicate == nil)
-        #expect(!premature)
+        let started = request.begin(at: tap, access: precise)
+        let id = try #require(started)
+        let awaiting = request.advance(id, to: .awaitingAuthorization)
         #expect(awaiting)
-        #expect(refreshing)
-        request.cancel()
+        let refreshStarted = request.startRefreshing(id, access: precise, at: tap + 1)
+        #expect(refreshStarted)
+        return (request, id)
+    }
 
-        let secondResult = request.begin()
-        let second = try #require(secondResult)
-        #expect(second != first)
-        request.advance(second, to: .awaitingAuthorization)
-        let late = request.advance(first, to: .ready(fix()))
-        let current = request.advance(second, to: .ready(fix()))
-        let repeated = request.advance(second, to: .ready(fix()))
-        #expect(!late)
-        #expect(current)
-        #expect(!repeated)
+    @Test func stillPositionUsesRecentDisplayedFixAndConsumesOneCommand() throws {
+        var (request, id) = try refreshing()
+        let still = try #require(fix(at: tap - 2, horizontalAccuracy: 50, nativeLatitude: 31.002))
+        #expect(still.coordinate.latitude == 31.002) // Keep the native annotation, not the reported coordinate.
+        let applied = request.claim(id, fix: still, access: precise, at: tap + 1)
+        let duplicate = request.claim(id, fix: still, access: precise, at: tap + 1)
+        #expect(applied)
+        #expect(!duplicate)
+    }
+
+    @Test func aDeliveryArrivingDuringTheServicesCheckIsUsedInstead() throws {
+        var (request, id) = try refreshing()
+        let still = try #require(fix(at: tap - 3, nativeLatitude: 31))
+        let fresh = try #require(fix(at: tap + 0.5, horizontalAccuracy: 100, nativeLatitude: 32))
+        // The map holds a pre-tap snapshot back for a moment; the delivery that lands in that
+        // window wins, and the older snapshot can no longer move the camera.
+        let tookFresh = request.claim(id, fix: fresh, access: precise, at: tap + 1)
+        let tookStill = request.claim(id, fix: still, access: precise, at: tap + 1)
+        #expect(tookFresh)
+        #expect(!tookStill)
+        #expect(fresh.coordinate.latitude == 32)
+    }
+
+    @Test func preTapSnapshotIsTheCurrentPositionUntilANewerOneArrives() throws {
+        #expect(PlannerLocationRequest.isPreTap(try #require(fix(at: tap - 0.001)), tappedAt: tap))
+        #expect(!PlannerLocationRequest.isPreTap(try #require(fix(at: tap)), tappedAt: tap))
+        #expect(!PlannerLocationRequest.isPreTap(try #require(fix(at: tap + 1)), tappedAt: tap))
+        #expect(PlannerLocationRequest.stillHeadStart > 0)
+    }
+
+    @Test func rejectsFutureOldInvalidAndInaccurateFixes() throws {
+        var (request, id) = try refreshing()
+        let now = tap + 16
+        #expect(fix(at: now, nativeLatitude: 95) == nil)
+        #expect(fix(at: now, reportedLatitude: 95) == nil)
+        for fix in [fix(at: now + 1), fix(at: tap + 0.999), fix(at: now, horizontalAccuracy: -1),
+                    fix(at: now, horizontalAccuracy: .infinity), fix(at: now, horizontalAccuracy: .nan),
+                    fix(at: now, horizontalAccuracy: 100.001)] {
+            let snapshot = try #require(fix)
+            let accepted = request.claim(id, fix: snapshot, access: precise, at: now)
+            #expect(!accepted)
+        }
+        let weakPreTap = try #require(fix(at: tap - 1, horizontalAccuracy: 100.001))
+        let accepted = request.claim(id, fix: weakPreTap, access: precise, at: tap + 1)
+        #expect(!accepted)
+    }
+
+    @Test func firstGrantAndPrecisionUpgradeRequireNewNativeFixes() throws {
+        for (authorization, accuracy) in [(CLAuthorizationStatus.notDetermined, CLAccuracyAuthorization.fullAccuracy),
+                                           (.authorizedWhenInUse, .reducedAccuracy)] {
+            var access = PlannerLocationAccess(authorization: authorization, accuracy: accuracy)
+            var request = PlannerLocationRequest()
+            let started = request.begin(at: tap, access: access)
+            let id = try #require(started)
+            let awaiting = request.advance(id, to: .awaitingAuthorization)
+            #expect(awaiting)
+            let prematurelyStarted = request.startRefreshing(id, access: access, at: tap + 1)
+            #expect(!prematurelyStarted)
+            if accuracy == .reducedAccuracy {
+                let prompting = request.advance(id, to: .awaitingPreciseAuthorization)
+                #expect(prompting)
+            }
+            access.update(authorization: .authorizedWhenInUse, accuracy: .fullAccuracy, at: tap + 1)
+            if accuracy == .reducedAccuracy {
+                let whilePrompting = request.startRefreshing(id, access: access, at: tap + 1)
+                let stalePermission = request.advance(UUID(), to: .preciseAuthorizationResolved)
+                let resolved = request.advance(id, to: .preciseAuthorizationResolved)
+                #expect(!whilePrompting)
+                #expect(!stalePermission)
+                #expect(resolved)
+            }
+            let refreshStarted = request.startRefreshing(id, access: access, at: tap + 1)
+            #expect(refreshStarted)
+            let old = try #require(fix(at: tap + 0.9))
+            let fresh = try #require(fix(at: tap + 1.5))
+            let tookOld = request.claim(id, fix: old, access: access, at: tap + 2)
+            let tookFresh = request.claim(id, fix: fresh, access: access, at: tap + 2)
+            #expect(!tookOld)
+            #expect(tookFresh)
+
+            request.cancel()
+            let restarted = request.begin(at: tap + 2, access: access)
+            let retryID = try #require(restarted)
+            let retryAwaiting = request.advance(retryID, to: .awaitingAuthorization)
+            #expect(retryAwaiting)
+            let retryRefreshing = request.startRefreshing(retryID, access: access, at: tap + 2)
+            #expect(retryRefreshing)
+            let retryTookOld = request.claim(retryID, fix: old, access: access, at: tap + 2)
+            let retryTookFresh = request.claim(retryID, fix: fresh, access: access, at: tap + 2)
+            #expect(!retryTookOld)
+            #expect(retryTookFresh)
+        }
+    }
+
+    @Test func precisionLossWhileRefreshingRejectsEvenAnAccurateLookingFix() throws {
+        var (request, id) = try refreshing()
+        var access = precise
+        access.update(authorization: .authorizedWhenInUse, accuracy: .reducedAccuracy, at: tap + 2)
+        let native = try #require(fix(at: tap + 2))
+        let applied = request.claim(id, fix: native, access: access, at: tap + 2)
+        #expect(!applied)
+    }
+
+    @Test func cancellationAndImmediateRetryRejectOldWorkWithoutConsumingNewCommand() throws {
+        var (request, first) = try refreshing()
+        let duplicate = request.begin(at: tap + 1, access: precise)
+        #expect(duplicate == nil)
         request.cancel()
-        #expect(request.phase == nil)
+        let native = try #require(fix(at: tap + 1))
+        let afterCancel = request.claim(first, fix: native, access: precise, at: tap + 2)
+        #expect(!afterCancel)
+
+        let started = request.begin(at: tap + 2, access: precise)
+        let second = try #require(started)
+        #expect(first != second)
+        let retryAwaiting = request.advance(second, to: .awaitingAuthorization)
+        #expect(retryAwaiting)
+        let retryRefreshing = request.startRefreshing(second, access: precise, at: tap + 2)
+        #expect(retryRefreshing)
+        let staleCommand = request.claim(first, fix: native, access: precise, at: tap + 2)
+        let retryCommand = request.claim(second, fix: native, access: precise, at: tap + 2)
+        #expect(!staleCommand)
+        #expect(retryCommand)
     }
 }

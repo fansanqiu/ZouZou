@@ -11,6 +11,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     private(set) var authorizationStatus: CLAuthorizationStatus
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
     private(set) var errorMessage: String?
+    @ObservationIgnored private var plannerAccess: PlannerLocationAccess
 
     /// 定位状态：未决定、已拒绝、受限、模糊位置、精确位置。
     var state: LocationState {
@@ -25,6 +26,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     override init() {
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
+        plannerAccess = PlannerLocationAccess(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -33,40 +35,36 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     private var updatesAllowed = false
-    private var plannerCacheSince: Date?
-    private var plannerFix: PlannerLocationFix?
-
-    /// Invalidate the planner cache across foreground and consent boundaries, without
-    /// changing the business location stream (including while navigating).
-    func setPlannerCacheActive(_ active: Bool) {
-        if active {
-            if plannerCacheSince == nil { plannerCacheSince = .now }
-        } else {
-            plannerCacheSince = nil
-            plannerFix = nil
-        }
+    // The prompt completion can precede our delegate update. Remember when access changed
+    // so even another tap cannot use an approximate fix still held by MapKit.
+    func currentPlannerAccess(at now: Date = .now) -> PlannerLocationAccess {
+        plannerAccess.update(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization, at: now)
+        return plannerAccess
     }
+
+    var plannerAccuracyAuthorization: CLAccuracyAuthorization { manager.accuracyAuthorization }
+    var plannerUpdatesAllowed: Bool { updatesAllowed }
 
     func requestPlannerAuthorization() {
         guard updatesAllowed, manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
     }
 
-    func isCurrentPlannerFix(_ fix: PlannerLocationFix) -> Bool {
-        guard updatesAllowed, let plannerCacheSince else { return false }
-        return fix.isUsable(at: .now, since: plannerCacheSince,
-                            authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
-    }
-
-    func cachedPlannerFix() -> PlannerLocationFix? {
-        guard let plannerFix, isCurrentPlannerFix(plannerFix) else { return nil }
-        return plannerFix
+    func requestPlannerPreciseAuthorization(completion: @escaping @MainActor () -> Void) {
+        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+              manager.accuracyAuthorization == .reducedAccuracy else {
+            completion()
+            return
+        }
+        manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "PlannerRecenter") { _ in
+            // A nil error only means the user answered; it does not imply they granted access.
+            Task { @MainActor in completion() }
+        }
     }
 
     /// System authorization and the app's Apple Maps consent are independent gates.
     func setUpdatesAllowed(_ allowed: Bool) {
         updatesAllowed = allowed
-        if !allowed { setPlannerCacheActive(false) }
         refreshUpdates()
     }
 
@@ -88,9 +86,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if authorizationStatus != manager.authorizationStatus || accuracyAuthorization != manager.accuracyAuthorization {
-            plannerFix = nil
-        }
+        _ = currentPlannerAccess()
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         refreshUpdates()
@@ -100,10 +96,6 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
               let value = locations.last else { return }
         coordinate = Coordinate(latitude: value.coordinate.latitude, longitude: value.coordinate.longitude)
-        let fix = PlannerLocationFix(value, authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
-        if isCurrentPlannerFix(fix), plannerFix.map({ $0.timestamp <= fix.timestamp }) ?? true {
-            plannerFix = fix
-        }
         errorMessage = nil
     }
 
@@ -113,122 +105,110 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 }
 
-/// Location for a camera action only. Never fed back into the planner's business stream.
-struct PlannerLocationFix: Equatable {
-    let coordinate: Coordinate
-    let timestamp: Date
-    let horizontalAccuracy: CLLocationAccuracy
-    let authorization: CLAuthorizationStatus
-    let accuracy: CLAccuracyAuthorization
+struct PlannerLocationAccess: Equatable {
+    private(set) var authorization: CLAuthorizationStatus
+    private(set) var accuracy: CLAccuracyAuthorization
+    private(set) var changedAt: Date?
 
-    init(_ location: CLLocation, authorization: CLAuthorizationStatus, accuracy: CLAccuracyAuthorization) {
-        coordinate = Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
-        timestamp = location.timestamp
-        horizontalAccuracy = location.horizontalAccuracy
+    init(authorization: CLAuthorizationStatus, accuracy: CLAccuracyAuthorization) {
         self.authorization = authorization
         self.accuracy = accuracy
     }
 
-    func isUsable(at now: Date, since: Date, authorization: CLAuthorizationStatus, accuracy: CLAccuracyAuthorization) -> Bool {
-        let age = now.timeIntervalSince(timestamp)
-        return (0...15).contains(age) && timestamp >= since
-            && horizontalAccuracy.isFinite && horizontalAccuracy >= 0
-            && CLLocationCoordinate2DIsValid(MapKitCoordinates.toMap(coordinate))
-            && self.authorization == authorization && self.accuracy == accuracy
-            && (authorization == .authorizedAlways || authorization == .authorizedWhenInUse)
+    var isPrecise: Bool {
+        (authorization == .authorizedAlways || authorization == .authorizedWhenInUse) && accuracy == .fullAccuracy
+    }
+
+    mutating func update(authorization: CLAuthorizationStatus, accuracy: CLAccuracyAuthorization, at now: Date) {
+        guard self.authorization != authorization || self.accuracy != accuracy else { return }
+        self.authorization = authorization
+        self.accuracy = accuracy
+        changedAt = now
+    }
+}
+
+/// One native blue-dot snapshot, only for a camera action. Its coordinate is already in map space.
+struct PlannerLocationFix {
+    let coordinate: CLLocationCoordinate2D
+    let timestamp: Date
+    let horizontalAccuracy: CLLocationAccuracy
+
+    init?(coordinate: CLLocationCoordinate2D, location: CLLocation) {
+        guard CLLocationCoordinate2DIsValid(coordinate), CLLocationCoordinate2DIsValid(location.coordinate) else { return nil }
+        self.coordinate = coordinate
+        timestamp = location.timestamp
+        horizontalAccuracy = location.horizontalAccuracy
     }
 }
 
 /// A per-tap lifecycle shared by the UI and the one-shot camera command. An old
 /// async result cannot advance a different request or survive cancellation.
 struct PlannerLocationRequest: Equatable {
-    enum Phase: Equatable { case checkingServices, awaitingAuthorization, refreshing, ready(PlannerLocationFix) }
+    enum Phase: Equatable {
+        case checkingServices, awaitingAuthorization, awaitingPreciseAuthorization, preciseAuthorizationResolved
+        case refreshing, applying
+    }
     private(set) var id: UUID?
     private(set) var phase: Phase?
+    /// How long a pre-tap snapshot waits for the next native delivery before it is used.
+    static let stillHeadStart: TimeInterval = 1.5
+    /// A snapshot older than the tap comes from a position the user has not left yet.
+    static func isPreTap(_ fix: PlannerLocationFix, tappedAt: Date) -> Bool { fix.timestamp < tappedAt }
+    private(set) var tappedAt: Date?
+    private var tapAccess: PlannerLocationAccess?
+    private var freshOnlySince: Date?
 
-    mutating func begin() -> UUID? {
+    mutating func begin(at now: Date, access: PlannerLocationAccess) -> UUID? {
         guard id == nil else { return nil }
         let id = UUID()
         self.id = id
         phase = .checkingServices
+        tappedAt = now
+        tapAccess = access
         return id
     }
 
     @discardableResult mutating func advance(_ id: UUID, to next: Phase) -> Bool {
         guard self.id == id else { return false }
         switch (phase, next) {
-        case (.checkingServices, .awaitingAuthorization), (.awaitingAuthorization, .refreshing),
-             (.awaitingAuthorization, .ready), (.refreshing, .ready):
+        case (.checkingServices, .awaitingAuthorization),
+             (.awaitingAuthorization, .awaitingPreciseAuthorization),
+             (.awaitingPreciseAuthorization, .preciseAuthorizationResolved):
             phase = next
             return true
         default: return false
         }
     }
 
+    mutating func startRefreshing(_ id: UUID, access: PlannerLocationAccess, at now: Date) -> Bool {
+        guard self.id == id, access.isPrecise,
+              phase == .awaitingAuthorization || phase == .preciseAuthorizationResolved else { return false }
+        // For a stable, already-authorized tap, fixes delivered during the async services
+        // check count as post-tap. After a permission prompt, wait for a genuinely new fix.
+        if tapAccess != access || phase == .preciseAuthorizationResolved { freshOnlySince = now }
+        phase = .refreshing
+        return true
+    }
+
+    mutating func claim(_ id: UUID, fix: PlannerLocationFix, access: PlannerLocationAccess, at now: Date) -> Bool {
+        guard self.id == id, phase == .refreshing, let tappedAt, access.isPrecise,
+              access.changedAt.map({ fix.timestamp >= $0 }) ?? true else { return false }
+        if let freshOnlySince, fix.timestamp < freshOnlySince { return false }
+        if Self.isPreTap(fix, tappedAt: tappedAt) {
+            // Standing still stops the blue dot from updating, so an old snapshot is the current
+            // position rather than a wrong one: moving produces a new delivery, and the map gives
+            // an imminent delivery a brief head start before falling back to this. Only its
+            // accuracy has to be believable.
+            guard access == tapAccess, (0...100).contains(fix.horizontalAccuracy) else { return false }
+        } else {
+            let age = now.timeIntervalSince(fix.timestamp)
+            guard (0...15).contains(age), (0...100).contains(fix.horizontalAccuracy) else { return false }
+        }
+        phase = .applying
+        return true
+    }
+
     mutating func cancel() { self = Self() }
-}
-
-/// An isolated, bounded refresh. Owns its manager for this request only; invalid
-/// or cached system callbacks cannot finish it and a stopped request cannot emit.
-@MainActor
-final class PlannerLocationRefresh: NSObject, @preconcurrency CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-    private var since = Date.now
-    private var continuation: CheckedContinuation<PlannerLocationFix, any Error>?
-    private var timeout: Task<Void, Never>?
-
-    func run() async throws -> PlannerLocationFix {
-        try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { continuation in
-                self.continuation = continuation
-                since = .now
-                manager.delegate = self
-                manager.desiredAccuracy = kCLLocationAccuracyBest
-                guard LocationService.shouldUpdate(consented: true, authorization: manager.authorizationStatus) else {
-                    finish(.failure(CLError(.denied)))
-                    return
-                }
-                timeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(9)) } catch { return }
-                    self?.finish(.failure(CLError(.locationUnknown)))
-                }
-                manager.startUpdatingLocation()
-            }
-        } onCancel: {
-            Task { @MainActor in self.finish(.failure(CancellationError())) }
-        }
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if !LocationService.shouldUpdate(consented: true, authorization: manager.authorizationStatus) {
-            finish(.failure(CLError(.denied)))
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let now = Date.now
-        let authorization = manager.authorizationStatus
-        let accuracy = manager.accuracyAuthorization
-        if let fix = locations.reversed().lazy.map({ PlannerLocationFix($0, authorization: authorization, accuracy: accuracy) })
-            .first(where: { $0.isUsable(at: now, since: since, authorization: authorization, accuracy: accuracy) }) {
-            finish(.success(fix))
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
-        if (error as? CLError)?.code != .locationUnknown { finish(.failure(error)) }
-    }
-
-    private func finish(_ result: Result<PlannerLocationFix, any Error>) {
-        guard let continuation else { return }
-        self.continuation = nil
-        timeout?.cancel()
-        timeout = nil
-        manager.stopUpdatingLocation()
-        manager.delegate = nil
-        continuation.resume(with: result)
-    }
 }
 
 /// 路线提供者：输入起点、终点、有序中间点列表和运动方式，返回一条原始路线。

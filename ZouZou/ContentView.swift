@@ -134,9 +134,6 @@ struct ContentView: View {
             model.locationState = state
             continuePendingPlace()
         }
-        .onChange(of: hasConsent && scenePhase != .background, initial: true) { _, active in
-            location.setPlannerCacheActive(active)
-        }
         .onChange(of: location.authorizationStatus) { _, _ in continuePlannerLocation() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
@@ -478,9 +475,11 @@ struct ContentView: View {
                 didClaimInitialCamera = true
                 cancelPlannerLocation()
             },
-            canApplyPlannerLocation: { id, fix in
-                plannerLocation.id == id && model.page == page && plannerLocationAvailable
-                    && scenePhase == .active && location.isCurrentPlannerFix(fix)
+            claimPlannerLocation: { id, fix in
+                guard model.page == page, plannerLocationAvailable, scenePhase == .active,
+                      location.plannerUpdatesAllowed else { return false }
+                let now = Date.now
+                return plannerLocation.claim(id, fix: fix, access: location.currentPlannerAccess(at: now), at: now)
             },
             onPlannerLocationApplied: plannerLocationApplied,
             onCameraMove: { model.mapWillMove() },
@@ -518,11 +517,14 @@ struct ContentView: View {
     }
 
     private func requestPlannerLocation() {
-        guard plannerLocationAvailable, scenePhase == .active, let id = plannerLocation.begin() else { return }
+        guard plannerLocationAvailable, scenePhase == .active else { return }
+        let tappedAt = Date.now
+        let access = location.currentPlannerAccess(at: tappedAt)
+        guard let id = plannerLocation.begin(at: tappedAt, access: access) else { return }
         didClaimInitialCamera = true
         plannerLocationError = nil
         // Do not let the first permission grant implicitly confirm a previously tapped place.
-        if location.authorizationStatus == .notDetermined { pendingPlace = nil }
+        if access.authorization == .notDetermined { pendingPlace = nil }
         plannerLocationTask = Task {
             // Core Location warns that this system-wide query may block the main thread.
             let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
@@ -535,35 +537,31 @@ struct ContentView: View {
 
     private func continuePlannerLocation() {
         guard scenePhase == .active, plannerLocationAvailable, let id = plannerLocation.id,
-              plannerLocation.phase == .awaitingAuthorization else { return }
-        switch location.authorizationStatus {
+              plannerLocation.phase == .awaitingAuthorization || plannerLocation.phase == .preciseAuthorizationResolved else { return }
+        let now = Date.now
+        let access = location.currentPlannerAccess(at: now)
+        switch access.authorization {
         case .notDetermined:
             // Authorization can also be checked again on return from the system prompt.
             // Core Location will not present a second prompt while one is pending.
             location.requestPlannerAuthorization()
         case .authorizedAlways, .authorizedWhenInUse:
-            if let fix = location.cachedPlannerFix() {
-                plannerLocation.advance(id, to: .ready(fix))
-                return
-            }
-            plannerLocationTask = Task {
-                guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable, scenePhase == .active,
-                      plannerLocation.advance(id, to: .refreshing) else { return }
-                AccessibilityNotification.Announcement("正在获取当前位置").post()
-                do {
-                    let fix = try await PlannerLocationRefresh().run()
-                    guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
-                    guard location.isCurrentPlannerFix(fix) else { failPlannerLocation(.unavailable); return }
-                    plannerLocation.advance(id, to: .ready(fix))
-                } catch {
-                    guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
-                    let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
-                    guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
-                    if !enabled { failPlannerLocation(.servicesOff) }
-                    else if location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
-                        failPlannerLocation(.denied)
-                    } else { failPlannerLocation(.unavailable) }
+            switch access.accuracy {
+            case .fullAccuracy:
+                refreshPlannerLocation(id, access: access, at: now)
+            case .reducedAccuracy:
+                if plannerLocation.advance(id, to: .awaitingPreciseAuthorization) {
+                    location.requestPlannerPreciseAuthorization {
+                        guard plannerLocationAvailable,
+                              plannerLocation.advance(id, to: .preciseAuthorizationResolved) else { return }
+                        // The prompt may complete before scenePhase reports active again.
+                        continuePlannerLocation()
+                    }
+                } else {
+                    failPlannerLocation(.preciseRequired)
                 }
+            @unknown default:
+                failPlannerLocation(.unavailable)
             }
         case .denied, .restricted:
             failPlannerLocation(.denied)
@@ -572,14 +570,29 @@ struct ContentView: View {
         }
     }
 
-    private func plannerLocationApplied(_ id: UUID, _ fix: PlannerLocationFix, _ applied: Bool) {
+    private func refreshPlannerLocation(_ id: UUID, access: PlannerLocationAccess, at now: Date) {
+        guard plannerLocation.startRefreshing(id, access: access, at: now) else { return }
+        AccessibilityNotification.Announcement("正在获取当前位置").post()
+        plannerLocationTask = Task {
+            do { try await Task.sleep(for: .seconds(9)) } catch { return }
+            let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
+            guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
+            if !enabled { failPlannerLocation(.servicesOff) }
+            else if location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
+                failPlannerLocation(.denied)
+            } else if location.plannerAccuracyAuthorization == .reducedAccuracy {
+                failPlannerLocation(.preciseRequired)
+            } else { failPlannerLocation(.unavailable) }
+        }
+    }
+
+    private func plannerLocationApplied(_ id: UUID, _ applied: Bool) {
         guard plannerLocation.id == id else { return }
         if applied {
             cancelPlannerLocation()
-            AccessibilityNotification.Announcement(fix.accuracy == .fullAccuracy
-                ? "已回到当前位置" : "已回到大致位置").post()
+            AccessibilityNotification.Announcement("已回到当前位置").post()
         } else if plannerLocationAvailable, scenePhase == .active {
-            failPlannerLocation(.unavailable)
+            failPlannerLocation(location.plannerAccuracyAuthorization == .reducedAccuracy ? .preciseRequired : .unavailable)
         } else {
             cancelPlannerLocation()
         }
@@ -872,12 +885,13 @@ private struct InfoSheet: View {
 }
 
 private enum PlannerLocationError: Equatable {
-    case unavailable, denied, servicesOff
+    case unavailable, denied, preciseRequired, servicesOff
 
     var title: String {
         switch self {
         case .unavailable: "暂时无法获取当前位置"
         case .denied: "请在设置中允许走走使用定位"
+        case .preciseRequired: "回到当前位置需要精确位置"
         case .servicesOff: "请在设置中打开定位服务"
         }
     }
@@ -903,14 +917,18 @@ private struct ErrorAlert: ViewModifier {
             case .unavailable:
                 Button("重试", action: retry)
                 Button("取消", role: .cancel, action: close)
-            case .denied:
+            case .denied, .preciseRequired:
                 Button("前往设置", action: settings)
                 Button("取消", role: .cancel, action: close)
             case .servicesOff, nil:
                 Button("好", action: close)
             }
         } message: {
-            if currentError == nil { Text(message) }
+            if currentError == .preciseRequired {
+                Text("地图保持不变。你可以在设置的「位置」中开启「精确位置」。")
+            } else if currentError == nil {
+                Text(message)
+            }
         }
     }
 }

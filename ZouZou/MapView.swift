@@ -101,8 +101,8 @@ struct RouteMapView: UIViewRepresentable {
     let reduceMotion: Bool
     let onPlannerViewport: (PlannerMapViewport) -> Void
     let onUserCameraGesture: () -> Void
-    let canApplyPlannerLocation: (UUID, PlannerLocationFix) -> Bool
-    let onPlannerLocationApplied: (UUID, PlannerLocationFix, Bool) -> Void
+    let claimPlannerLocation: (UUID, PlannerLocationFix) -> Bool
+    let onPlannerLocationApplied: (UUID, Bool) -> Void
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
@@ -175,7 +175,6 @@ struct RouteMapView: UIViewRepresentable {
         private var plannerCompass: MKCompassButton?
         private var userClaimedPickerCamera = false
         private var cancelledPlannerRequest: UUID?
-        private var handledPlannerRequest: UUID?
         private var plannerCommandTask: Task<Void, Never>?
         private var following = false
         private var pinLifted = false
@@ -365,38 +364,55 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         private func schedulePlannerCommand(on map: LayoutMap) {
-            guard let input, input.plannerMapInteractive, let id = input.plannerLocationRequest.id,
-                  case .ready = input.plannerLocationRequest.phase, id != handledPlannerRequest,
-                  id != cancelledPlannerRequest, plannerCommandTask == nil else { return }
-            // Apply after the representable update and recheck the live state, not a captured
-            // destination or sheet height from when the user tapped.
+            guard input?.plannerMapInteractive == true, input?.plannerLocationRequest.phase == .refreshing,
+                  plannerCommandTask == nil else { return }
+            // This task is a wake-up, not a command for a captured request ID. If a
+            // retry comes in before it runs, it services the latest input instead.
             plannerCommandTask = Task { @MainActor [weak self, weak map] in
                 guard let self else { return }
-                self.plannerCommandTask = nil
-                guard !Task.isCancelled, let map, let input = self.input, let viewport = self.plannerViewport,
-                      input.plannerMapInteractive, !input.followsUser, self.cancelledPlannerRequest != id,
-                      input.plannerLocationRequest.id == id, case .ready(let fix) = input.plannerLocationRequest.phase else { return }
-                self.handledPlannerRequest = id
-                guard input.canApplyPlannerLocation(id, fix) else {
-                    input.onPlannerLocationApplied(id, fix, false)
-                    return
+                defer { self.plannerCommandTask = nil }
+                // Standing still, the blue dot stops updating and its last snapshot predates the tap.
+                // Give a delivery that is about to arrive (someone walking) a short head start, then
+                // fall back to that snapshot. Each step re-reads the latest input and blue dot.
+                var fix: PlannerLocationFix?
+                var claimedID: UUID?
+                while claimedID == nil {
+                    guard !Task.isCancelled, let map, let input = self.input,
+                          input.plannerMapInteractive, !input.followsUser, let id = input.plannerLocationRequest.id,
+                          input.plannerLocationRequest.phase == .refreshing, self.cancelledPlannerRequest != id,
+                          map.showsUserLocation, let tappedAt = input.plannerLocationRequest.tappedAt else { return }
+                    let userLocation = map.userLocation
+                    let snapshot = userLocation.location.flatMap {
+                        PlannerLocationFix(coordinate: userLocation.coordinate, location: $0)
+                    }
+                    let waiting = snapshot.map { PlannerLocationRequest.isPreTap($0, tappedAt: tappedAt) } ?? true
+                    if waiting, Date.now < tappedAt + PlannerLocationRequest.stillHeadStart {
+                        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                        continue
+                    }
+                    guard let snapshot, input.claimPlannerLocation(id, snapshot) else { return }
+                    fix = snapshot
+                    claimedID = id
                 }
+                guard let map, let input = self.input, let viewport = self.plannerViewport,
+                      let fix, let id = claimedID else { return }
                 let sheetHeight = self.plannerOcclusion(input, viewport: viewport)
                 let visible = viewport.visibleBounds(sheetHeight: sheetHeight)
+                // Use the same validated native annotation snapshot, with no coordinate conversion.
                 let applied = viewport.hasRoomForLocationButton(sheetHeight: sheetHeight)
                     && self.recenter(fix.coordinate, at: CGPoint(x: visible.midX, y: visible.midY), on: map, animated: !input.reduceMotion)
                 if applied, input.showsCenterPin { self.userClaimedPickerCamera = true }
-                input.onPlannerLocationApplied(id, fix, applied)
+                input.onPlannerLocationApplied(id, applied)
             }
         }
 
         /// The screen conversion samples the current heading and pitch. Change only the camera's
         /// center so the existing distance, heading and pitch carry over.
-        private func recenter(_ coordinate: Coordinate, at anchor: CGPoint, on map: LayoutMap, animated: Bool) -> Bool {
-            guard let shown = validCoordinate(at: anchor, on: map) else { return false }
+        private func recenter(_ coordinate: CLLocationCoordinate2D, at anchor: CGPoint, on map: LayoutMap, animated: Bool) -> Bool {
+            guard CLLocationCoordinate2DIsValid(coordinate), let shown = validCoordinate(at: anchor, on: map) else { return false }
             let camera = map.camera
             guard let center = PlannerMapCamera.translatedCenter(from: camera.centerCoordinate, showing: shown,
-                                                                to: MapKitCoordinates.toMap(coordinate)) else { return false }
+                                                                to: coordinate) else { return false }
             camera.centerCoordinate = center
             map.setCamera(camera, animated: animated)
             return true
@@ -577,8 +593,12 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
-            guard following, let map = mapView as? LayoutMap, map.userTrackingMode != .none else { return }
-            applyNavigationZoom(on: map)
+            guard let map = mapView as? LayoutMap else { return }
+            if following, map.userTrackingMode != .none {
+                applyNavigationZoom(on: map)
+            } else {
+                schedulePlannerCommand(on: map)
+            }
         }
 
         private func applyNavigationZoom(on map: LayoutMap) {
