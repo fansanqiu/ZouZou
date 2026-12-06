@@ -1,11 +1,27 @@
 import MapKit
 import SwiftUI
 
-/// Planner camera geometry comes from the map and device, never from the sheet.
+/// The map and its hardware safe area define fixed controls; sheet occlusion only clips the visible viewport.
 struct PlannerMapViewport: Equatable {
     let bounds: CGRect
     let safeArea: UIEdgeInsets
     let isWideLayout: Bool
+
+    static let locationTop: CGFloat = 12
+    static let locationTrailing: CGFloat = 16
+    static let locationSize: CGFloat = 48
+    static let controlGap: CGFloat = 8
+
+    func visibleBounds(sheetHeight: CGFloat) -> CGRect {
+        var insets = safeArea
+        if !isWideLayout { insets.bottom = max(insets.bottom, sheetHeight) }
+        return bounds.inset(by: insets)
+    }
+
+    func hasRoomForLocationButton(sheetHeight: CGFloat) -> Bool {
+        let visible = visibleBounds(sheetHeight: sheetHeight)
+        return !visible.isEmpty && visible.height >= Self.locationTop + Self.locationSize + Self.controlGap
+    }
 
     var pickerAnchor: CGPoint {
         let safeBounds = bounds.inset(by: safeArea)
@@ -30,6 +46,24 @@ struct PlannerMapViewport: Equatable {
         return UIEdgeInsets(top: safeArea.top + 30, left: max(32, safeArea.left),
                             bottom: max(safeArea.bottom, min(occlusion, maxOcclusion)) + 30,
                             right: max(32, safeArea.right))
+    }
+}
+
+enum PlannerMapCamera {
+    static func translatedCenter(from center: CLLocationCoordinate2D, showing shown: CLLocationCoordinate2D,
+                                 to target: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
+        let world = MKMapRect.world
+        let oldCenter = MKMapPoint(center)
+        let oldAnchor = MKMapPoint(shown)
+        let newAnchor = MKMapPoint(target)
+        // Preserve the sampled screen offset at the same camera distance (in meters).
+        // Its projected length changes with latitude, even though the camera zoom does not.
+        let scale = MKMapPointsPerMeterAtLatitude(target.latitude) / MKMapPointsPerMeterAtLatitude(center.latitude)
+        let dx = (oldCenter.x - oldAnchor.x).remainder(dividingBy: world.width)
+        let x = (newAnchor.x + dx * scale).truncatingRemainder(dividingBy: world.width)
+        let y = newAnchor.y + (oldCenter.y - oldAnchor.y) * scale
+        guard x.isFinite, y.isFinite, (0...world.height).contains(y) else { return nil }
+        return MKMapPoint(x: x < 0 ? x + world.width : x, y: y).coordinate
     }
 }
 
@@ -59,10 +93,16 @@ struct RouteMapView: UIViewRepresentable {
     let plannerPage: PlannerPage
     let isWideLayout: Bool
     let plannerSheetHeight: CGFloat
+    let plannerMapInteractive: Bool
+    let plannerLocationRequest: PlannerLocationRequest
     let plannerTransitionDetentFraction: CGFloat?
     let navigationObscuredTop: CGFloat
     let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool
+    let onPlannerViewport: (PlannerMapViewport) -> Void
+    let onUserCameraGesture: () -> Void
+    let canApplyPlannerLocation: (UUID, PlannerLocationFix) -> Bool
+    let onPlannerLocationApplied: (UUID, PlannerLocationFix, Bool) -> Void
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
@@ -132,6 +172,11 @@ struct RouteMapView: UIViewRepresentable {
         private var previewFitKey: PlannerMapPreviewFitKey?
         private var navigationInsets: UIEdgeInsets?
         private var appliedCenter: Coordinate?
+        private var plannerCompass: MKCompassButton?
+        private var userClaimedPickerCamera = false
+        private var cancelledPlannerRequest: UUID?
+        private var handledPlannerRequest: UUID?
+        private var plannerCommandTask: Task<Void, Never>?
         private var following = false
         private var pinLifted = false
         private var gestureMove = false
@@ -163,8 +208,11 @@ struct RouteMapView: UIViewRepresentable {
             tap.delegate = self
             tap.cancelsTouchesInView = false
             map.addGestureRecognizer(tap)
+            // Observe native recognizers without adding competing gestures (including double taps).
+            observeCameraGestures(in: map)
             map.onLayoutChange = { [weak self, weak map] in
                 guard let self, let map else { return }
+                self.observeCameraGestures(in: map)
                 self.scheduleLayout(on: map)
             }
         }
@@ -172,16 +220,22 @@ struct RouteMapView: UIViewRepresentable {
         func invalidate() {
             layoutTask?.cancel()
             idleTask?.cancel()
+            plannerCommandTask?.cancel()
             input = nil
         }
 
         func update(_ next: RouteMapView, on map: LayoutMap) {
             let previous = input
             input = next
+            if map.showsCompass != next.followsUser { map.showsCompass = next.followsUser }
+            if next.followsUser { plannerCompass?.isHidden = true }
             if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
             let enteredPicker = next.showsCenterPin && previous?.showsCenterPin != true
             let exitedPicker = !next.showsCenterPin && previous?.showsCenterPin == true
-            if enteredPicker { needsPickerCenter = true }
+            if enteredPicker {
+                needsPickerCenter = true
+                userClaimedPickerCamera = false
+            }
             if exitedPicker {
                 appliedCenter = nil
                 pickerCoordinate = nil
@@ -236,7 +290,13 @@ struct RouteMapView: UIViewRepresentable {
             if viewportChanged {
                 plannerViewport = viewport
                 setMargins(viewport.controlMargins, usingNativeSafeArea: false, on: map)
+                Task { @MainActor [weak self] in
+                    guard let self, self.plannerViewport == viewport else { return }
+                    self.input?.onPlannerViewport(viewport)
+                }
             }
+            updatePlannerCompass(input, viewport: viewport, on: map)
+            defer { schedulePlannerCommand(on: map) }
 
             if input.showsCenterPin {
                 if viewportChanged || needsPickerCenter {
@@ -247,7 +307,13 @@ struct RouteMapView: UIViewRepresentable {
                 }
                 if needsInitialCamera || needsPickerCenter || input.centerTarget != appliedCenter {
                     needsPickerCenter = false
-                    applyPickerCenter(input.centerTarget, in: viewport, on: map)
+                    if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
+                        applyPickerCenter(input.centerTarget, in: viewport, on: map)
+                    } else {
+                        // Consume a stale launch center without letting it snap back after a gesture.
+                        needsInitialCamera = false
+                        appliedCenter = input.centerTarget
+                    }
                 } else if viewportChanged, !moving, let pickerCoordinate {
                     align(pickerCoordinate, toPinOn: map, animated: false)
                 }
@@ -262,6 +328,112 @@ struct RouteMapView: UIViewRepresentable {
                 )
                 fitCamera(padding: padding, on: map)
             }
+        }
+
+        private func updatePlannerCompass(_ input: RouteMapView, viewport: PlannerMapViewport, on map: LayoutMap) {
+            let compass: MKCompassButton
+            if let plannerCompass { compass = plannerCompass }
+            else {
+                compass = MKCompassButton(mapView: map)
+                compass.compassVisibility = .adaptive
+                // Observe taps without replacing or delaying MapKit's own interaction or accessibility.
+                let tap = UITapGestureRecognizer(target: self, action: #selector(compassTap(_:)))
+                tap.delegate = self
+                tap.cancelsTouchesInView = false
+                tap.delaysTouchesBegan = false
+                tap.delaysTouchesEnded = false
+                compass.addGestureRecognizer(tap)
+                map.addSubview(compass)
+                plannerCompass = compass
+            }
+            let safeBounds = viewport.bounds.inset(by: viewport.safeArea)
+            let size = compass.intrinsicContentSize
+            let width = size.width > 0 ? size.width : 44
+            let height = size.height > 0 ? size.height : 44
+            let visible = viewport.visibleBounds(sheetHeight: plannerOcclusion(input, viewport: viewport))
+            let y = safeBounds.minY + PlannerMapViewport.locationTop
+                + PlannerMapViewport.locationSize + PlannerMapViewport.controlGap
+            let x = map.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                ? safeBounds.minX + PlannerMapViewport.locationTrailing + (PlannerMapViewport.locationSize - width) / 2
+                : safeBounds.maxX - PlannerMapViewport.locationTrailing - (PlannerMapViewport.locationSize + width) / 2
+            compass.frame = CGRect(x: x, y: y, width: width, height: height)
+            compass.isHidden = compass.frame.maxY > visible.maxY
+        }
+
+        private func plannerOcclusion(_ input: RouteMapView, viewport: PlannerMapViewport) -> CGFloat {
+            input.plannerSheetHeight > 0 ? input.plannerSheetHeight + viewport.safeArea.bottom : 0
+        }
+
+        private func schedulePlannerCommand(on map: LayoutMap) {
+            guard let input, input.plannerMapInteractive, let id = input.plannerLocationRequest.id,
+                  case .ready = input.plannerLocationRequest.phase, id != handledPlannerRequest,
+                  id != cancelledPlannerRequest, plannerCommandTask == nil else { return }
+            // Apply after the representable update and recheck the live state, not a captured
+            // destination or sheet height from when the user tapped.
+            plannerCommandTask = Task { @MainActor [weak self, weak map] in
+                guard let self else { return }
+                self.plannerCommandTask = nil
+                guard !Task.isCancelled, let map, let input = self.input, let viewport = self.plannerViewport,
+                      input.plannerMapInteractive, !input.followsUser, self.cancelledPlannerRequest != id,
+                      input.plannerLocationRequest.id == id, case .ready(let fix) = input.plannerLocationRequest.phase else { return }
+                self.handledPlannerRequest = id
+                guard input.canApplyPlannerLocation(id, fix) else {
+                    input.onPlannerLocationApplied(id, fix, false)
+                    return
+                }
+                let sheetHeight = self.plannerOcclusion(input, viewport: viewport)
+                let visible = viewport.visibleBounds(sheetHeight: sheetHeight)
+                let applied = viewport.hasRoomForLocationButton(sheetHeight: sheetHeight)
+                    && self.recenter(fix.coordinate, at: CGPoint(x: visible.midX, y: visible.midY), on: map, animated: !input.reduceMotion)
+                if applied, input.showsCenterPin { self.userClaimedPickerCamera = true }
+                input.onPlannerLocationApplied(id, fix, applied)
+            }
+        }
+
+        /// The screen conversion samples the current heading and pitch. Change only the camera's
+        /// center so the existing distance, heading and pitch carry over.
+        private func recenter(_ coordinate: Coordinate, at anchor: CGPoint, on map: LayoutMap, animated: Bool) -> Bool {
+            guard let shown = validCoordinate(at: anchor, on: map) else { return false }
+            let camera = map.camera
+            guard let center = PlannerMapCamera.translatedCenter(from: camera.centerCoordinate, showing: shown,
+                                                                to: MapKitCoordinates.toMap(coordinate)) else { return false }
+            camera.centerCoordinate = center
+            map.setCamera(camera, animated: animated)
+            return true
+        }
+
+        private let observedCameraGestures = NSHashTable<UIGestureRecognizer>.weakObjects()
+
+        private func observeCameraGestures(in view: UIView) {
+            for recognizer in view.gestureRecognizers ?? [] where !observedCameraGestures.contains(recognizer) {
+                let cameraTap = (recognizer as? UITapGestureRecognizer).map {
+                    $0.numberOfTapsRequired > 1 || $0.numberOfTouchesRequired > 1
+                } ?? false
+                if cameraTap || recognizer is UIPanGestureRecognizer || recognizer is UIPinchGestureRecognizer
+                    || recognizer is UIRotationGestureRecognizer {
+                    recognizer.addTarget(self, action: #selector(cameraGesture(_:)))
+                    observedCameraGestures.add(recognizer)
+                }
+            }
+            view.subviews.forEach(observeCameraGestures(in:))
+        }
+
+        @objc private func cameraGesture(_ gesture: UIGestureRecognizer) {
+            if gesture.state == .began || (gesture is UITapGestureRecognizer && gesture.state == .ended) {
+                cancelForUserGesture()
+            }
+        }
+
+        @objc private func compassTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, input?.plannerMapInteractive == true else { return }
+            cancelForUserGesture()
+        }
+
+        private func cancelForUserGesture() {
+            guard let input, !input.followsUser else { return }
+            userClaimedPickerCamera = true
+            cancelledPlannerRequest = input.plannerLocationRequest.id
+            input.onUserCameraGesture()
         }
 
         private func setMargins(_ margins: UIEdgeInsets, usingNativeSafeArea: Bool, on map: LayoutMap) {
@@ -487,6 +659,13 @@ struct RouteMapView: UIViewRepresentable {
                 }
             }
             if let id = best?.0 { input?.onSelectRoute(id) }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // The map's route tap recognizer must not also select a route behind the compass.
+            if let compass = plannerCompass, gestureRecognizer.view !== compass,
+               let hit = touch.view, hit === compass || hit.isDescendant(of: compass) { return false }
+            return true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
