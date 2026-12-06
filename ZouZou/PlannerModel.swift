@@ -87,9 +87,14 @@ final class PlannerModel {
 
     @ObservationIgnored private var pinMoveGeneration = 0
 
-    /// 是否已同意地图服务；没同意之前不请求附近地点，列表第一项直接是可点的大头针位置（点了先出同意卡）。
-    var isMapServiceAllowed = true {
-        didSet { if !isMapServiceAllowed { isPinMoving = false } }
+    /// 是否已同意地图服务；未同意时不向地点服务发送搜索。
+    var isMapServiceAllowed: Bool {
+        didSet {
+            if !isMapServiceAllowed {
+                isPinMoving = false
+                searchResults = []
+            }
+        }
     }
     var plan: RoutePlan?
     var selectedRouteID: UUID?
@@ -135,12 +140,14 @@ final class PlannerModel {
         planner: RoutePlanner = RoutePlanner(),
         placeSearch: any PlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
-        locationState: LocationState = .notDetermined
+        locationState: LocationState = .notDetermined,
+        isMapServiceAllowed: Bool = false
     ) {
         self.planner = planner
         self.placeSearch = placeSearch
         self.preferences = preferences
         self.locationState = locationState
+        self.isMapServiceAllowed = isMapServiceAllowed
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
         activity = storedActivity ?? .cycling
         pace = Self.rememberedPace(for: activity, in: preferences)
@@ -483,6 +490,7 @@ final class PlannerModel {
     }
 
     func search() async {
+        guard isMapServiceAllowed else { return }
         let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 1 else {
             searchResults = []
@@ -493,9 +501,14 @@ final class PlannerModel {
         do {
             try await Task.sleep(for: .milliseconds(350))
             try Task.checkCancellation()
-            searchResults = try await placeSearch.search(query, near: origin)
+            guard isMapServiceAllowed else { return }
+            let results = try await placeSearch.search(query, near: origin)
+            try Task.checkCancellation()
+            guard isMapServiceAllowed else { return }
+            searchResults = results
         } catch is CancellationError {
         } catch {
+            guard isMapServiceAllowed, !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }

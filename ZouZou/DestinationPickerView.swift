@@ -9,6 +9,8 @@ struct DestinationPickerView: View {
     let choose: (Place) -> Void
     /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
     var submitSearch: () -> Void = {}
+    /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
+    let showMapConsent: () -> Void
     /// 面板底部「隐私说明」：打开完整说明。
     var showPrivacy: (() -> Void)? = nil
     /// 点快速开始条：按上次的设置直接出发（v25 §1）。
@@ -37,7 +39,7 @@ struct DestinationPickerView: View {
             }
             searchField
             List {
-                if let prompt = model.locationPrompt {
+                if model.isMapServiceAllowed, let prompt = model.locationPrompt {
                     Section {
                         locationPromptRow(prompt)
                     }
@@ -223,10 +225,31 @@ struct DestinationPickerView: View {
     }
 
     /// 大头针行（原型 v5）：独立一行，不在「附近」分组下；图标墨绿。地图移动时显示"正在定位…"。
+    /// 未同意地图服务（原型 v6）：灰态「未开启地图」一行，点它重新打开应用内同意卡。
     @ViewBuilder
     private var pinSection: some View {
         Section {
-            if model.isLocatingPin {
+            if !model.isMapServiceAllowed {
+                Button(action: showMapConsent) {
+                    HStack(spacing: 12) {
+                        PlaceIcon.pinDisabled
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("未开启地图")
+                                .foregroundStyle(.secondary)
+                            Text("查看地图服务说明")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("未开启地图")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("查看地图服务说明")
+            } else if model.isLocatingPin {
                 HStack(spacing: 12) {
                     PlaceIcon.pin
                     Text("正在定位…")
@@ -321,6 +344,7 @@ private struct PlaceIcon: View {
     let color: Color
 
     static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
+    static let pinDisabled = PlaceIcon(symbol: "mappin", color: .gray)
     static let loop = PlaceIcon(symbol: "arrow.triangle.2.circlepath", color: .accentColor)
 
     init(symbol: String, color: Color) {
