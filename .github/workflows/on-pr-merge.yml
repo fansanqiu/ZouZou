@@ -1,77 +1,22 @@
 name: On merge
 
-# GitHub 原生关闭合入默认分支 main 的 issue；这里只保留 develop 的旧自动化。
-# 保留原触发器，确保迁移随最终 develop → main 发版时不依赖目标分支已有新事件。
+# GitHub 原生关闭合入默认分支 main 的关联 issue。
 # 此工作流有写权限：只用事件元数据及 API，不检出或执行 PR 代码。
 on:
   pull_request:
     types: [closed]
-    branches: [develop, main]
+    branches: [main]
 
 permissions: {}
 
 jobs:
-  close-linked-issues:
-    name: 关闭关联 issue
-    permissions:
-      issues: write
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'develop'
-    runs-on: ubuntu-latest
-    steps:
-      - name: 解析并关闭
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          BODY: ${{ github.event.pull_request.body }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          # 关键词必须独占一行（允许 - / * 列表符），不能在句中。
-          # 早先的实现会在正文任意位置匹配，把"Closes #1, #2"这类示例文本当成真实关联。
-          numbers=$(printf '%s' "$BODY" \
-            | grep -Eoi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*' \
-            | grep -Eo '#[0-9]+' | tr -d '#' | sort -un || true)
-
-          if [ -z "$numbers" ]; then
-            echo "PR 正文没有关联 issue，跳过。"
-            exit 0
-          fi
-
-          failed=0
-          for n in $numbers; do
-            info="$(gh api "repos/$REPO/issues/$n" 2>/dev/null || true)"
-
-            if [ -z "$info" ]; then
-              echo "::warning::#$n 不存在，跳过。"
-              continue
-            fi
-            if printf '%s' "$info" | jq -e 'has("pull_request")' >/dev/null; then
-              echo "::warning::#$n 是 PR 不是 issue，跳过。"
-              continue
-            fi
-            if [ "$(printf '%s' "$info" | jq -r .state)" = "closed" ]; then
-              echo "#$n 已关闭，跳过。"
-              continue
-            fi
-
-            gh issue close "$n" --repo "$REPO" --reason completed \
-              --comment "由 PR #$PR_NUMBER「$PR_TITLE」合入 develop 后自动关闭。" \
-              || failed=1
-          done
-
-          [ "$failed" -eq 0 ] || exit 1
-
   delete-head-branch:
     name: 删除已合并的功能分支
     permissions:
       contents: write
     if: >-
       github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref != 'main' &&
-      github.event.pull_request.head.ref != 'develop'
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: 删除仍指向已合并提交的短分支
@@ -100,9 +45,8 @@ jobs:
       contents: write
     if: >-
       github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'develop' || startsWith(github.event.pull_request.head.ref, 'release/'))
+      startsWith(github.event.pull_request.head.ref, 'release/')
     runs-on: ubuntu-latest
     steps:
       - name: 读取实际合并提交的版本并建 release
@@ -114,7 +58,7 @@ jobs:
         run: |
           # Actions 的 startsWith 不区分大小写；与合并前的分支名检查保持一致。
           case "$HEAD_REF" in
-            develop|release/*) ;;
+            release/*) ;;
             *) exit 0 ;;
           esac
           [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_SHA" != 0000000000000000000000000000000000000000 ]]

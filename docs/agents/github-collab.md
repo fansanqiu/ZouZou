@@ -8,7 +8,7 @@ changed, and leaves the prose alone. Delete the block to force a full run.
 
 ## Branch model
 
-切换后采用 `main` 干线：一个正式 App 同时用于上架和参赛，短分支经 PR 合入 `main`，需要发布时才提 `release/*` → `main`。这次仍用旧拨盘。最后一次 `develop` → `main` 的发版、GitHub ruleset 切换与分支退役顺序见 [Git 工作流](git-workflow.md)。末尾决策块描述的是切换后的目标；迁移期间不要用 setup 重跑覆盖配置。
+`main` 是唯一干线：一个正式 App 同时用于上架和参赛。短分支通过 PR squash 合入 `main`；只有维护者从本仓库 `release/*` 提交的发版 PR 会创建发布。`develop` 冻结并保留保护。详见 [Git 工作流](git-workflow.md)。
 
 ## Deliberately off
 
