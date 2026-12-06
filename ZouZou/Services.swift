@@ -155,6 +155,11 @@ struct PlannerLocationRequest: Equatable {
     /// A snapshot older than the tap comes from a position the user has not left yet.
     static func isPreTap(_ fix: PlannerLocationFix, tappedAt: Date) -> Bool { fix.timestamp < tappedAt }
     private(set) var tappedAt: Date?
+    /// The blue dot's own accuracy ring. Indoors or on Wi-Fi-only fixes it is often 100 to 500 m; a
+    /// larger ring is not a place to move the map to.
+    static let maxAccuracy: CLLocationAccuracy = 1_000
+    /// Accuracy of the last snapshot refused only for being too coarse, so a timeout can say so.
+    private(set) var coarseAccuracy: CLLocationAccuracy?
     private var tapAccess: PlannerLocationAccess?
     private var freshOnlySince: Date?
 
@@ -194,15 +199,20 @@ struct PlannerLocationRequest: Equatable {
         guard self.id == id, phase == .refreshing, let tappedAt, access.isPrecise,
               access.changedAt.map({ fix.timestamp >= $0 }) ?? true else { return false }
         if let freshOnlySince, fix.timestamp < freshOnlySince { return false }
+        if (0...Self.maxAccuracy).contains(fix.horizontalAccuracy) == false {
+            if fix.horizontalAccuracy > Self.maxAccuracy { coarseAccuracy = fix.horizontalAccuracy }
+            return false
+        }
+        coarseAccuracy = nil
         if Self.isPreTap(fix, tappedAt: tappedAt) {
             // Standing still stops the blue dot from updating, so an old snapshot is the current
             // position rather than a wrong one: moving produces a new delivery, and the map gives
             // an imminent delivery a brief head start before falling back to this. Only its
             // accuracy has to be believable.
-            guard access == tapAccess, (0...100).contains(fix.horizontalAccuracy) else { return false }
+            guard access == tapAccess else { return false }
         } else {
             let age = now.timeIntervalSince(fix.timestamp)
-            guard (0...15).contains(age), (0...100).contains(fix.horizontalAccuracy) else { return false }
+            guard (0...15).contains(age) else { return false }
         }
         phase = .applying
         return true

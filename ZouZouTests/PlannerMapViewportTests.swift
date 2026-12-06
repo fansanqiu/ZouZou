@@ -187,14 +187,26 @@ struct PlannerLocationRequestTests {
         #expect(fix(at: now, reportedLatitude: 95) == nil)
         for fix in [fix(at: now + 1), fix(at: tap + 0.999), fix(at: now, horizontalAccuracy: -1),
                     fix(at: now, horizontalAccuracy: .infinity), fix(at: now, horizontalAccuracy: .nan),
-                    fix(at: now, horizontalAccuracy: 100.001)] {
+                    fix(at: now, horizontalAccuracy: 1_000.001)] {
             let snapshot = try #require(fix)
             let accepted = request.claim(id, fix: snapshot, access: precise, at: now)
             #expect(!accepted)
         }
-        let weakPreTap = try #require(fix(at: tap - 1, horizontalAccuracy: 100.001))
+        let weakPreTap = try #require(fix(at: tap - 1, horizontalAccuracy: 1_000.001))
         let accepted = request.claim(id, fix: weakPreTap, access: precise, at: tap + 1)
         #expect(!accepted)
+    }
+
+    @Test func aWideAccuracyRingStillRecentersButAnUnbelievableOneDoesNot() throws {
+        var (request, id) = try refreshing()
+        let coarse = try #require(fix(at: tap + 2, horizontalAccuracy: 2_000))
+        let refused = request.claim(id, fix: coarse, access: precise, at: tap + 3)
+        #expect(!refused)
+        #expect(request.coarseAccuracy == 2_000)
+        let indoors = try #require(fix(at: tap + 2, horizontalAccuracy: 300))
+        let applied = request.claim(id, fix: indoors, access: precise, at: tap + 3)
+        #expect(applied)
+        #expect(request.coarseAccuracy == nil)
     }
 
     @Test func firstGrantAndPrecisionUpgradeRequireNewNativeFixes() throws {

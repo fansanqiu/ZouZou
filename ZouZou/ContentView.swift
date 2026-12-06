@@ -582,7 +582,7 @@ struct ContentView: View {
                 failPlannerLocation(.denied)
             } else if location.plannerAccuracyAuthorization == .reducedAccuracy {
                 failPlannerLocation(.preciseRequired)
-            } else { failPlannerLocation(.unavailable) }
+            } else { failPlannerLocation(plannerLocation.coarseAccuracy == nil ? .unavailable : .lowAccuracy) }
         }
     }
 
@@ -885,11 +885,12 @@ private struct InfoSheet: View {
 }
 
 private enum PlannerLocationError: Equatable {
-    case unavailable, denied, preciseRequired, servicesOff
+    case unavailable, lowAccuracy, denied, preciseRequired, servicesOff
 
     var title: String {
         switch self {
         case .unavailable: "暂时无法获取当前位置"
+        case .lowAccuracy: "当前定位不够准，请到空旷处再试"
         case .denied: "请在设置中允许走走使用定位"
         case .preciseRequired: "回到当前位置需要精确位置"
         case .servicesOff: "请在设置中打开定位服务"
@@ -914,7 +915,7 @@ private struct ErrorAlert: ViewModifier {
             get: { currentError != nil || isPresented }, set: { if !$0 { close() } }
         )) {
             switch currentError {
-            case .unavailable:
+            case .unavailable, .lowAccuracy:
                 Button("重试", action: retry)
                 Button("取消", role: .cancel, action: close)
             case .denied, .preciseRequired:
