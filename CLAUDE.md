@@ -14,20 +14,17 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## 分支与合并流程
 
-动代码前从 `develop` 切分支；只有 PR 能合并分支。完整规则见 `docs/agents/git-workflow.md`。
+正式上架和参赛使用同一个走走 App。本次发版保留旧拨盘；新拨盘另提 PR，不另开产品线。
 
-- `main`：只接受来自 `develop` 的 PR，不直接修改。
-- `develop`：集成分支。功能分支经 PR 合入，合入后自动删分支、关关联 issue。
-- 功能分支：`git switch develop && git pull --ff-only && git switch -c feat/<slug>`（或 `fix/` `chore/` `docs/`）。
-- PR 正文必须有一行独立的 `Closes #<issue>`，多个用 `Closes #1, #2`；写在句子中间不算。
-- 合并方式按目标分支分：功能分支 → `develop` 用 `gh pr merge --squash`；`develop → main` 用 `gh pr merge --merge`。发版用 squash 会让两条分支失去共享历史，下次发版必冲突。
-- PR 标题会成为目标分支上的提交主题（只允许 squash 合并），因此：进 `develop` 用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；进 `main` 只能是 `release:`。
-- 发版两步：先在 `develop` 上提升 `MARKETING_VERSION`，再提 `release:` PR 合入 `main`；合入后自动打 tag 并建 release。版本号没前进会被 required check 挡住。发版 PR 的「发版前构建与测试」是唯一跑 iOS 构建的地方，功能分支不跑。
+- 切换后，`main` 是唯一长期分支；从最新的 `origin/main` 切短分支，PR → `main` 用 squash，不直接推送 `main`。
+- 常规标题用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；每个关联 issue 在正文独占一行 `Closes #N`，由 GitHub 在合入默认分支时关闭。
+- 所有 ready 的 `main` PR 都要通过模拟器构建与测试。只在由人发起的 `release/<version>` PR 提升版本，标题用 `release:`；合入后自动按实际合并提交打 tag 并建 GitHub Release。
+- 最后一次 `develop` → `main` 发版用原来的门禁和 merge commit；发版前冻结 `develop`。维护者确认新版发布工作流实际成功后才更换门禁，再用短分支清掉 `develop` 发版例外；清理合入后才恢复日常工作。详见 [切换清单](docs/agents/git-workflow.md#一次性切换清单维护者操作)。
 
-日常顺序：
+日常顺序（切换后）：
 
 ```
-/grill-with-docs → /to-spec → /to-tickets → /implement-spec → PR 合入 develop
+/grill-with-docs → /to-spec → /to-tickets → /implement-spec → PR 合入 main
 ```
 
 四个命令都是人触发的斜杠命令，不要自动串起来跑；每一步结束后等人确认再进下一步。

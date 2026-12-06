@@ -1,148 +1,66 @@
 # Git 工作流
 
-本仓库只用两条长期分支，其余都是短命的功能分支。
+`main` 是唯一长期维护分支。正式上架和参赛用同一个走走 App、同一条发布线，不维护竞赛专用分支或构建。切换流程的这一次发版保留旧拨盘；新拨盘等这次发版后另提 PR。
 
-```
-main   ← 只接受来自 develop 的 PR，合入后打 tag 并建 release
-  ↑
-develop ← 集成分支，功能分支经 PR 合入
-  ↑
-feat/* fix/* chore/* docs/* ← 从 develop 切出，用完即删
-```
+## 日常开发（切换后）
 
-## 规则
-
-- **动代码前先切分支。** 任何新任务（无论人还是 AI）都从 `develop` 切出功能分支，不在 `develop` 或 `main` 上直接写。
-- **只有 PR 能合并分支。** 直接 push 到 `main` / `develop` 由 `.githooks/pre-push` 拦住，服务端 ruleset 也会拒绝。
-- **main 只收 develop。** 向 `main` 提的 PR 来源必须是 `develop`；`develop` 也不接受来自 `main` 的 PR。
-- **PR 标题就是提交主题。** 仓库只允许 squash 合并，PR 标题会原样成为目标分支上的提交主题，因此标题格式受检查约束：
-  - 目标 `develop`：`feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 scope，如 `chore(ci): 收紧检查`。
-  - 目标 `main`：只能是 `release:`，如 `release: 分支流程与 PR 自动化`。
-- **每个进 develop 的 PR 关联 issue。** 正文必须有一行独立的 `Closes #<issue>`，多个用 `Closes #1, #2`。关键词必须独占一行（可以带 `-` 列表符），写在句子中间不算——否则正文里引用这类语法作为示例时，会被当成真实关联去关闭 issue。
-- **合入 develop 后自动删分支、关 issue。** 两件事都由 `on-pr-merge.yml` 做。删分支刻意不用仓库设置 `delete_branch_on_merge`：那个设置不区分分支，`develop` 合入 `main` 时会把 `develop` 一起删掉。关 issue 也不用 GitHub 原生机制，因为原生只在合入默认分支时触发。
-- **合并方式按目标分支分两种。** 功能分支 → `develop` 用 squash，一个 PR 一个提交；`develop → main` 用 merge commit。原因见「为什么发版用 merge commit」。
-
-## 开一个任务
+从最新的 `origin/main` 切短分支，不直接向 `main` 推送：
 
 ```bash
-git fetch origin
-git switch develop
-git pull --ff-only
-git switch -c feat/<slug>        # 或 fix/ chore/ docs/
-```
-
-## 收尾
-
-```bash
+git fetch origin --prune
+git switch --no-track -c feat/<slug> origin/main    # 或 fix/ chore/ docs/
+# 完成改动、验证并提交后：
 git push -u origin HEAD
-gh pr create --base develop --title "feat: <摘要>" --body "Closes #<issue>"
-```
-
-## 合并
-
-功能分支合入 `develop` 用 squash：
-
-```bash
+gh pr create --base main --title 'feat: <摘要>' --body-file <file>
 gh pr merge --squash
 ```
 
-squash 合并后，远端分支由 `on-pr-merge.yml` 删除（`develop`、`main` 除外），关联 issue 由同一个工作流关闭。
-本地分支要自己清：`git switch develop && git pull --ff-only && git branch -d feat/<slug>`。
+常规标题前缀为 `feat:`、`fix:`、`chore:`、`docs:`、`test:`、`refactor:`，可带 `(scope)`。正文每个 issue 各用一整行 `Closes #N`；见 [issue tracker](issue-tracker.md)。
 
-## 发版：develop → main
+GitHub 原生关闭合入默认分支 `main` 的已关联 issue。远端只自动删除本仓库合并后仍指向同一提交的短分支（`feat/`、`fix/`、`chore/`、`docs/`、`test/`、`refactor/`、`revert/`、`release/`）；fork、`main`、`develop` 和其他分支名不删。保留 `delete_branch_on_merge` 为关闭。合并后的本地清理见 `AGENTS.md`。
 
-`MARKETING_VERSION` 是版本号的唯一来源，tag 形如 `v1.2.0`。发版是两步。
-
-**第一步**，在 `develop` 上提升版本号（`ZouZou.xcodeproj` 的 app target 两个配置都要改）：
-
-```bash
-git switch -c chore/bump-1.1
-git commit -am "chore: 版本号提升到 1.1"
-gh pr create --base develop --title "chore: 版本号提升到 1.1" --body "Closes #<issue>"
-gh pr merge --squash
-```
-
-**第二步**，开发版 PR：
-
-```bash
-gh pr create --base main --head develop --title "release: <摘要>"
-gh pr merge --merge
-```
-
-这里必须用 merge commit，不能用 squash。
-
-### 为什么发版用 merge commit
-
-squash 合入 `main` 后，`main` 上是一个与 `develop` 没有共享历史的新提交，两条分支的真实合并基点停在上一次同步的位置。此后 `develop` 改过的每个文件，在下次发版 PR 里都会被判定为"双方都改过"——冲突面是自上次发版以来改过的所有文件。
-
-而且 GitHub 对存在合并冲突的 PR **完全不触发** `pull_request` 工作流，所以发版 PR 连检查都不会跑，表现为"什么都没发生"。
-
-merge commit 让 `main` 真正包含 `develop` 的历史，下次发版是快进或普通合并，不再冲突，`git merge-base --is-ancestor` 这类判断也重新有意义。
-
-发版 PR 不要求关联 issue——它是流程动作，不是工作项，用 `release:` 前缀标识身份。
-
-合入 `main` 后 `on-pr-merge.yml` 读 `MARKETING_VERSION` 建 tag 和 release，release 标题带 `CURRENT_PROJECT_VERSION` 作为构建号，正文由 GitHub 自动生成 PR 列表。
-
-忘了提升版本号不会静默通过：`版本号必须前进` 检查在合并前就用最近 tag 比对，版本号没变或倒退直接变红。这是必需的，否则发版工作流会因为 tag 已存在而跳过，看起来像发了版，实际没有。
-
-`main` 永远等于某次已验证的 `develop` 状态，不在 `main` 上做任何直接修改。
-
-## 检查项
-
-`.github/workflows/branch-policy.yml` 与 `ios-ci.yml` 在以下情况让 PR 变红：
-
-| 检查 | 生效目标 | 失败条件 |
-| --- | --- | --- |
-| main 只接受来自 develop 的 PR | main | 来源不是 `develop` |
-| develop 不接受来自 main 的 PR | develop | 来源是 `main` |
-| PR 标题符合规范 | 两者 | 前缀不在白名单 |
-| PR 必须关联 issue | develop | 正文没有 `Closes #N` |
-| 版本号必须前进 | main | `MARKETING_VERSION` 不大于最近 tag |
-| 发版前构建与测试 | main | `xcodebuild test` 失败 |
-
-前五项都是 required check，红色叉号真正挡住合并。构建检查目前**不是** required——先让它跑通一次，确认不是环境性失败，再提升。
-
-## 构建与测试只挡发版 PR
-
-`ios-ci.yml` 只在 `develop → main` 的 PR 上跑。功能分支进 `develop` 不设构建门槛。
-
-这是刻意的取舍：`develop` 是可以返工的集成区，`main` 才是发布线。代价是坏代码能进 `develop`，但进不了 `main`。收窄范围的现实原因是成本——免费版私有仓库每月 $12 计算额度，macOS runner 每分钟 $0.062，约 193 分钟，全量挡每个 PR 会很快用完。
-
-CI 在模拟器上跑，验证的是编译和单元测试。三个 AMap 源文件的 `import` 都在 `#if !targetEnvironment(simulator)` 里，所以模拟器构建根本不编译也不链接高德；CI 因此**不验证高德真机行为**。工程把 `AMap.bundle` 无条件放进了 Resources 阶段，干净 checkout 下该文件不存在会让构建失败，CI 里用占位目录补上这个输入（见 `ios-ci.yml` 的注释），不引入 340 MB 私有二进制。
-
-## 已知限制
-
-- **issue 只能靠正文关键词关联。** GitHub 的 `closingIssuesReferences` 对目标为 `develop` 的 PR 恒为空——它编码的正是"只在合入默认分支时才关闭"的规则，所以这个字段不能用来替代正则。在 PR 侧栏手动 link 的 issue 不会被识别，必须写进正文。
-- **同步 `main` 到 `develop` 也用 merge commit。** 如果哪次发版前 `main` 有 `develop` 没有的内容（例如直接在 `main` 上做了紧急修复），从 `develop` 切分支、合入 `main`、再 PR 回 `develop`。这个 PR 同样必须用 merge commit，squash 会把同步白做掉。
-- **`gh pr merge --admin` 仍可绕过 ruleset。** 这是 GitHub 的设计，管理员保留应急通道。三条 ruleset 都没有 `bypass_actors`，正常合并路径无法绕过。
-
-## Ruleset
-
-三条 repository ruleset 叠加在 `develop` 和 `main` 上（Settings → Rules → Rulesets）：
-
-| 规则集 | 生效分支 | 作用 |
-| --- | --- | --- |
-| `protect-long-lived-branches` | develop, main | 禁止删除、禁止强制推送、必须走 PR、只允许 squash |
-| `require-branch-policy-main` | main | 必须通过 main 侧的三项检查 |
-| `require-branch-policy-develop` | develop | 必须通过 develop 侧的检查 |
-
-required checks 按分支拆开，是因为 `branch-policy.yml` 的 job 各带 `if` 条件：PR 进 `main` 时只跑 main 那几条，进 `develop` 时只跑另外几条。合成一条规则集会让 skipped 的 job 卡住合并。
-
-三条规则集都没有 `bypass_actors`，仓库所有者自己也不能绕过。
-
-免费个人账号的私有仓库可以创建 repository ruleset，不需要 Pro。这条是实测结论，早期版本文档写的"没有 Pro 就没有保护"是错的。
-
-分支删除因此有三重兜底：仓库设置 `delete_branch_on_merge` 已关闭；`on-pr-merge.yml` 删除前跳过 `develop`/`main`；ruleset 在服务端拒绝删除。`develop` 合入 `main` 之后仍然存在，靠的是后两层。
-
-绕开 PR 直接推送会被服务端拒绝：
-
-```
-remote: error: GH013: Repository rule violations found for refs/heads/develop.
-remote: - Changes must be made through a pull request.
-```
-
-首次克隆后需要启用钩子：
+首次克隆后启用本地守卫（它也拒绝删除 `main`、`develop`）：
 
 ```bash
 git config core.hooksPath .githooks
 ```
+
+## 发版（切换后）
+
+1. 由维护者决定发版，从最新 `origin/main` 切 `release/<version>`。把 `ZouZou.xcodeproj/project.pbxproj` 中 app 的 Debug、Release 两处 `MARKETING_VERSION` 改为同一个、更高的版本号；如需调整 `CURRENT_PROJECT_VERSION`，两处保持一致。普通 PR 不修改这两个字段。
+2. 提 `release: <摘要>` PR 合入 `main`（squash）。不强制关联 issue；若需要关闭 issue，也使用逐行 `Closes #N`。发版以**本仓库来源分支**识别，不靠可编辑的标题；改标题不能把普通 PR 变成发版。
+3. required checks 全绿才合。合并后自动在**实际合并提交**上建 `v<MARKETING_VERSION>` tag 和带构建号的 GitHub Release，正文由 GitHub 生成；不会因此自动提交 App Store。日常 PR 不打 tag。若发布失败，先检查 tag 是否指向该次合并提交，再重跑同一工作流，不要移动旧 tag。
+
+## `main` 的合并门禁
+
+| Required check（保持 GitHub Actions 来源） | 规则 |
+| --- | --- |
+| `PR 标题符合规范` | 日常 PR 和发版 PR 使用各自的标题；发版来源必须是本仓库。 |
+| `PR 必须关联 issue` | 日常 PR 至少有一整行 `Closes #N`；发版显式通过而非等待该检查。 |
+| `版本号必须前进` | 仅发版与已有 `v` 版本 tag 比较；常规 PR 显式检查版本字段未改。 |
+| `发版前构建与测试` | 名称保留兼容现有 ruleset；所有 ready 的 `main` PR 都跑，不只发版、不跳过文档。 |
+
+iOS CI 在 Mac runner 上测试 GitHub 合并候选（`refs/pull/<n>/merge`），沿用 `ZouZou` 模拟器编译和 `ZouZouTests`；高德资源用占位 bundle，不验证高德真机行为。GitHub 对有合并冲突的 PR 不生成可用的合并候选；先解冲突，再等检查重跑。开启「Require branches to be up to date before merging」，确保候选基于最新 `main`；不要用管理员绕过或降低 runner/测试要求。
+
+**保留 `edited` 的取舍：** 标题、正文编辑需要重跑分支策略；改目标分支到 `main` 也是 `edited`，不能指望还会收到 `synchronize`。iOS CI 对两种编辑都实跑，因此只改标题或正文也可能按 PR 编号取消在跑的构建，再为同一候选重跑，增加 Mac 用量和等待时间。不要直接移除 `edited`，也不要在纯元数据编辑时跳过 required job：GitHub 可把跳过的 job 视为成功，不能以此证明当前候选已测试，更不能假定已有可沿用的成功结果。按候选 SHA 分组只能让不同候选不互相取消，不能阻止同一候选上的编辑取消重跑；再按事件区分会让不同事件的重复构建并行，也不能替代覆盖验证。切换时不改并发策略，接受这项成本；合并前仍须看到当前候选实际构建和测试成功。
+
+## 一次性切换清单（维护者操作）
+
+1. **先收完 `develop` 上的本版改动。** 暂停新任务；迁移带 `chore:` 标题及真实 issue，正常 PR → `develop`（squash）。等计划内的 PR 各自评审合并；本版用旧拨盘，不把新拨盘分支合进来。单独在 `develop` 提版本号更新，不能沿用已发布的 `v1.0`。不把版本改动混进迁移提交。
+2. **保留所有当前 ruleset，确认最后一次发版能用 merge commit。** 在仓库 Settings → General 确认启用 Allow merge commits，再查 `main` 实际生效的所有 ruleset 和经典分支保护：PR 合并方式须允许 `merge`，且不能要求线性历史。切换准备时的只读核对结果：仓库和 `main` 均允许 merge 与 squash，未发现线性历史要求；发版当天仍须复核。若 merge commit 不可用，停下请维护者处理，不改用 squash/rebase，不绕过规则。
+
+   从本仓库 `develop` 提最后一个 `release:` PR → `main`。在确定发版提交后冻结 `develop`：不再向它推送或合入 PR，最终发版之后也不再以它为来源向 `main` 发版。等待当前四项检查（标题、`main 只接受来自 develop 的 PR`、版本、iOS）成功，也确认新的 `PR 必须关联 issue` 显式通过。用 **merge commit**（`gh pr merge --merge`），这样整个 `develop` 历史实际进入 `main`。fetch 后确认 `git merge-base --is-ancestor origin/develop origin/main` 成功。
+3. **先验证新版发布工作流，再换门禁。** 在默认分支 `main` 的实际合并提交上确认 `.github/workflows/on-pr-merge.yml` 是新版，且 Actions 中该工作流已启用。新版只为本仓库的 `release/*` 和临时例外 `develop` 发版，从合并事件的 `merge_commit_sha` 读取版本。
+
+   到 Actions 找最终发版 PR 对应的 `On merge` 运行，查看 `打 tag 并建 release` 成功且确实执行新版步骤「读取实际合并提交的版本并建 release」；核对 `v<MARKETING_VERSION>` tag 指向该 PR 的实际合并提交，GitHub Release 存在且构建号正确。仅看到 workflow 文件、同名运行成功或 tag/Release 存在都不够，旧工作流也可能创建发布。
+
+   若新版未运行、失败或无法确认，停止切换：保留旧来源门禁，不合并后续 `main` PR，等维护者解决并验证；不要移动旧 tag。
+4. **替换来源门禁，不留空档。** 在 Settings → Rules → Rulesets 编辑 **`require-branch-policy-main` (`28718521`)**：保留标题、版本、iOS 三项，加入 `PR 必须关联 issue`（四项都指定 GitHub Actions，integration `15368`），开启必须与目标分支最新同步（strict）。确认以上生效后才移除 `main 只接受来自 develop 的 PR`（可在同次保存原子替换，然后复核）。不要停用整个规则集。
+
+   在 **`protect-long-lived-branches` (`28717045`)** 中保留 `main` 的禁止删除、禁止强推、必须 PR；仅在最终发版和新版发布确认后，将 `main` 的允许方式收紧为 squash。不要增加 bypass。保持默认分支 `main` 和 `delete_branch_on_merge=false`。
+5. **用切换验证 PR 清掉临时例外，再恢复日常工作。** 此时只从 `origin/main` 开一个带真实 issue 的清理 PR：移除 `branch-policy.yml` 的旧 `main` 来源检查和标题、issue、版本检查里的 `develop` 发版例外，同时移除 `on-pr-merge.yml` 里准许 `develop` 发版的条件和脚本分支，发版只认本仓库的 `release/*`。
+
+   核对新版四项 required checks 都通过且失败会阻挡合并；旧来源检查如仍显示失败，也不再阻塞。squash 合入后确认 `main` 上临时例外已全部移除、GitHub 原生关 issue、未建 release，然后才恢复日常工作。清理未完成就暂停日常工作，继续冻结 `develop`，不能把清理留成可选事项。
+6. **退役 `develop`。** 继续保持冻结，关闭/迁移余下指向 `develop` 的 PR，保留还未合入 `main` 的工作；fetch 后再次确认 `origin/develop` 是 `origin/main` 的祖先。确认就绪后才停用 **`require-branch-policy-develop` (`28718523`)**、将 `develop` 从共享保护规则目标移除（保留 `main`），由维护者在 GitHub 删除 `develop`。最后可另提 PR 清理旧的 develop 检查、关 issue 自动化及两分支过渡说明。
+
+冻结 `develop` 之前，计划内收尾仍按旧入口：从 `origin/develop` 切分支、目标 `develop`、功能用 squash；旧的 `develop` 来源/标题/issue 门禁和合并后关 issue 继续有效。冻结后不再往 `develop` 合并；完成第 5 步前不恢复日常开发。不要为赶进度停用构建、改 required check 的名称或用 `--admin`。
