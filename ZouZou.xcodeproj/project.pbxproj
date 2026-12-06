@@ -357,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
@@ -387,7 +387,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
