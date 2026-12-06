@@ -71,13 +71,19 @@ struct SportSettingsView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            confirmButton
-                .background { blankTapArea.background(Color(uiColor: .systemBackground)) }
+            // The native keyboard toolbar can cover the footer in the compact sheet.
+            if !isEditingDuration {
+                confirmButton
+                    .background { blankTapArea.background(Color(uiColor: .systemBackground)) }
+            }
         }
         .background { blankTapArea.background(Color(uiColor: .systemBackground)) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
+                Button("好", action: confirmDurationSettings)
+                    .disabled(!model.canConfirmSettings)
+                    .accessibilityHint(confirmHint)
                 Spacer()
                 Button("完成") { finishDurationEditing() }
             }
@@ -133,12 +139,7 @@ struct SportSettingsView: View {
     }
 
     private var confirmButton: some View {
-        Button {
-            // Ignore the tail of a double tap on the destination in the previous panel.
-            finishDurationEditing()
-            guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
-            confirm()
-        } label: {
+        Button(action: confirmDurationSettings) {
             Group {
                 if model.canConfirmSettings && colorScheme == .dark {
                     Text("好").foregroundStyle(Color(red: 16 / 255, green: 20 / 255, blue: 18 / 255))
@@ -156,9 +157,19 @@ struct SportSettingsView: View {
         .padding(.horizontal, horizontalInset)
         .padding(.top, 16)
         .padding(.bottom, 8)
-        .accessibilityHint(model.canConfirmSettings
-                           ? (model.isTimedSettings ? "开始定时往返" : "按这些设置找路线")
-                           : "正在找你的位置")
+        .accessibilityHint(confirmHint)
+    }
+
+    private var confirmHint: LocalizedStringKey {
+        guard model.canConfirmSettings else { return "正在找你的位置" }
+        return model.isTimedSettings ? "开始定时往返" : "按这些设置找路线"
+    }
+
+    private func confirmDurationSettings() {
+        // Commit the typed duration before confirming; ignore a double tap from the previous panel.
+        finishDurationEditing()
+        guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
+        confirm()
     }
 
     @ViewBuilder
