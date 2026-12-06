@@ -1,18 +1,11 @@
 name: iOS CI
 
-# 只在 develop → main 的发版 PR 上跑构建和测试。
-#
-# 功能分支进 develop 不设构建门槛，这是刻意的取舍：develop 是可以返工的集成区，
-# main 才是发布线。代价是坏代码能进 develop，但进不了 main。
-#
-# 触发范围收窄还有一个现实原因：GitHub 免费版私有仓库每月 $12 计算额度，
-# macOS runner $0.062/分钟，约 193 分钟。只在发版时跑，一次 8–10 分钟，用不完。
-#
-# 这里验证的是模拟器构建与单元测试，不是高德真机行为。
+# 所有 ready 的 main PR 都验证模拟器构建与单元测试，包括非发版 PR。
+# develop 在最终迁移发版之前沿用旧流程。此任务不验证高德真机行为。
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
     branches: [main]
 
 concurrency:
@@ -31,7 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          # pull_request 默认 checkout refs/pull/<number>/merge。
+          persist-credentials: false
 
       - name: 选择 Xcode
         run: |

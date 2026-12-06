@@ -75,6 +75,8 @@ enum NavigationGeometry {
     static let loopLeaveDistance: Double = 100
     /// 开始导航后这么久之内不判到达。
     static let minimumArrivalSeconds: TimeInterval = 10
+    /// 定时往返回家半径：距起点 50 米内判按时到家（v25 §6）。
+    static let timedTripHomeRadius: Double = 50
     /// 匹配路线位置时，超前于当前进度这么多米之后的路段要加罚，免得绕圈起点被认成终点。
     static let lookAheadFreeMeters: Double = 100
     static let lookAheadPenaltyPerMeter: Double = 0.1
@@ -181,7 +183,13 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     var travelledDistance: Double { travelledDistanceMeters }
     /// 当前定位离路线的距离；只在引导返回时用于界面展示。
     private(set) var distanceFromRoute: Double?
-    private(set) var lastSpokenText = ""
+    /// 定时往返（v25 §6）：导航中为 true；计时卡、往回走提醒、回家判定都用它。
+    private(set) var isTimedTrip = false
+    /// 定时往返：已提醒「该往回走了」。只提醒一次。
+    private(set) var hasRemindedReturn = false
+    /// 定时往返提醒时刻已过、还没回家：计时卡文案换成「该往回走了」。
+    var isReminderActive: Bool { isTimedTrip && hasRemindedReturn && isActive }
+    var lastSpokenText = ""
     var errorMessage: String?
 
     @ObservationIgnored private let locationManager = CLLocationManager()
@@ -252,7 +260,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         activity = context.activity
         pace = context.pace
         targetDuration = context.targetDurationSeconds
-        steps = context.route.navigationSteps ?? []
+        isTimedTrip = context.isTimedTrip
+        hasRemindedReturn = false
+        steps = context.isTimedTrip ? [] : (context.route.navigationSteps ?? [])
         startedAt = now
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
@@ -273,7 +283,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             locationManager.showsBackgroundLocationIndicator = true
             locationManager.startUpdatingLocation()
         }
-        speak(steps.first?.instruction ?? "开始导航")
+        if isTimedTrip {
+            speak("开始定时往返，到时间会提醒你往回走")
+        } else {
+            speak(steps.first?.instruction ?? "开始导航")
+        }
         NavigationLog.route(context.route.coordinates)
     }
 
@@ -289,6 +303,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         route = nil
         origin = nil
         destination = nil
+        isTimedTrip = false
+        hasRemindedReturn = false
         lastLocation = nil
         travelledDistanceMeters = 0
         hasBeenFarFromStart = false
@@ -340,6 +356,23 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
         if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
         lastLocation = location
+
+        // 定时往返（v25 §6）：无路线无转向；到一半提醒一次，距起点 50 米判回家。
+        if isTimedTrip {
+            let elapsed = elapsedTime(at: now)
+            if !hasRemindedReturn, elapsed >= targetDuration / 2 {
+                hasRemindedReturn = true
+                speak("该往回走了")
+            }
+            // 到家判定：得先真的出门（走过 100 米以上），否则刚站上起点就判「到家了」。
+            let wentOut = travelledDistanceMeters >= NavigationGeometry.loopLeaveDistance
+            if wentOut, elapsed >= NavigationGeometry.minimumArrivalSeconds,
+               location.distance(to: tripStart) <= NavigationGeometry.timedTripHomeRadius {
+                arrive()
+            }
+            return
+        }
+
         // 绕圈：是否离开过起点 100 米以上。
         if location.distance(to: tripStart) > NavigationGeometry.loopLeaveDistance { hasBeenFarFromStart = true }
 
@@ -424,6 +457,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func updatePrompt(distance: Double?) {
+        guard !isTimedTrip else { return }
         guard let distance, steps.indices.contains(nextStepIndex) else { return }
         let instruction = steps[nextStepIndex].instruction
         currentInstruction = instruction
@@ -442,6 +476,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func reroute(from location: Coordinate, now: Date) {
+        guard !isTimedTrip else { return }
         guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
@@ -498,9 +533,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         state = .arrived
         distanceRemaining = 0
         distanceToNextStep = nil
-        currentInstruction = "已到达目的地"
+        currentInstruction = isTimedTrip ? "到家了" : "已到达目的地"
         if usesSystemServices { locationManager.stopUpdatingLocation() }
-        speak("已到达目的地")
+        speak(currentInstruction)
     }
 
     /// 已运动时长：开始导航至今的实际时间，未开始时为 0。

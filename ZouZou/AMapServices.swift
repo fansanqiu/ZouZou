@@ -2,21 +2,11 @@ import Foundation
 #if !targetEnvironment(simulator)
 @preconcurrency import AMapSearchKit
 
-struct AMapPlaceService: PlaceSearching, NearbyPlaceSearching {
+struct AMapPlaceService: PlaceSearching {
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         guard case .places(let places) = try await AMapRequest.perform(.search(query, coordinate)) else { throw AppError.invalidResponse }
         guard let coordinate else { return places }
         return places.sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
-    }
-
-    func places(near coordinate: Coordinate) async throws -> [Place] {
-        async let response = AMapRequest.perform(.nearby(coordinate))
-        async let address = AMapRequest.perform(.address(coordinate))
-        guard case .places(let places) = try await response else { throw AppError.invalidResponse }
-        let nearby = MapKitPlaceService.nearbyList(places, around: coordinate)
-        var name = nearby.first.flatMap { $0.coordinate.distance(to: coordinate) <= 100 ? $0.name : nil } ?? Place.unnamedPinName
-        if case .address(let value) = try? await address, !value.isEmpty { name = value }
-        return [Place.pin(at: coordinate, name: name)] + nearby
     }
 }
 
@@ -84,7 +74,6 @@ enum AMapRouteGeometry {
 private final class AMapRequest: NSObject, @preconcurrency AMapSearchDelegate {
     enum Query: Sendable {
         case search(String, Coordinate?)
-        case nearby(Coordinate)
         case address(Coordinate)
         case route(Coordinate, Coordinate, Activity)
     }
@@ -133,14 +122,6 @@ private final class AMapRequest: NSObject, @preconcurrency AMapSearchDelegate {
                     request.offset = 20
                     request.location = center.map(Self.point)
                     api.aMapPOIKeywordsSearch(request)
-                case .nearby(let center):
-                    let request = AMapPOIAroundSearchRequest()
-                    request.location = Self.point(center)
-                    request.radius = 300
-                    request.offset = 25
-                    request.types = "150500|120300|120200|050000"
-                    request.sortrule = 0
-                    api.aMapPOIAroundSearch(request)
                 case .address(let center):
                     let request = AMapReGeocodeSearchRequest()
                     request.location = Self.point(center)

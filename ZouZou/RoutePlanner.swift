@@ -277,7 +277,7 @@ struct RoutePlanner: Sendable {
 
     private func targetDistance(pace: Pace, duration: TimeInterval) -> Double {
         switch pace.activity {
-        case .running: duration / 60 / pace.value * 1_000
+        case .walking, .running: duration / 60 / pace.value * 1_000
         case .cycling: duration / 3_600 * pace.value * 1_000
         }
     }

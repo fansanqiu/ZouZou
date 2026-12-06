@@ -43,17 +43,19 @@ enum MapProvider: String, CaseIterable, Identifiable {
         }
     }
 
-    @MainActor func makeModel() -> PlannerModel {
-        #if targetEnvironment(simulator)
-        return PlannerModel()
-        #else
-        switch self {
-        case .amap:
-            PlannerModel(planner: RoutePlanner(routing: AMapRouteService()), placeSearch: AMapPlaceService(), nearbySearch: AMapPlaceService())
-        case .personal:
-            PlannerModel()
+    @MainActor func makeModel(preferences: UserDefaults = .standard) -> PlannerModel {
+        let hasConsent = preferences.bool(forKey: consentKey)
+        #if !targetEnvironment(simulator)
+        if self == .amap {
+            return PlannerModel(
+                planner: RoutePlanner(routing: AMapRouteService()),
+                placeSearch: AMapPlaceService(),
+                preferences: preferences,
+                isMapServiceAllowed: hasConsent
+            )
         }
         #endif
+        return PlannerModel(preferences: preferences, isMapServiceAllowed: hasConsent)
     }
 
     func makePlanner() -> RoutePlanner {

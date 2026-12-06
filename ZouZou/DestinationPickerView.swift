@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 选点页：顶部固定搜索框；最近使用横排胶囊，附近地点竖排卡片。点任意一项即确定终点（进运动设置）。
+/// 选点页：顶部快速开始条（v25 §1）与固定搜索框；大头针行（拖地图移动大头针，点它用这里出发）+ 定时往返胶囊 + 最近使用横排胶囊。点任意一项即确定终点（进运动设置）。
 struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
     var isDestinationFocused: FocusState<Bool>.Binding
@@ -9,8 +9,16 @@ struct DestinationPickerView: View {
     let choose: (Place) -> Void
     /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
     var submitSearch: () -> Void = {}
+    /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
+    let showMapConsent: () -> Void
     /// 面板底部「隐私说明」：打开完整说明。
     var showPrivacy: (() -> Void)? = nil
+    /// 点快速开始条：按上次的设置直接出发（v25 §1）。
+    var quickStart: () -> Void = {}
+    /// 点模式胶囊：去某地只切模式；绕圈 / 定时往返由调用方直接弹设置。
+    var chooseMode: (PlannerMode) -> Void = { _ in }
+    /// 未同意地图服务之前：不出快速开始条和模式胶囊（占位面板保持 v24 样子）。
+    var showsV25Entries: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -18,10 +26,20 @@ struct DestinationPickerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 搜索框固定在顶部，不随列表滚动。
+            // 快速开始条、模式胶囊与搜索框固定在顶部，不随列表滚动。
+            if showsV25Entries {
+                if let last = model.lastDeparture {
+                    QuickStartBar(last: last, start: quickStart)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                }
+                modeCapsuleRow
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             searchField
             List {
-                if let prompt = model.locationPrompt {
+                if model.isMapServiceAllowed, let prompt = model.locationPrompt {
                     Section {
                         locationPromptRow(prompt)
                     }
@@ -30,10 +48,10 @@ struct DestinationPickerView: View {
                 if isSearchActive {
                     searchSection
                 } else {
+                    pinSection
                     if !model.recentPlaces.isEmpty {
                         recentSection
                     }
-                    nearbySection
                 }
                 if let showPrivacy {
                     Section {
@@ -50,7 +68,6 @@ struct DestinationPickerView: View {
             .scrollContentBackground(isWideLayout ? .automatic : .hidden)
             .scrollDismissesKeyboard(.interactively)
         }
-        .animation(motion, value: model.nearbyPlaces.map(\.id))
         .animation(motion, value: model.searchResults.map(\.id))
         .animation(motion, value: model.isLocatingPin)
         .animation(motion, value: model.recentPlaces.map(\.id))
@@ -81,9 +98,35 @@ struct DestinationPickerView: View {
         .accessibilityHint("打开系统设置")
     }
 
-    /// 没同意地图服务之前不显示搜索结果（还没搜），列表保持附近那一项。
+    /// 没同意地图服务之前不显示搜索结果（还没搜），列表保持大头针行和最近使用。
     private var isSearchActive: Bool {
         model.isMapServiceAllowed && !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 三选一模式胶囊（v25 §1）：去某地 / 绕圈 / 定时往返，等宽 h44，记住上次选择。
+    private var modeCapsuleRow: some View {
+        HStack(spacing: 8) {
+            modeCapsule(.destination)
+            modeCapsule(.loop)
+            modeCapsule(.timedTrip)
+        }
+        .sensoryFeedback(.selection, trigger: model.mode)
+    }
+
+    private func modeCapsule(_ mode: PlannerMode) -> some View {
+        let isOn = model.mode == mode
+        return Button {
+            chooseMode(mode)
+        } label: {
+            Label(mode.title, systemImage: mode.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(isOn ? Color.onAccent : .primary)
+                .background(isOn ? Color.accentColor : Color(.tertiarySystemFill), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var searchField: some View {
@@ -126,7 +169,7 @@ struct DestinationPickerView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(model.searchResults) { place in
-                    placeRow(place, icon: PlaceIcon(category: place.category, fallback: .search))
+                    placeRow(place, icon: PlaceIcon(category: place.category))
                 }
             }
         }
@@ -181,59 +224,48 @@ struct DestinationPickerView: View {
         }
     }
 
-    /// 附近：白底卡片列表，第一项是大头针所在位置（离得近时为绕圈）。
+    /// 大头针行（原型 v5）：独立一行，不在「附近」分组下；图标墨绿。地图移动时显示"正在定位…"。
+    /// 未同意地图服务（原型 v6）：灰态「未开启地图」一行，点它重新打开应用内同意卡。
     @ViewBuilder
-    private var nearbySection: some View {
+    private var pinSection: some View {
         Section {
-            if let first = model.nearbyPlaces.first {
-                pinRow(first)
-                if model.showsNearbySkeleton {
-                    ForEach(0..<3, id: \.self) { index in
-                        SkeletonRow().opacity(index == 2 ? 0.6 : 1)
+            if !model.isMapServiceAllowed {
+                Button(action: showMapConsent) {
+                    HStack(spacing: 12) {
+                        PlaceIcon.pinDisabled
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("未开启地图")
+                                .foregroundStyle(.secondary)
+                            Text("查看地图服务说明")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else if model.isNearbyEmpty {
-                    Text("附近没找到地点，拖动地图试试")
-                        .font(.subheadline)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("未开启地图")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("查看地图服务说明")
+            } else if model.isLocatingPin {
+                HStack(spacing: 12) {
+                    PlaceIcon.pin
+                    Text("正在定位…")
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(model.nearbyPlaces.dropFirst()) { place in
-                        placeRow(place, icon: PlaceIcon(category: place.category, fallback: .nearby))
-                    }
+                    Spacer()
                 }
+                .accessibilityElement(children: .combine)
             } else {
-                ForEach(0..<3, id: \.self) { index in
-                    SkeletonRow().opacity(index == 2 ? 0.6 : 1)
-                }
+                placeRow(model.pinPlace, icon: .pin)
             }
-        } header: {
-            Text("附近")
-                .textCase(nil)
-                .font(.headline)
-                .foregroundStyle(.primary)
         }
         // 卡片实底：不让面板后面的地图颜色透进来。
         .listRowBackground(Color.cardBackground)
     }
 
-    /// 第一项：地图移动或加载期间显示"正在定位…"，保留其余各项，列表不闪烁。
-    @ViewBuilder
-    private func pinRow(_ place: Place) -> some View {
-        if model.isLocatingPin {
-            HStack(spacing: 12) {
-                PlaceIcon.pin
-                Text("正在定位…")
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .accessibilityElement(children: .combine)
-        } else if place.isPreConsentPin || (place.isPin && model.isLoopCandidate(place)) {
-            placeRow(place, icon: .pin, showsLoopTag: true)
-        } else {
-            placeRow(place, icon: .pin)
-        }
-    }
-
-    private func placeRow(_ place: Place, icon: PlaceIcon, showsLoopTag: Bool = false) -> some View {
+    private func placeRow(_ place: Place, icon: PlaceIcon) -> some View {
         let detail = model.placeDetail(place)
         return Button {
             choose(place)
@@ -241,18 +273,8 @@ struct DestinationPickerView: View {
             HStack(spacing: 12) {
                 icon
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(place.name)
-                            .foregroundStyle(.primary)
-                        if showsLoopTag {
-                            Text("绕圈")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Color.accentSoft, in: .rect(cornerRadius: 6))
-                        }
-                    }
+                    Text(place.name)
+                        .foregroundStyle(.primary)
                     if !detail.isEmpty {
                         Text(detail)
                             .font(.subheadline)
@@ -269,30 +291,60 @@ struct DestinationPickerView: View {
     }
 }
 
-/// 附近地点加载中的一行骨架：圆图标 + 两条灰条。
-private struct SkeletonRow: View {
+/// 快速开始条（v25 §1）：按上次的设置直接出发。
+private struct QuickStartBar: View {
+    let last: LastDeparture
+    let start: () -> Void
+
     var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(Color(.tertiarySystemFill)).frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 6) {
-                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 120, height: 12)
-                Capsule().fill(Color(.tertiarySystemFill)).frame(width: 180, height: 10)
+        Button(action: start) {
+            HStack(spacing: 12) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.accentColor, in: .circle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("快速开始")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("上次 · \(last.line)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 22))
+                    Text("出发")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
             }
-            Spacer()
+            .padding(.leading, 6)
+            .padding(.trailing, 14)
+            .frame(height: 52)
+            .background(Color.accentSoft, in: .capsule)
+            .contentShape(.capsule)
         }
-        .frame(minHeight: 40)
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("快速开始，按上次的设置出发")
+        .accessibilityValue("上次 · \(last.line)")
     }
 }
 
-/// 列表图标：彩色圆底加白色符号。大头针所在位置用主色，附近地点按类别区分，其余为灰色。
+/// 列表图标：彩色圆底加白色符号。大头针行墨绿，搜索结果按类别区分，其余为灰色。
 private struct PlaceIcon: View {
     let symbol: String
     let color: Color
 
-    enum Fallback { case nearby, search }
-
-    static let pin = PlaceIcon(symbol: "mappin", color: .accentColor)
+    static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
+    static let pinDisabled = PlaceIcon(symbol: "mappin", color: .gray)
     static let loop = PlaceIcon(symbol: "arrow.triangle.2.circlepath", color: .accentColor)
 
     init(symbol: String, color: Color) {
@@ -300,13 +352,13 @@ private struct PlaceIcon: View {
         self.color = color
     }
 
-    init(category: PlaceCategory?, fallback: Fallback) {
+    init(category: PlaceCategory?) {
         switch category {
         case .subway?: self.init(symbol: "tram.fill", color: .blue)
         case .residential?: self.init(symbol: "house.fill", color: .orange)
         case .office?: self.init(symbol: "building.2.fill", color: .indigo)
         case .restaurant?: self.init(symbol: "fork.knife", color: .pink)
-        case nil: self.init(symbol: fallback == .search ? "magnifyingglass" : "mappin", color: .gray)
+        case nil: self.init(symbol: "magnifyingglass", color: .gray)
         }
     }
 

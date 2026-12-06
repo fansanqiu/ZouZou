@@ -32,13 +32,40 @@ struct Coordinate: Codable, Hashable, Sendable {
 }
 
 enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
+    case walking
     case running
     case cycling
 
     var id: Self { self }
-    var title: String { self == .running ? "跑步" : "骑行" }
-    var symbol: String { self == .running ? "figure.run" : "bicycle" }
-    var costing: String { self == .running ? "pedestrian" : "bicycle" }
+    var title: String {
+        switch self {
+        case .walking: "散步"
+        case .running: "跑步"
+        case .cycling: "骑行"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .walking: "figure.walk"
+        case .running: "figure.run"
+        case .cycling: "bicycle"
+        }
+    }
+    var costing: String {
+        switch self {
+        case .walking, .running: "pedestrian"
+        case .cycling: "bicycle"
+        }
+    }
+
+    /// 界面动词：跑一圈 / 骑一圈 / 走一走。
+    var verb: String {
+        switch self {
+        case .walking: "走"
+        case .running: "跑"
+        case .cycling: "骑"
+        }
+    }
 }
 
 /// 期望总耗时（分钟）：运动设置转盘的档位，10–90 分钟每 5 分钟一档。
@@ -68,14 +95,19 @@ struct Pace: Codable, Equatable, Sendable {
     /// 跑步为分钟/公里，骑行为公里/小时。
     let value: Double
 
-    /// 首次使用时的配速：跑步 6:00 分/公里，骑行 24 公里/小时。
+    /// 首次使用时的配速：散步 12 分/公里，跑步 6:00 分/公里，骑行 24 公里/小时。
     static func initial(for activity: Activity) -> Pace {
-        activity == .running ? Pace(activity: .running, value: 6) : Pace(activity: .cycling, value: 24)
+        switch activity {
+        case .walking: Pace(activity: .walking, value: 12)
+        case .running: Pace(activity: .running, value: 6)
+        case .cycling: Pace(activity: .cycling, value: 24)
+        }
     }
 
-    /// 三档预设：跑步 7.0/6.0/5.0 分/公里（轻松/日常/快跑），骑行 20/24/30 公里/小时（轻松骑/日常骑/快骑）。
+    /// 三档预设：散步 14/12/10 分/公里（慢走/散步/快走），跑步 7.0/6.0/5.0 分/公里（轻松/日常/快跑），骑行 20/24/30 公里/小时（轻松骑/日常骑/快骑）。
     static func presets(for activity: Activity) -> [Pace] {
         switch activity {
+        case .walking: [14, 12, 10].map { Pace(activity: .walking, value: $0) }
         case .running: [7, 6, 5].map { Pace(activity: .running, value: $0) }
         case .cycling: [20, 24, 30].map { Pace(activity: .cycling, value: $0) }
         }
@@ -88,7 +120,7 @@ struct Pace: Codable, Equatable, Sendable {
 
     func duration(for distanceMeters: Double) -> TimeInterval {
         switch activity {
-        case .running:
+        case .walking, .running:
             return distanceMeters / 1_000 * value * 60
         case .cycling:
             return distanceMeters / 1_000 / value * 3_600
@@ -98,7 +130,7 @@ struct Pace: Codable, Equatable, Sendable {
     /// 这段时间能跑/骑的距离（米）。
     func distance(for duration: TimeInterval) -> Double {
         switch activity {
-        case .running:
+        case .walking, .running:
             return duration / 60 / value * 1_000
         case .cycling:
             return duration / 3_600 * value * 1_000
@@ -112,7 +144,12 @@ struct Pace: Codable, Equatable, Sendable {
     var presetName: String? {
         let presets = Self.presets(for: activity)
         guard let index = presets.firstIndex(of: self) else { return nil }
-        let names = activity == .running ? ["轻松", "日常", "快跑"] : ["轻松骑", "日常骑", "快骑"]
+        let names: [String]
+        switch activity {
+        case .walking: names = ["慢走", "散步", "快走"]
+        case .running: names = ["轻松", "日常", "快跑"]
+        case .cycling: names = ["轻松骑", "日常骑", "快骑"]
+        }
         return names[index]
     }
 
@@ -140,7 +177,7 @@ enum PlaceCategory: String, Codable, Hashable, Sendable {
 }
 
 extension Place {
-    /// 大头针所在位置的标识：附近地点的第一项总是它。
+    /// 大头针所在位置的标识：选点页大头针行用它。
     static let pinID = "pin"
     /// 反向地理编码取不到名称时，大头针所在位置的名称。
     static let unnamedPinName = "地图上的位置"
@@ -177,16 +214,6 @@ extension Place {
         Place(id: pinID, name: name, subtitle: subtitle, coordinate: coordinate)
     }
 
-    /// 同意地图服务之前，附近列表里唯一的一项的副标题。
-    static let preConsentPinSubtitle = "从这里出发跑一圈"
-
-    /// 同意地图服务之前的唯一一项：「大头针这里」，绕圈。同意并拿到位置后换成当前位置的绕圈。
-    static func preConsentPin(at coordinate: Coordinate) -> Place {
-        pin(at: coordinate, name: pinName, subtitle: preConsentPinSubtitle)
-    }
-
-    var isPreConsentPin: Bool { isPin && subtitle == Self.preConsentPinSubtitle }
-
     /// 是否为大头针所在位置。
     var isPin: Bool { id == Self.pinID }
 
@@ -206,6 +233,52 @@ struct RoutePlanRequest: Sendable {
     var excludingSignatures: Set<String> = []
     /// 终点是具体地点（不是大头针）：再近也按点到点规划。
     var forcesPointToPoint = false
+}
+
+/// 选点页三选一：去某地、绕圈、定时往返。记住上次选择。
+enum PlannerMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case destination
+    case loop
+    case timedTrip
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .destination: "去某地"
+        case .loop: "绕圈"
+        case .timedTrip: "定时往返"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .destination: "mappin.and.ellipse"
+        case .loop: "arrow.triangle.capsulepath"
+        case .timedTrip: "timer"
+        }
+    }
+}
+
+/// 上次出发的完整设置：快速开始条用它直接出发（v25 §1）。
+struct LastDeparture: Codable, Equatable {
+    var mode: PlannerMode
+    var activity: Activity
+    var minutes: Int
+    var paceValue: Double
+    /// 去某地时的终点；绕圈 / 定时往返为 nil。
+    var place: Place?
+
+    /// 快速开始条第二行：「跑步 30 分钟 · 日常 · 人民公园」。
+    var line: String {
+        var parts = ["\(activity.title) \(minutes) 分钟"]
+        if let name = Pace(activity: activity, value: paceValue).presetName { parts.append(name) }
+        switch mode {
+        case .loop: parts = ["\(activity.title) \(minutes) 分钟 · 绕圈"]
+        case .timedTrip: parts = ["定时往返 · \(activity.title) \(minutes) 分钟"]
+        case .destination: break
+        }
+        if let place { parts.append(place.name) }
+        return parts.joined(separator: " · ")
+    }
 }
 
 struct NavigationStep: Codable, Equatable, Sendable {
@@ -268,6 +341,16 @@ struct NavigationContext: Sendable {
     let activity: Activity
     let pace: Pace
     let targetDurationSeconds: TimeInterval
+    /// 定时往返（v25 §6）：不画路线、无转向卡，计时卡顶在转向卡位置。
+    var isTimedTrip: Bool = false
+
+    /// 目标配速换成秒/公里（骑行也换算），小结点评用。
+    var targetPaceSecondsPerKilometer: Double {
+        switch activity {
+        case .walking, .running: pace.value * 60
+        case .cycling: 3_600 / pace.value
+        }
+    }
 }
 
 enum RouteMatch: String, Sendable {

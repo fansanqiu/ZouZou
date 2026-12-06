@@ -3,11 +3,14 @@ name: Branch policy
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
+    branches: [develop, main]
 
 permissions:
   contents: read
 
 jobs:
+  # 过渡门禁：最终 develop → main 发版仍需要这个同名检查。切换 ruleset
+  # 后常规短分支会显示此项失败，但不再阻塞；确认切换后另提 PR 移除。
   main-only-from-develop:
     name: main 只接受来自 develop 的 PR
     if: github.event.pull_request.base.ref == 'main'
@@ -15,12 +18,13 @@ jobs:
     steps:
       - env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ "$HEAD_REF" = "develop" ]; then
+          if [ "$HEAD_REF" = develop ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             echo "来源为 develop，允许。"
             exit 0
           fi
-          echo "::error::main 只接受来自 develop 的合并，本 PR 来源为 '$HEAD_REF'。请改为向 develop 提交 PR。"
+          echo "::error::这是过渡检查。最终发版仅接受本仓库 develop；管理员切换规则后，短分支无需通过本项。"
           exit 1
 
   develop-not-from-main:
@@ -42,19 +46,28 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
-      # 仓库只允许 squash 合并，PR 标题会原样成为 develop / main 上的提交主题，
-      # 所以标题格式就是提交历史格式。
       - env:
           TITLE: ${{ github.event.pull_request.title }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ "$BASE_REF" = "main" ]; then
-            if printf '%s' "$TITLE" | grep -Eq '^release(\([a-z0-9._-]+\))?!?: .+'; then
-              echo "发版 PR 标题合规：$TITLE"
-              exit 0
-            fi
-            echo "::error::main 目标的 PR 标题必须形如 'release: <摘要>'，当前为 '$TITLE'。"
-            exit 1
+          if [ "$BASE_REF" = main ]; then
+            case "$HEAD_REF" in
+              develop|release/*)
+                if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] &&
+                   printf '%s' "$TITLE" | grep -Eq '^release(\([a-z0-9._-]+\))?!?: .+'; then
+                  echo "发版 PR 标题合规。"
+                  exit 0
+                fi
+                echo "::error::发版 PR 必须来自本仓库的 release/*（过渡期为 develop），且标题使用 release: 前缀。"
+                exit 1
+                ;;
+              main)
+                echo "::error::不接受以 main 为来源的 PR。"
+                exit 1
+                ;;
+            esac
           fi
 
           if printf '%s' "$TITLE" | grep -Eq '^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._-]+\))?!?: .+'; then
@@ -63,20 +76,58 @@ jobs:
           fi
 
           echo "::error::PR 标题必须形如 'feat: 中文描述'。前缀取 feat/fix/chore/docs/test/refactor，可带 (scope)，如 'chore(ci): 收紧检查'。当前为 '$TITLE'。"
+          # 没有这一行时，脚本以 0 退出，GitHub 按退出码判定步骤，这个检查就
+          # 永远通过——::error:: 只是注解，不改变结果。
+          exit 1
 
   require-linked-issue:
     name: PR 必须关联 issue
-    if: github.event.pull_request.base.ref == 'develop' && github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
-      # 只认正文关键词。GitHub 的 closingIssuesReferences 对 develop 目标的 PR 恒为空
-      # （它编码的是"合入默认分支才关闭"的规则），所以侧栏手动 link 的 issue 在这里不算数。
-      #
-      # 关键词必须独占一行（允许 - / * 列表符），不能在句中。否则正文里引用
-      # "Closes #1, #2" 这类示例文本会被当成真实关联。
       - env:
           BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
+          if [ "$BASE_REF" = main ]; then
+            if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+              case "$HEAD_REF" in
+                develop|release/*) echo "发版流程 PR 不要求关联 issue。"; exit 0 ;;
+              esac
+            fi
+
+            # 排除 Markdown 围栏代码块、HTML 注释与缩进代码；侧栏链接不算。
+            if python3 - <<'PYCODE'
+          import os
+          import re
+          import sys
+
+          body = re.sub(r"<!--.*?(?:-->|\Z)", " ", os.environ["BODY"], flags=re.S)
+          fence = None
+          for line in body.splitlines():
+              marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+              if fence:
+                  if marker and marker[1].startswith(fence) and not marker[2].strip():
+                      fence = None
+                  continue
+              if marker:
+                  fence = marker[1]
+                  continue
+              if re.fullmatch(r"Closes #[1-9][0-9]*", line):
+                  sys.exit(0)
+          sys.exit(1)
+          PYCODE
+            then
+              echo "已关联 issue。"
+              exit 0
+            fi
+            echo "::error::PR 正文必须有独立的 'Closes #N' 行；每个 issue 用一行，不加列表符、逗号或额外文字。"
+            exit 1
+          fi
+
+          # develop 过渡期保留旧解析，与 on-pr-merge.yml 的关 issue 逻辑一致。
           if printf '%s' "$BODY" \
             | grep -Eqi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*'; then
             echo "已关联 issue，允许。"
@@ -87,52 +138,75 @@ jobs:
 
   version-bumped:
     name: 版本号必须前进
-    if: github.event.pull_request.base.ref == 'main'
+    if: github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
-      # 没有这道检查，忘记改 MARKETING_VERSION 时发版工作流会因 tag 已存在而静默跳过，
-      # 看起来像发了版，实际没有。
-      - name: 读取待合入的版本号
+      # 与 iOS CI 使用同一合并候选；不运行 PR 中的脚本或保留 git 凭据。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 检查发版版本号或保护日常 PR 的版本字段
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          pbx="$(gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/$REPO/contents/ZouZou.xcodeproj/project.pbxproj?ref=$SHA")"
-          version="$(printf '%s' "$pbx" \
-            | grep -o 'MARKETING_VERSION = [^;]*;' \
-            | head -1 | sed 's/.*= //; s/;//' | tr -d ' "')"
+          python3 - <<'PYCODE'
+          import os
+          import re
+          import subprocess
 
-          if [ -z "$version" ]; then
-            echo "::error::没有在 project.pbxproj 里找到 MARKETING_VERSION。"
-            exit 1
-          fi
+          path = "ZouZou.xcodeproj/project.pbxproj"
+          fields = ("MARKETING_VERSION", "CURRENT_PROJECT_VERSION")
 
-          echo "待发版版本号：$version"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True)
 
-      - name: 与最近 tag 比较
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          latest="$(gh api "repos/$REPO/git/matching-refs/tags/v" \
-            --jq '.[].ref' 2>/dev/null \
-            | sed 's|refs/tags/v||' | sort -V | tail -1 || true)"
+          def settings(ref):
+              project = git("show", f"{ref}:{path}")
+              return {
+                  field: sorted(re.findall(rf"^[ \t]*{field}[ \t]*=[ \t]*([^;\n]+);", project, re.M))
+                  for field in fields
+              }
 
-          if [ -z "$latest" ]; then
-            echo "还没有 v* tag，这是首次发版，允许 $VERSION。"
-            exit 0
-          fi
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
 
-          echo "最近 tag：v$latest，待发版：$VERSION"
-          highest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)"
+          base, merged = settings(os.environ["BASE_SHA"]), settings("HEAD")
+          head_ref = os.environ["HEAD_REF"]
+          release = os.environ["HEAD_REPO"] == os.environ["GITHUB_REPOSITORY"] and (
+              head_ref == "develop" or head_ref.startswith("release/")
+          )
+          if not release:
+              if base != merged:
+                  fail("日常 PR 不得改 MARKETING_VERSION 或 CURRENT_PROJECT_VERSION；请用独立的发版 PR。")
+              print("日常 PR 未改版本字段；不要求版本前进。")
+              raise SystemExit(0)
 
-          if [ "$highest" = "$VERSION" ] && [ "$latest" != "$VERSION" ]; then
-            echo "版本号已前进：v$latest → v$VERSION"
-            exit 0
-          fi
+          def number(value):
+              return tuple(int(part) for part in (value.split(".") + ["0", "0"])[:3])
 
-          echo "::error::MARKETING_VERSION 必须大于最近 tag（当前 v$latest，待发版 $VERSION）。请在 develop 上先提交版本号提升。"
-          exit 1
+          version_pattern = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2}"
+          versions = {value.strip().strip('"') for value in merged["MARKETING_VERSION"]}
+          builds = {value.strip().strip('"') for value in merged["CURRENT_PROJECT_VERSION"]}
+          if len(merged["MARKETING_VERSION"]) != 2 or len(versions) != 1 or not all(re.fullmatch(version_pattern, v) for v in versions):
+              fail("所有 app 配置的 MARKETING_VERSION 必须一致，并使用 1 到 3 段数字。")
+          if len(merged["CURRENT_PROJECT_VERSION"]) != 2 or len(builds) != 1 or not all(re.fullmatch(r"[1-9][0-9]*", b) for b in builds):
+              fail("所有 app 配置的 CURRENT_PROJECT_VERSION 必须是同一个正整数。")
+          version = versions.pop()
+          previous = [
+              tag[1:] for tag in git("tag", "--list", "v*").splitlines()
+              if re.fullmatch(version_pattern, tag[1:])
+          ]
+          # 已有 release 时，也保护刚合入但 tag 还没建好的版本。
+          base_versions = {value.strip().strip('"') for value in base["MARKETING_VERSION"]}
+          if previous and any(re.fullmatch(version_pattern, v) and number(version) <= number(v) for v in base_versions):
+              fail(f"发版版本 v{version} 必须大于当前 main 的 MARKETING_VERSION。")
+          # 首次发版允许使用尚未发布的项目版本；已有 tag 时按数值分段比较。
+          if previous:
+              latest = max(previous, key=number)
+              if number(version) <= number(latest):
+                  fail(f"MARKETING_VERSION 必须大于最近版本 tag v{latest}，待发版 v{version}。")
+          print(f"允许发版 v{version}。")
+          PYCODE

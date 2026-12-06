@@ -14,4 +14,4 @@ Bundle Identifier 为 `com.sanqiu.routeplanner`。如果该标识已被其他开
 
 真机默认使用高德地图、搜索与步骑行算路。选点页右下角可切换到「个人版备用」，保留 OpenFreeMap 底图、Apple 地点搜索和 Valhalla 公共算路服务。两种方案分别说明位置、搜索词和地图视区的传输范围并取得同意。arm64 模拟器使用个人版；高德实机验收和本地依赖限制见 [高德接入说明](docs/amap-setup.md)。
 
-产品范围见 [v3 spec](.scratch/zouzou-v3/spec.md)（在 [v2 spec](.scratch/zouzou-v1/spec.md) 基础上修改），术语见 [GLOSSARY](GLOSSARY.md)，技术边界见 [架构约束](docs/ARCHITECTURE.md)，地图方案取舍见 [ADR-0001](docs/adr/0001-amap-default-with-personal-backup.md)。历史调研保留原日期与上下文，当前接入及已验证范围以 [高德接入说明](docs/amap-setup.md) 为准。
+产品行为以 [GLOSSARY](GLOSSARY.md) 的术语和 [v24 流程设计](docs/design/flow-v24/design.md) 为准，技术边界见 [架构约束](docs/ARCHITECTURE.md)，地图方案取舍见 [ADR-0001](docs/adr/0001-amap-default-with-personal-backup.md)。`.scratch/` 下的 v1–v3 spec 是迁移到 GitHub Issues 前的历史记录，其中时长上限、到达半径等数值已被 v24 流程取代。历史调研保留原日期与上下文，当前接入及已验证范围以 [高德接入说明](docs/amap-setup.md) 为准。
