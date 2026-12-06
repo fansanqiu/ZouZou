@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues, specs, and tickets live in GitHub Issues. See `docs/agents/issue-tracker.md`. `.scratch/` is read-only history from before the migration.
+Issues, specs, and tickets live in GitHub Issues. See `docs/agents/issue-tracker.md`. `.scratch/` holds historical specs, audits and tickets; they are not current requirements.
 
 ### Triage labels
 
@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## 分支与合并流程
 
-走走只有一个 App、一条发布线，不区分比赛版和正式版。产品约束和地图切换验收以 `AGENTS.md` 为准。
+走走只有一个 App、一条发布线，不区分比赛版和正式版。产品约束见 [AGENTS.md](AGENTS.md)；地图仅使用 Apple MapKit，接入与验收范围见 [MapKit 接入说明](docs/mapkit-setup.md)及[真机验收](docs/mapkit-validation.md)。
 
 - `main` 是唯一长期维护分支；从最新的 `origin/main` 切短分支，PR → `main` 用 squash，不直接推送 `main`。
 - 常规标题用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；每个关联 issue 在正文独占一行 `Closes #N`，由 GitHub 在合入默认分支时关闭。

@@ -1,5 +1,7 @@
 Status: resolved
 
+> 历史工单，不是现行接入说明。走走只用 [Apple MapKit](../../../docs/mapkit-setup.md)。
+
 # 新增注入接口，并在两个接缝上补齐测试
 
 Blocked by: 05

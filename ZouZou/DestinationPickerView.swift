@@ -39,9 +39,17 @@ struct DestinationPickerView: View {
             }
             searchField
             List {
-                if model.isMapServiceAllowed, let prompt = model.locationPrompt {
+                if model.isMapServiceAllowed, model.preciseOrigin == nil || model.manualOrigin != nil {
                     Section {
-                        locationPromptRow(prompt)
+                        if let prompt = model.locationPrompt { locationPromptRow(prompt) }
+                        if model.preciseOrigin == nil {
+                            Button(model.manualOrigin == nil ? "将大头针设为起点" : "将大头针设为新起点") {
+                                model.setManualOriginAtPin()
+                            }
+                            .disabled(!model.canSetManualOrigin)
+                        } else if model.manualOrigin != nil {
+                            Button("使用当前位置作为起点", action: model.clearManualOrigin)
+                        }
                     }
                 }
 
@@ -200,7 +208,7 @@ struct DestinationPickerView: View {
                             .background(Color.accentSoft, in: .capsule)
                         }
                         .buttonStyle(.plain)
-                        .disabled(model.locationPrompt != nil)
+                        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
                         .contextMenu {
                             Button("移除", systemImage: "trash", role: .destructive) {
                                 model.removeRecent(place)
@@ -259,6 +267,7 @@ struct DestinationPickerView: View {
                 .accessibilityElement(children: .combine)
             } else {
                 placeRow(model.pinPlace, icon: .pin)
+                    .disabled(!model.canChoosePin)
             }
         }
         // 卡片实底：不让面板后面的地图颜色透进来。
@@ -287,7 +296,7 @@ struct DestinationPickerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(model.locationPrompt != nil)
+        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
     }
 }
 

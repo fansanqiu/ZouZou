@@ -5,6 +5,7 @@ struct RoutePageView: View {
     let model: PlannerModel
     let isWideLayout: Bool
     let depart: (RouteCandidate) -> Void
+    let openInMaps: () -> Void
     /// 点 ✕：回到运动设置（地点不变）。
     let back: () -> Void
     /// 「换个起点」：回到选点页，大头针停在原来的位置。
@@ -338,6 +339,11 @@ struct RoutePageView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(route == nil || reason != nil)
             .accessibilityHint(reason ?? (route == nil ? "路线还没算好" : "开始语音导航"))
+            if route != nil, !model.isLoop {
+                Button("在 Apple 地图中重新规划", systemImage: "map", action: openInMaps)
+                    .font(.footnote)
+                    .accessibilityHint("Apple 地图会计算自己的路线")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)

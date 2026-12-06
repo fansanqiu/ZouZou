@@ -51,13 +51,6 @@ enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
         case .cycling: "bicycle"
         }
     }
-    var costing: String {
-        switch self {
-        case .walking, .running: "pedestrian"
-        case .cycling: "bicycle"
-        }
-    }
-
     /// 界面动词：跑一圈 / 骑一圈 / 走一走。
     var verb: String {
         switch self {
@@ -335,25 +328,7 @@ struct NavigationStep: Codable, Equatable, Sendable {
     let shapeIndex: Int
     let instruction: String
 
-    static func localized(type: Int, streetNames: [String]?, activity: Activity, isRouteStart: Bool = false) -> String {
-        let road = streetNames?.first.map { "，进入\($0)" } ?? ""
-        switch type {
-        case 1...3: return isRouteStart ? "开始\(activity.title)导航，沿路线前进\(road)" : "继续沿路线前进\(road)"
-        case 4...6: return "已到达目的地"
-        case 9: return "向右前方行进\(road)"
-        case 10: return "右转\(road)"
-        case 11: return "向右后方转弯\(road)"
-        case 12, 13: return "掉头\(road)"
-        case 14: return "向左后方转弯\(road)"
-        case 15: return "左转\(road)"
-        case 16: return "向左前方行进\(road)"
-        case 18, 20, 23: return "靠右行进\(road)"
-        case 19, 21, 24: return "靠左行进\(road)"
-        case 26: return "进入环岛\(road)"
-        case 27: return "驶出环岛\(road)"
-        default: return "继续沿路线前进\(road)"
-        }
-    }
+
 }
 
 struct RouteCandidate: Codable, Identifiable, Equatable, Sendable {
@@ -391,6 +366,8 @@ struct NavigationContext: Sendable {
     let activity: Activity
     let pace: Pace
     let targetDurationSeconds: TimeInterval
+    /// Navigation intent is determined by the plan, not endpoint proximity.
+    var isLoop = false
     /// 定时往返（v25 §6）：不画路线、无转向卡，计时卡顶在转向卡位置。
     var isTimedTrip: Bool = false
 
@@ -430,7 +407,7 @@ struct RoutePlan: Sendable {
 enum AppError: LocalizedError, Equatable {
     case invalidInput(String)
     case invalidResponse
-    case service(Int)
+    case mapServiceUnavailable
     case noRoute
     /// 地图服务正常，但附近找不到回头路可接受的绕圈路线。
     case loopUnavailable
@@ -439,28 +416,11 @@ enum AppError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidInput(let message): message
-        case .invalidResponse: "公共服务返回了无法识别的数据。"
-        case .service(let code): "公共服务暂时不可用（HTTP \(code)）。"
+        case .invalidResponse: "Apple 地图返回了无法识别的数据。"
+        case .mapServiceUnavailable: "暂时无法连接 Apple 地图，请稍后重试。"
         case .noRoute: "当前条件下没有可用路线。"
         case .loopUnavailable: "这附近不好绕圈。"
         case .locationUnavailable: "正在等待当前位置。"
         }
-    }
-}
-
-/// 镜头缩放：让可见区域短边约等于给定米数（选点页移到用户位置时约 1 公里见方）。
-enum MapZoom {
-    static let centerSpanMeters: Double = 1_000
-
-    /// 每升一级缩放，每点代表的米数减半：目标级别 = 当前级别 + log2(当前米每点 ÷ 目标米每点)。
-    static func level(
-        forSpanMeters span: Double,
-        currentZoom: Double,
-        currentMetersPerPoint: Double,
-        viewportPoints: Double
-    ) -> Double {
-        guard span > 0, currentMetersPerPoint > 0, viewportPoints > 0 else { return currentZoom }
-        let target = span / viewportPoints
-        return min(19, max(3, currentZoom + log2(currentMetersPerPoint / target)))
     }
 }

@@ -1,8 +1,7 @@
 import SwiftUI
+import MapKit
 
 struct ContentView: View {
-    let provider: MapProvider
-    let changeProvider: (MapProvider) -> Void
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
     /// 运动设置的常规面板高度。
@@ -19,7 +18,7 @@ struct ContentView: View {
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
     @State private var isWideLayout = false
-    @AppStorage private var hasConsent: Bool
+    @AppStorage(MapKitConsent.key) private var hasConsent = false
     @State private var showingConsent = false
     @State private var acceptedConsent = false
     /// 同意地图服务之前点下的地点：同意并拿到位置后接着进运动设置。
@@ -45,13 +44,10 @@ struct ContentView: View {
     @State private var recenterRequest = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(provider: MapProvider = .personal, changeProvider: @escaping (MapProvider) -> Void = { _ in }) {
-        self.provider = provider
-        self.changeProvider = changeProvider
-        _hasConsent = AppStorage(wrappedValue: false, provider.consentKey)
-        _model = State(initialValue: provider.makeModel())
+    init() {
+        _model = State(initialValue: MapKitConsent.makeModel())
         _navigation = State(initialValue: NavigationController(rerouter: { request in
-            try await provider.makePlanner().plan(request).recommended
+            try await RoutePlanner().plan(request).recommended
         }))
     }
 
@@ -107,14 +103,11 @@ struct ContentView: View {
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
         // 打开就是地图：同意过才请求定位；首次启动就弹地图服务说明卡（用户拍板）。
         .task {
-            if hasConsent {
-                location.request()
-            } else {
-                showingConsent = true
-            }
+            if !hasConsent { showingConsent = true }
         }
         .onChange(of: hasConsent, initial: true) { _, consent in
             model.isMapServiceAllowed = consent
+            location.setUpdatesAllowed(consent)
         }
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
@@ -124,6 +117,10 @@ struct ContentView: View {
         .onChange(of: origin, initial: true) { old, origin in
             guard let origin, old == nil || centerTarget == nil else { return }
             centerTarget = origin
+        }
+        .task(id: PinGeocodeKey(center: model.lastMapCenter, isMoving: model.isPinMoving,
+                                enabled: hasConsent && model.page == .picker)) {
+            await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
             durationPreEditDetent = nil
@@ -146,7 +143,8 @@ struct ContentView: View {
             closeRoutePage()
         }
         // 同意状态同步到模型后，用保留的搜索词重新执行。
-        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent && model.isMapServiceAllowed)) {
+        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent && model.isMapServiceAllowed,
+                            manualOrigin: model.manualOrigin)) {
             guard hasConsent else { return }
             await model.search()
         }
@@ -169,13 +167,13 @@ struct ContentView: View {
         // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
         .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
         .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
-            ConsentCard(provider: provider, agree: agree, decline: { showingConsent = false }, changeProvider: changeProvider)
+            ConsentCard(agree: agree, decline: { showingConsent = false })
                 .presentationDetents([.height(440)])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled)
         }
         .sheet(isPresented: $showingInfo) {
-            InfoSheet(provider: provider, changeProvider: changeProvider)
+            InfoSheet()
         }
         .overlay {
             if let summary {
@@ -248,6 +246,7 @@ struct ContentView: View {
                 model: model,
                 isWideLayout: isWideLayout,
                 depart: depart(on:),
+                openInMaps: openInMaps,
                 back: { withAnimation(motion) { model.backToSettings() } },
                 changeStart: closeRoutePage
             )
@@ -417,46 +416,18 @@ struct ContentView: View {
         .animation(motion, value: model.page)
     }
 
-    @ViewBuilder private var mapView: some View {
-        if provider == .amap {
-            #if targetEnvironment(simulator)
-            Text("高德地图 SDK 请使用 iPhone 真机运行。")
-            #else
-            AMapRouteMapView(
-                routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
-                origin: mapOrigin, destination: mapDestination,
-                showsUserLocation: hasConsent,
-                showsCenterPin: isPickingDestination, centerTarget: centerTarget,
-                followsUser: navigation.isActive, recenterRequest: recenterRequest,
-                obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
-                onCameraMove: { model.mapWillMove() },
-                onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
-                onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
-            )
-            #endif
-        } else {
-            RouteMapView(
-                routes: mapRoutes,
-                selectedRouteID: mapSelectedRouteID,
-                origin: mapOrigin,
-                destination: mapDestination,
-                showsUserLocation: hasConsent,
-                showsCenterPin: isPickingDestination,
-                centerTarget: centerTarget,
-                followsUser: navigation.isActive,
-                recenterRequest: recenterRequest,
-                obscuredTop: obscuredTop,
-                obscuredBottom: obscuredBottom,
-                reduceMotion: reduceMotion,
-                onCameraMove: { model.mapWillMove() },
-                onCameraIdle: { center in
-                    mapCenter = center
-                    model.mapDidStop(at: center)
-                },
-                onSelectRoute: selectRouteOnMap,
-                onFollowChange: { isFollowingUser = $0 }
-            )
-        }
+    private var mapView: some View {
+        RouteMapView(
+            routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
+            origin: mapOrigin, destination: mapDestination,
+            showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
+            showsCenterPin: isPickingDestination, centerTarget: centerTarget,
+            followsUser: navigation.isActive, recenterRequest: recenterRequest,
+            obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
+            onCameraMove: { model.mapWillMove() },
+            onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
+            onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
+        )
     }
 
     // MARK: - Actions
@@ -490,7 +461,6 @@ struct ContentView: View {
         }
         acceptedConsent = false
         hasConsent = true
-        location.request()
         continuePendingPlace()
     }
 
@@ -510,7 +480,15 @@ struct ContentView: View {
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
-        navigation.start(context: context, currentLocation: origin)
+        navigation.start(context: context, currentLocation: model.preciseOrigin)
+    }
+
+    private func openInMaps() {
+        guard let start = model.planOrigin, let destination = model.planDestination, !model.isLoop else { return }
+        MKMapItem.openMaps(with: [MapKitCoordinates.mapItem(start, name: "起点"),
+                                  MapKitCoordinates.mapItem(destination.coordinate, name: destination.name)],
+                           launchOptions: [MKLaunchOptionsDirectionsModeKey: model.activity == .cycling
+                                           ? MKLaunchOptionsDirectionsModeCycling : MKLaunchOptionsDirectionsModeWalking])
     }
 
     private func chooseDestination(_ place: Place) {
@@ -574,7 +552,7 @@ struct ContentView: View {
 
     /// 定时往返（v25 §6）：无路线页直接进导航。地图不画路线，顶部换计时卡。
     private func startTimedNavigation() {
-        guard let origin = model.origin, model.isTimedSettings else { return }
+        guard hasConsent, model.isMapServiceAllowed, let origin = model.preciseOrigin, model.isTimedSettings else { return }
         let minutes = model.durationMinutes
         let context = NavigationContext(
             route: RouteCandidate(
@@ -590,7 +568,7 @@ struct ContentView: View {
             isTimedTrip: true
         )
         activeContext = context
-        navigation.start(context: context, currentLocation: origin)
+        navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
 
     private func selectRouteOnMap(_ id: UUID) {
@@ -608,15 +586,13 @@ struct ContentView: View {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
             let travelled = navigation.travelledDistance
-            let isLoop = context.destination.canBeLoop
-                && RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
             summary = WorkoutSummary(
                 activity: context.activity,
                 targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
                 elapsedSeconds: navigation.elapsedTime(),
                 travelledMeters: travelled,
                 coordinates: route.coordinates,
-                destinationName: isLoop ? nil : context.destination.name,
+                destinationName: context.isLoop ? nil : context.destination.name,
                 endedEarly: !arrived,
                 isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
@@ -639,14 +615,13 @@ struct ContentView: View {
 private struct SearchKey: Equatable {
     let query: String
     let hasConsent: Bool
+    let manualOrigin: Coordinate?
 }
 
 /// 首次同意卡：一句标题、一句说明、完整说明入口，"同意并继续"之后紧接着弹系统定位权限。
 private struct ConsentCard: View {
-    let provider: MapProvider
     let agree: () -> Void
     let decline: () -> Void
-    let changeProvider: (MapProvider) -> Void
     @State private var showingInfo = false
 
     var body: some View {
@@ -658,10 +633,10 @@ private struct ConsentCard: View {
                 .background(Color.accentSoft, in: .circle)
                 .padding(.top, 22)
                 .accessibilityHidden(true)
-            Text("规划路线要用到你的位置")
+            Text("使用 Apple 地图规划路线")
                 .font(.title2.weight(.bold))
                 .padding(.top, 12)
-            Text("你的位置和要去的地方会发给地图服务，只用来找地点和算路线。")
+            Text("搜索词和路线坐标会发给 Apple 地图。你也可以手动选择起点。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -688,38 +663,26 @@ private struct ConsentCard: View {
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("使用\(provider.title)说明")
+        .accessibilityLabel("使用 Apple 地图说明")
         .sheet(isPresented: $showingInfo) {
-            InfoSheet(provider: provider, changeProvider: changeProvider)
+            InfoSheet()
         }
     }
 }
 
-/// 完整说明：服务全文、高德的隐私政策链接，以及地图方案切换。
+/// 完整说明：服务全文和 Apple 地图隐私政策。
 private struct InfoSheet: View {
-    let provider: MapProvider
-    let changeProvider: (MapProvider) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
                 Section("地图与地点服务") {
-                    Text(provider.consentMessage)
+                    Text(MapKitConsent.message)
                         .font(.callout)
-                    if provider == .amap, let url = URL(string: "https://lbs.amap.com/pages/privacy/") {
-                        Link("高德地图开放平台隐私政策", destination: url)
+                    if let url = URL(string: "https://www.apple.com.cn/legal/privacy/data/zh-cn/apple-maps/") {
+                        Link("Apple 地图与隐私", destination: url)
                     }
-                }
-                Section {
-                    Picker("地图方案", selection: Binding(get: { provider }, set: { changeProvider($0) })) {
-                        ForEach(MapProvider.allCases) { option in
-                            Text(option.title).tag(option)
-                                .disabled(!option.isSupported)
-                        }
-                    }
-                } footer: {
-                    Text("个人版备用使用 OpenFreeMap、Apple 地图和 Valhalla，公共服务没有可用性保证。")
                 }
             }
             .navigationTitle("使用说明")
@@ -783,4 +746,10 @@ struct PrimaryButtonStyle: ButtonStyle {
             .contentShape(.capsule)
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
     }
+}
+
+private struct PinGeocodeKey: Equatable {
+    let center: Coordinate?
+    let isMoving: Bool
+    let enabled: Bool
 }

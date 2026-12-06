@@ -17,7 +17,6 @@
 		100000000000000000000007 /* PlannerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* PlannerModel.swift */; };
 		100000000000000000000008 /* RoutePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* RoutePlannerTests.swift */; };
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
-		100000000000000000000009 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = F00000000000000000000002 /* MapLibre */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
 		10000000000000000000000F /* RoutePageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* RoutePageView.swift */; };
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
@@ -25,13 +24,9 @@
 		10000000000000000000000E /* DestinationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* DestinationPickerView.swift */; };
 		10000000000000000000000D /* NavigationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* NavigationOverlay.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
-		100000000000000000000031 /* MapProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000031 /* MapProvider.swift */; };
-		100000000000000000000032 /* AMapServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000032 /* AMapServices.swift */; };
-		100000000000000000000033 /* AMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000033 /* AMapView.swift */; };
-		100000000000000000000044 /* AMap.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000044; };
-		100000000000000000000034 /* AMapServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
+		100000000000000000000031 /* MapKitConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000031 /* MapKitConsent.swift */; };
+		100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
 		100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000046; };
-		100000000000000000000035 /* AMapLiveServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000035; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,17 +60,9 @@
 		200000000000000000000010 /* DestinationPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerView.swift; sourceTree = "<group>"; };
 		20000000000000000000000F /* NavigationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationOverlay.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
-		200000000000000000000031 /* MapProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapProvider.swift; sourceTree = "<group>"; };
-		200000000000000000000032 /* AMapServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMapServices.swift; sourceTree = "<group>"; };
-		200000000000000000000033 /* AMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMapView.swift; sourceTree = "<group>"; };
-		200000000000000000000041 /* AMapFoundationKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Vendor/AMap/AMapFoundationKit.framework; sourceTree = SOURCE_ROOT; };
-		200000000000000000000042 /* MAMapKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Vendor/AMap/MAMapKit.framework; sourceTree = SOURCE_ROOT; };
-		200000000000000000000043 /* AMapSearchKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Vendor/AMap/AMapSearchKit.framework; sourceTree = SOURCE_ROOT; };
-		200000000000000000000044 /* AMap.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Vendor/AMap/MAMapKit.framework/AMap.bundle; sourceTree = SOURCE_ROOT; };
-		200000000000000000000045 /* MapServices.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/MapServices.xcconfig; sourceTree = SOURCE_ROOT; };
-		200000000000000000000034 /* AMapServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMapServiceTests.swift; sourceTree = "<group>"; };
+		200000000000000000000031 /* MapKitConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitConsent.swift; sourceTree = "<group>"; };
+		200000000000000000000034 /* MapKitRouteServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitRouteServiceTests.swift; sourceTree = "<group>"; };
 		200000000000000000000046 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		200000000000000000000035 /* AMapLiveServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMapLiveServiceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -83,7 +70,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				100000000000000000000009 /* MapLibre in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -102,11 +88,6 @@
 			children = (
 				500000000000000000000002 /* ZouZou */,
 				500000000000000000000003 /* ZouZouTests */,
-				200000000000000000000041 /* AMapFoundationKit.framework */,
-				200000000000000000000042 /* MAMapKit.framework */,
-				200000000000000000000043 /* AMapSearchKit.framework */,
-				200000000000000000000044 /* AMap.bundle */,
-				200000000000000000000045 /* MapServices.xcconfig */,
 				500000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -128,9 +109,7 @@
 				200000000000000000000010 /* DestinationPickerView.swift */,
 				20000000000000000000000F /* NavigationOverlay.swift */,
 				20000000000000000000000E /* Formatting.swift */,
-				200000000000000000000031 /* MapProvider.swift */,
-				200000000000000000000032 /* AMapServices.swift */,
-				200000000000000000000033 /* AMapView.swift */,
+				200000000000000000000031 /* MapKitConsent.swift */,
 				200000000000000000000046 /* PrivacyInfo.xcprivacy */,
 				200000000000000000000009 /* Info.plist */,
 				200000000000000000000060 /* Assets.xcassets */,
@@ -141,8 +120,7 @@
 		500000000000000000000003 /* ZouZouTests */ = {
 			isa = PBXGroup;
 			children = (
-				200000000000000000000034 /* AMapServiceTests.swift */,
-				200000000000000000000035 /* AMapLiveServiceTests.swift */,
+				200000000000000000000034 /* MapKitRouteServiceTests.swift */,
 				200000000000000000000008 /* RoutePlannerTests.swift */,
 				2000000000000000000002A0 /* PlannerModelTests.swift */,
 			);
@@ -174,9 +152,6 @@
 			dependencies = (
 			);
 			name = ZouZou;
-			packageProductDependencies = (
-				F00000000000000000000002 /* MapLibre */,
-			);
 			productName = ZouZou;
 			productReference = 20000000000000000000000A /* 走走.app */;
 			productType = "com.apple.product-type.application";
@@ -228,9 +203,6 @@
 				en,
 			);
 			mainGroup = 500000000000000000000001;
-			packageReferences = (
-				F00000000000000000000001 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
-			);
 			productRefGroup = 500000000000000000000004 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -248,7 +220,6 @@
 			files = (
 				100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */,
 				100000000000000000000060 /* Assets.xcassets in Resources */,
-				100000000000000000000044 /* AMap.bundle in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -266,9 +237,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				100000000000000000000031 /* MapProvider.swift in Sources */,
-				100000000000000000000032 /* AMapServices.swift in Sources */,
-				100000000000000000000033 /* AMapView.swift in Sources */,
+				100000000000000000000031 /* MapKitConsent.swift in Sources */,
 				100000000000000000000001 /* ZouZouApp.swift in Sources */,
 				100000000000000000000002 /* ContentView.swift in Sources */,
 				100000000000000000000003 /* Models.swift in Sources */,
@@ -290,8 +259,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				100000000000000000000034 /* AMapServiceTests.swift in Sources */,
-				100000000000000000000035 /* AMapLiveServiceTests.swift in Sources */,
+				100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */,
 				100000000000000000000008 /* RoutePlannerTests.swift in Sources */,
 				1000000000000000000002A0 /* PlannerModelTests.swift in Sources */,
 			);
@@ -341,7 +309,6 @@
 		};
 		B000000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 200000000000000000000045 /* MapServices.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
@@ -350,8 +317,6 @@
 				INFOPLIST_FILE = ZouZou/Info.plist;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-ObjC", "-lc++", "-lz", "-liconv", "-lsqlite3", "-lbz2", "-framework", "AMapFoundationKit", "-framework", "AMapSearchKit", "-framework", "MAMapKit", "-framework", "SystemConfiguration", "-framework", "CoreTelephony", "-framework", "Security", "-framework", "OpenGLES", "-framework", "GLKit");
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -371,7 +336,6 @@
 		};
 		B000000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 200000000000000000000045 /* MapServices.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
@@ -380,8 +344,6 @@
 				INFOPLIST_FILE = ZouZou/Info.plist;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-ObjC", "-lc++", "-lz", "-liconv", "-lsqlite3", "-lbz2", "-framework", "AMapFoundationKit", "-framework", "AMapSearchKit", "-framework", "MAMapKit", "-framework", "SystemConfiguration", "-framework", "CoreTelephony", "-framework", "Security", "-framework", "OpenGLES", "-framework", "GLKit");
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -404,7 +366,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -421,7 +382,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor/AMap");
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -466,24 +426,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		F00000000000000000000001 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution.git";
-			requirement = {
-				kind = exactVersion;
-				version = 6.29.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		F00000000000000000000002 /* MapLibre */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F00000000000000000000001 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
-			productName = MapLibre;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 800000000000000000000001 /* Project object */;
 }

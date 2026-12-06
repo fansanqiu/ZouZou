@@ -2,13 +2,10 @@ import SwiftUI
 
 @main
 struct ZouZouApp: App {
-    init() {
-        LegacyFavorites.remove()
-    }
-
+    init() { LegacyFavorites.remove() }
     var body: some Scene {
         WindowGroup {
-            MapProviderRoot()
+            ContentView()
         }
     }
 }

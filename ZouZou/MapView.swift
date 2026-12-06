@@ -1,42 +1,19 @@
-import MapLibre
+import MapKit
 import SwiftUI
-import UIKit
-
-/// 运动设置地图上的浅绿圈：以起点为圆心、这段时间能跑/骑到的距离为半径。
-struct ReachCircle: Equatable {
-    let center: Coordinate
-    let radiusMeters: Double
-
-    /// 圆周上的点（米制近似），用于画圈与镜头取景。
-    func outline(segments: Int = 72) -> [Coordinate] {
-        (0..<segments).map { center.point(bearingDegrees: Double($0) * 360 / Double(segments), distanceMeters: radiusMeters) }
-    }
-}
 
 struct RouteMapView: UIViewRepresentable {
     let routes: [RouteCandidate]
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
-    /// 运动设置：浅绿圈；其余时候为 nil。
-    var reach: ReachCircle? = nil
-    /// 同意地图服务之后才显示我的位置：打开它会触发系统定位权限弹窗。
-    var showsUserLocation: Bool = false
-    /// 浅绿圈顶端在地图视图里的位置（放「30 分钟能跑到」标签）；没有圈时为 nil。
-    var onReachTopChange: (CGPoint?) -> Void = { _ in }
-    /// 选点页：地图中心显示固定的大头针，停止移动后回报中心坐标。
+    let showsUserLocation: Bool
     let showsCenterPin: Bool
-    /// 选点页的镜头目标；值变化时把地图中心移到这里。
     let centerTarget: Coordinate?
-    /// Follows the user's position and heading; used while navigating.
     let followsUser: Bool
-    /// Incremented by the caller to snap the camera back to the user while navigating.
     let recenterRequest: Int
-    /// Height of UI floating over the top and bottom map edges, measured from those edges.
     let obscuredTop: CGFloat
     let obscuredBottom: CGFloat
     let reduceMotion: Bool
-    /// 选点页：地图开始移动（大头针抬起）。
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
@@ -44,465 +21,410 @@ struct RouteMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    static func dismantleUIView(_ map: MLNMapView, coordinator: Coordinator) {
-        map.showsUserLocation = false
-        map.delegate = nil
-    }
-
-    func makeUIView(context: Context) -> MLNMapView {
-        let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")
-        let map = MLNMapView(frame: .zero, styleURL: styleURL)
-        map.delegate = context.coordinator
-        map.automaticallyAdjustsContentInset = false
-        // 我的位置一律系统蓝；绿色只留给路线和按钮。
+    func makeUIView(context: Context) -> LayoutMap {
+        let map = LayoutMap(frame: .zero)
+        let config = MKStandardMapConfiguration(elevationStyle: .flat)
+        map.preferredConfiguration = config
+        map.isPitchEnabled = false
+        map.showsCompass = true
+        map.showsScale = true
         map.tintColor = Theme.origin
-        context.coordinator.installPin(on: map)
+        let coordinator = context.coordinator
+        coordinator.install(on: map)
+        map.delegate = coordinator
         return map
     }
 
-    func updateUIView(_ map: MLNMapView, context: Context) {
-        if map.showsUserLocation != showsUserLocation { map.showsUserLocation = showsUserLocation }
-        let coordinator = context.coordinator
-        coordinator.showsCenterPin = showsCenterPin
-        coordinator.onCameraMove = onCameraMove
-        coordinator.onCameraIdle = onCameraIdle
-        coordinator.onSelectRoute = onSelectRoute
-        coordinator.onFollowChange = onFollowChange
-        coordinator.reduceMotion = reduceMotion
-        coordinator.onReachTopChange = onReachTopChange
-        coordinator.applyInsets(top: obscuredTop, bottom: obscuredBottom, on: map)
-        coordinator.render(
-            routes: routes,
-            selectedRouteID: selectedRouteID,
-            origin: origin,
-            destination: destination,
-            reach: reach,
-            on: map
-        )
-        coordinator.applyFollow(followsUser, recenterRequest: recenterRequest, on: map)
-        coordinator.applyCenterTarget(showsCenterPin ? centerTarget : nil, on: map)
+    func updateUIView(_ map: LayoutMap, context: Context) {
+        context.coordinator.update(self, on: map)
     }
 
-    /// Carries route identity and emphasis through MapLibre's delegate callbacks.
-    final class RoutePolyline: MLNPolyline {
+    static func dismantleUIView(_ map: LayoutMap, coordinator: Coordinator) {
+        map.delegate = nil
+        map.onLayoutChange = nil
+        map.showsUserLocation = false
+        coordinator.invalidate()
+    }
+
+    final class LayoutMap: MKMapView {
+        var onLayoutChange: (() -> Void)?
+        private var lastSize = CGSize.zero
+        private var lastSafeArea = UIEdgeInsets.zero
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.size != lastSize || safeAreaInsets != lastSafeArea else { return }
+            lastSize = bounds.size
+            lastSafeArea = safeAreaInsets
+            onLayoutChange?()
+        }
+    }
+
+    final class RouteLine: MKPolyline {
         var routeID: UUID?
-        var isSelected = false
+        var highlighted = false
     }
 
-    final class EndpointAnnotation: MLNPointAnnotation {
-        enum Kind: String { case origin, destination }
-        var kind: Kind = .origin
+    final class Endpoint: MKPointAnnotation {
+        var isOrigin = false
     }
 
     @MainActor
-    final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
-        private var annotationSignature = ""
-        private var cameraSignature = ""
-        private var appliedInsets = UIEdgeInsets.zero
-        private var isFollowing = false
-        private var lastRecenterRequest = 0
-        var showsCenterPin = false {
-            didSet {
-                pinView.isHidden = !showsCenterPin
-                pinShadow.isHidden = !showsCenterPin
-                if !showsCenterPin { setPinLifted(false, animated: false) }
-            }
-        }
-        var reduceMotion = false
-        var onCameraMove: (() -> Void)?
-        var onCameraIdle: ((Coordinate) -> Void)?
-        private var appliedCenterTarget: Coordinate?
-        private let pinView = UIImageView()
-        /// 大头针抬起时落在地面上的阴影。
-        private let pinShadow = UIView()
-        private var isPinLifted = false
-        /// 这次移动是否由手势引起；只有手势移动停下时才给触感。
-        private var isGestureMove = false
-        private let dropFeedback = UIImpactFeedbackGenerator(style: .light)
-        /// 抬起时大头针上移的距离。
-        private static let pinLift: CGFloat = 8
-        /// 地图可见区域（扣除浮层后）；大头针尖端固定在它的中心。
-        private let viewport = UILayoutGuide()
-        private var viewportTop: NSLayoutConstraint?
-        private var viewportBottom: NSLayoutConstraint?
-        var onSelectRoute: ((UUID) -> Void)?
-        var onFollowChange: ((Bool) -> Void)?
-        var onReachTopChange: ((CGPoint?) -> Void)?
-        /// 当前要画的浅绿圈；样式还没加载完时先记下，加载完再画。
-        private var reach: ReachCircle?
-        private var lastReportedReachTop: CGPoint?
-        private static let reachSourceID = "reach-source"
-        private static let reachFillID = "reach-fill"
-        private static let reachLineID = "reach-line"
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
+        private var input: RouteMapView?
+        private var pin = UIImageView(image: Theme.centerPinImage)
+        private let shadow = UIView()
+        private let feedback = UIImpactFeedbackGenerator(style: .light)
+        private var insets = UIEdgeInsets.zero
+        private var appliedCenter: Coordinate?
+        private var following = false
+        private var pinLifted = false
+        private var gestureMove = false
+        private var moving = false
+        private var transitioningTrackingMode = false
+        private var cameraRevision = 0
+        private var lines: [RouteLine] = []
+        private var endpoints: [Endpoint] = []
+        private var fitPoints: [Coordinate] = []
+        private var lastGeometry: GeometryKey?
+        private var lastSelection: UUID?
+        private var layoutTask: Task<Void, Never>?
+        private var idleTask: Task<Void, Never>?
+        private var needsInitialCamera = true
 
-        /// 浅绿圈：tintSoft 填充 + 主色 2pt 虚线 [6,6]。用样式图层画，形状标注画不了虚线。
-        func applyReach(on map: MLNMapView) {
-            guard let style = map.style else { return }
-            let outline = reach?.outline() ?? []
-            var coordinates = outline.map(\.clLocationCoordinate)
-            let shape: MLNShape
-            if coordinates.isEmpty {
-                shape = MLNShapeCollectionFeature(shapes: [])
-            } else {
-                shape = MLNPolygonFeature(coordinates: &coordinates, count: UInt(coordinates.count))
-            }
-            // 主色按当前深浅色解析成固定颜色：动态颜色交给地图图层会被当成灰色。
-            let isDark = map.traitCollection.userInterfaceStyle == .dark
-            let tint = Theme.accent.resolvedColor(with: map.traitCollection)
-            if let source = style.source(withIdentifier: Self.reachSourceID) as? MLNShapeSource {
-                source.shape = shape
-                (style.layer(withIdentifier: Self.reachFillID) as? MLNFillStyleLayer)?.fillOpacity = NSExpression(forConstantValue: isDark ? 0.18 : 0.12)
-                return
-            }
-            let source = MLNShapeSource(identifier: Self.reachSourceID, shape: shape, options: nil)
-            style.addSource(source)
-            let fill = MLNFillStyleLayer(identifier: Self.reachFillID, source: source)
-            fill.fillColor = NSExpression(forConstantValue: tint)
-            fill.fillOpacity = NSExpression(forConstantValue: isDark ? 0.18 : 0.12)
-            style.addLayer(fill)
-            let line = MLNLineStyleLayer(identifier: Self.reachLineID, source: source)
-            line.lineColor = NSExpression(forConstantValue: tint)
-            line.lineWidth = NSExpression(forConstantValue: 2)
-            // 虚线长度以线宽为单位：线宽 2 时 [3, 3] 即 6pt 实 6pt 空。
-            line.lineDashPattern = NSExpression(forConstantValue: [3, 3])
-            style.addLayer(line)
+        private struct GeometryKey: Equatable {
+            let routes: [UUID]
+            let origin: Coordinate?
+            let destination: Coordinate?
         }
 
-        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            Self.applyChineseLabels(to: style)
-            applyReach(on: mapView)
-            reportReachTop(on: mapView)
-        }
-
-        /// 底图只留中文地名，去掉公交站和兴趣点图标：路线和大头针不该被淹没。
-        /// 备用图层的标注是「拼音 + 中文」两行，这里把文本改成只取中文名。
-        static func applyChineseLabels(to style: MLNStyle) {
-            let chineseOnly: NSExpression = NSExpression(mglJSONObject: [
-                "coalesce", ["get", "name:zh-Hans"], ["get", "name:zh"], ["get", "name:nonlatin"], ["get", "name"]
-            ])
-            for layer in style.layers {
-                guard let symbol = layer as? MLNSymbolStyleLayer else { continue }
-                let identifier = symbol.identifier
-                if identifier.hasPrefix("poi_") || identifier == "airport" {
-                    style.removeLayer(symbol)
-                    continue
-                }
-                // 只有标注名字的图层才动；路口箭头、路牌编号保持原样。
-                guard symbol.text != nil else { continue }
-                symbol.text = chineseOnly
+        func install(on map: LayoutMap) {
+            pin.isUserInteractionEnabled = false
+            pin.isAccessibilityElement = true
+            pin.accessibilityLabel = "地图大头针，拖动地图调整位置"
+            pin.contentMode = .center
+            shadow.frame.size = CGSize(width: 6, height: 3)
+            shadow.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+            shadow.layer.cornerRadius = 1.5
+            shadow.isUserInteractionEnabled = false
+            map.addSubview(shadow)
+            map.addSubview(pin)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(routeTap(_:)))
+            tap.delegate = self
+            tap.cancelsTouchesInView = false
+            map.addGestureRecognizer(tap)
+            map.onLayoutChange = { [weak self, weak map] in
+                guard let self, let map else { return }
+                self.scheduleLayout(on: map)
             }
         }
 
-        /// 把圈顶的屏幕位置告诉界面；不在主线程的视图更新里直接改状态。
-        func reportReachTop(on map: MLNMapView) {
-            let point = reach.map { reach -> CGPoint in
-                let top = reach.center.point(bearingDegrees: 0, distanceMeters: reach.radiusMeters)
-                return map.convert(top.clLocationCoordinate, toPointTo: map)
+        func invalidate() {
+            layoutTask?.cancel()
+            idleTask?.cancel()
+            input = nil
+        }
+
+        func update(_ next: RouteMapView, on map: LayoutMap) {
+            let previous = input
+            input = next
+            if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
+            let enteredPicker = next.showsCenterPin && previous?.showsCenterPin != true
+            let exitedPicker = !next.showsCenterPin && previous?.showsCenterPin == true
+            if exitedPicker {
+                appliedCenter = nil
+                moving = false
+                gestureMove = false
+                setPinLifted(false, animated: false)
+                idleTask?.cancel()
             }
-            guard point != lastReportedReachTop else { return }
-            lastReportedReachTop = point
-            let callback = onReachTopChange
-            DispatchQueue.main.async { callback?(point) }
-        }
-
-        func mapViewRegionIsChanging(_ mapView: MLNMapView) {
-            reportReachTop(on: mapView)
-        }
-
-        func installPin(on map: MLNMapView) {
-            map.addLayoutGuide(viewport)
-            let top = viewport.topAnchor.constraint(equalTo: map.topAnchor)
-            let bottom = viewport.bottomAnchor.constraint(equalTo: map.bottomAnchor)
-            viewportTop = top
-            viewportBottom = bottom
-            pinView.image = Theme.centerPinImage
-            pinView.translatesAutoresizingMaskIntoConstraints = false
-            pinView.isUserInteractionEnabled = false
-            pinView.isHidden = true
-            pinView.isAccessibilityElement = true
-            pinView.accessibilityLabel = "终点大头针，拖动地图调整位置"
-            pinShadow.translatesAutoresizingMaskIntoConstraints = false
-            pinShadow.isUserInteractionEnabled = false
-            pinShadow.isHidden = true
-            // 杆底的小阴影点 6×3；抬起时更深一点。
-            pinShadow.backgroundColor = UIColor.black.withAlphaComponent(0.35)
-            pinShadow.layer.cornerRadius = 1.5
-            pinShadow.alpha = 0.6
-            map.addSubview(pinShadow)
-            map.addSubview(pinView)
-            NSLayoutConstraint.activate([
-                top, bottom,
-                viewport.leadingAnchor.constraint(equalTo: map.leadingAnchor),
-                viewport.trailingAnchor.constraint(equalTo: map.trailingAnchor),
-                pinView.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
-                pinView.bottomAnchor.constraint(equalTo: viewport.centerYAnchor),
-                pinShadow.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
-                pinShadow.centerYAnchor.constraint(equalTo: viewport.centerYAnchor),
-                pinShadow.widthAnchor.constraint(equalToConstant: 6),
-                pinShadow.heightAnchor.constraint(equalToConstant: 3)
-            ])
-        }
-
-        /// 抬起：大头针上移并在地面留下阴影；落下：临界阻尼弹簧回到原位。减少动态效果时只淡入淡出阴影。
-        private func setPinLifted(_ lifted: Bool, animated: Bool) {
-            guard lifted != isPinLifted else { return }
-            isPinLifted = lifted
-            let changes = { [self] in
-                pinShadow.alpha = lifted ? 1 : 0.6
-                if !reduceMotion {
-                    pinView.transform = lifted ? CGAffineTransform(translationX: 0, y: -Self.pinLift) : .identity
-                }
+            let oldAnchor = map.bounds.isEmpty ? nil : validCoordinate(at: pinAnchor(on: map), on: map)
+            let insetChanged = updateInsets(on: map)
+            let geometryChanged = render(next, on: map)
+            if !next.followsUser, previous?.followsUser == true {
+                following = false
+                setTracking(.none, animated: false, on: map)
             }
-            guard animated else { changes(); return }
-            if reduceMotion {
-                UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
-            } else {
-                UIView.animate(
-                    withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
-                    options: [.beginFromCurrentState, .allowUserInteraction], animations: changes
-                )
-            }
-        }
-
-        func applyCenterTarget(_ target: Coordinate?, on map: MLNMapView) {
-            // 离开选点页后清空，回来时同一个目标也会重新生效。
-            guard let target else { appliedCenterTarget = nil; return }
-            guard target != appliedCenterTarget else { return }
-            appliedCenterTarget = target
-            let viewport = min(map.bounds.width, map.bounds.height - appliedInsets.top - appliedInsets.bottom)
-            let zoom = MapZoom.level(
-                forSpanMeters: MapZoom.centerSpanMeters,
-                currentZoom: map.zoomLevel,
-                currentMetersPerPoint: map.metersPerPoint(atLatitude: target.latitude),
-                viewportPoints: Double(viewport > 0 ? viewport : map.bounds.width)
-            )
-            map.setCenter(target.clLocationCoordinate, zoomLevel: zoom, animated: !reduceMotion)
-        }
-
-        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
-            guard showsCenterPin else { return }
-            let gestures: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
-            isGestureMove = !reason.intersection(gestures).isEmpty
-            if isGestureMove { dropFeedback.prepare() }
-            setPinLifted(true, animated: true)
-            onCameraMove?()
-        }
-
-        func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
-            reportReachTop(on: mapView)
-            guard showsCenterPin else { return }
-            if isPinLifted, isGestureMove { dropFeedback.impactOccurred() }
-            isGestureMove = false
-            setPinLifted(false, animated: true)
-            let center = mapView.centerCoordinate
-            onCameraIdle?(Coordinate(latitude: center.latitude, longitude: center.longitude))
-        }
-
-        /// Keeps the camera viewport and the map ornaments clear of the floating sheet and cards.
-        func applyInsets(top: CGFloat, bottom: CGFloat, on map: MLNMapView) {
-            let safe = map.safeAreaInsets
-            // A full-height sheet would leave no viewport; cap the bottom at 60% of the map.
-            let cappedBottom = min(bottom, map.bounds.height * 0.6)
-            let insets = UIEdgeInsets(
-                top: max(top, safe.top),
-                left: 0,
-                bottom: max(cappedBottom, safe.bottom),
-                right: 0
-            )
-            guard insets != appliedInsets else { return }
-            appliedInsets = insets
-            viewportTop?.constant = insets.top
-            viewportBottom?.constant = -insets.bottom
-            map.setContentInset(insets, animated: false, completionHandler: nil)
-            // MapLibre lays out the logo, attribution and compass inside the content inset, so they ride above the sheet.
-        }
-
-        func applyFollow(_ follows: Bool, recenterRequest: Int, on map: MLNMapView) {
-            let recenter = recenterRequest != lastRecenterRequest
-            lastRecenterRequest = recenterRequest
-            guard follows != isFollowing || (follows && recenter) else { return }
-            isFollowing = follows
-            if follows {
-                map.setUserTrackingMode(.followWithCourse, animated: !reduceMotion, completionHandler: nil)
+            if next.followsUser && (previous?.followsUser != true || previous?.recenterRequest != next.recenterRequest) {
+                following = true
+                setTracking(.followWithHeading, animated: !next.reduceMotion, on: map)
                 applyNavigationZoom(on: map)
-            } else {
-                map.setUserTrackingMode(.none, animated: false, completionHandler: nil)
-                cameraSignature = ""
+            }
+            guard !map.bounds.isEmpty else { return }
+            if next.showsCenterPin {
+                if needsInitialCamera || enteredPicker || next.centerTarget != appliedCenter {
+                    applyPickerCenter(next.centerTarget, on: map)
+                } else if insetChanged, !moving, let oldAnchor {
+                    align(oldAnchor, toPinOn: map, animated: false)
+                    reportIdle(on: map)
+                }
+            } else if !following && (geometryChanged || insetChanged || previous?.followsUser == true && !next.followsUser) {
                 fitCamera(on: map)
             }
         }
 
-        /// 导航视野：屏幕宽度约 400 米，人放在屏幕高度 65% 处，前方路线留在转向卡下方。
-        private static let navigationWidthMeters: Double = 400
-        static let navigationAnchorFraction: CGFloat = 0.65
-
-        func applyNavigationZoom(on map: MLNMapView) {
-            let width = Double(map.bounds.width)
-            guard width > 0 else { return }
-            let metersPerPoint = map.metersPerPoint(atLatitude: map.centerCoordinate.latitude)
-            let zoom = MapZoom.level(
-                forSpanMeters: Self.navigationWidthMeters,
-                currentZoom: map.zoomLevel,
-                currentMetersPerPoint: metersPerPoint,
-                viewportPoints: width
-            )
-            guard abs(zoom - map.zoomLevel) > 0.01 else { return }
-            map.setZoomLevel(zoom, animated: !reduceMotion)
+        private func scheduleLayout(on map: LayoutMap) {
+            layoutTask?.cancel()
+            layoutTask = Task { @MainActor [weak self, weak map] in
+                guard !Task.isCancelled, let self, let map, let input = self.input, !map.bounds.isEmpty else { return }
+                let previousPin = self.validCoordinate(at: self.pin.center.applying(.init(translationX: 0, y: self.pin.bounds.height / 2)), on: map)
+                let changed = self.updateInsets(on: map)
+                if input.showsCenterPin {
+                    if self.needsInitialCamera { self.applyPickerCenter(input.centerTarget, on: map) }
+                    else if changed && !self.moving, let previousPin {
+                        self.align(previousPin, toPinOn: map, animated: false)
+                        self.reportIdle(on: map)
+                    }
+                } else if self.following { self.applyNavigationZoom(on: map) }
+                else if changed || !self.fitPoints.isEmpty { self.fitCamera(on: map) }
+            }
         }
 
-        func mapViewUserLocationAnchorPoint(_ mapView: MLNMapView) -> CGPoint {
-            CGPoint(x: mapView.bounds.midX, y: mapView.bounds.height * Self.navigationAnchorFraction)
+        @discardableResult
+        private func updateInsets(on map: LayoutMap) -> Bool {
+            let previous = insets
+            guard let input else { return false }
+            let safe = map.safeAreaInsets
+            insets = UIEdgeInsets(top: max(input.obscuredTop, safe.top), left: 0,
+                                  bottom: max(safe.bottom, min(input.obscuredBottom, map.bounds.height * 0.6)), right: 0)
+            map.layoutMargins = UIEdgeInsets(top: insets.top + 8, left: max(8, safe.left), bottom: insets.bottom + 8, right: max(8, safe.right))
+            let anchor = pinAnchor(on: map)
+            pin.isHidden = !input.showsCenterPin
+            shadow.isHidden = !input.showsCenterPin
+            pin.bounds = CGRect(origin: .zero, size: pin.image?.size ?? .zero)
+            pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
+            shadow.center = anchor
+            return previous != insets
         }
 
-        private var visibleCoordinates: [Coordinate] = []
+        private func pinAnchor(on map: LayoutMap) -> CGPoint {
+            CGPoint(x: map.bounds.midX, y: (map.bounds.height + insets.top - insets.bottom) / 2)
+        }
 
-        func render(
-            routes: [RouteCandidate],
-            selectedRouteID: UUID?,
-            origin: Coordinate?,
-            destination: Coordinate?,
-            reach: ReachCircle?,
-            on map: MLNMapView
-        ) {
-            let endpoints = "\(origin?.latitude ?? 0)-\(origin?.longitude ?? 0)-\(destination?.latitude ?? 0)-\(destination?.longitude ?? 0)-\(Int(reach?.radiusMeters ?? 0))"
-            let routeIDs = routes.map(\.id.uuidString).joined(separator: ",")
-            let nextAnnotationSignature = "\(routeIDs)|\(selectedRouteID?.uuidString ?? "none")|\(endpoints)"
-            guard nextAnnotationSignature != annotationSignature else { return }
-            annotationSignature = nextAnnotationSignature
-            if let annotations = map.annotations { map.removeAnnotations(annotations) }
+        private func applyPickerCenter(_ target: Coordinate?, on map: LayoutMap) {
+            appliedCenter = target
+            let initial = needsInitialCamera
+            needsInitialCamera = false
+            // Fixed default region when the system location is unavailable; not a guessed prior location.
+            let fallback = Coordinate(latitude: 31.2304, longitude: 121.4737)
+            if initial || target != nil {
+                let point = MapKitCoordinates.toMap(target ?? fallback)
+                let span = target == nil ? 6_000.0 : 1_000.0
+                let width = span * max(1, map.bounds.width / max(1, map.bounds.height - insets.bottom - insets.top))
+                let height = width * max(1, map.bounds.height) / max(1, map.bounds.width)
+                map.setRegion(MKCoordinateRegion(center: point, latitudinalMeters: height, longitudinalMeters: width), animated: false)
+                align(point, toPinOn: map, animated: false)
+            }
+            reportIdle(on: map)
+        }
 
-            var annotations: [MLNAnnotation] = []
-            let reachOutline = reach?.outline() ?? []
-            self.reach = reach
-            applyReach(on: map)
-            // Alternatives first, so the selected route draws on top.
-            let ordered = routes.filter { $0.id != selectedRouteID } + routes.filter { $0.id == selectedRouteID }
-            for route in ordered {
-                var coordinates = route.coordinates.map(\.clLocationCoordinate)
-                let line = RoutePolyline(coordinates: &coordinates, count: UInt(coordinates.count))
+        /// MKMapView has no public screen-anchor setter. Translate its visible rect so the target
+        /// sits under the pin in the unobscured viewport, rather than under the sheet.
+        private func align(_ coordinate: CLLocationCoordinate2D, toPinOn map: LayoutMap, animated: Bool) {
+            guard let current = validCoordinate(at: pinAnchor(on: map), on: map) else { return }
+            let target = MKMapPoint(coordinate)
+            let shown = MKMapPoint(current)
+            let rect = map.visibleMapRect
+            guard !rect.isNull, !rect.isEmpty else { return }
+            let world = MKMapRect.world.width
+            var dx = target.x - shown.x
+            if dx > world / 2 { dx -= world }
+            if dx < -world / 2 { dx += world }
+            map.setVisibleMapRect(MKMapRect(x: rect.origin.x + dx, y: rect.origin.y + target.y - shown.y,
+                                           width: rect.width, height: rect.height), animated: animated)
+        }
+
+        private func validCoordinate(at point: CGPoint, on map: LayoutMap) -> CLLocationCoordinate2D? {
+            let coordinate = map.convert(point, toCoordinateFrom: map)
+            return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
+        }
+
+        private func setPinLifted(_ value: Bool, animated: Bool) {
+            guard value != pinLifted else { return }
+            pinLifted = value
+            let changes = { [self] in
+                shadow.alpha = value ? 1 : 0.6
+                pin.transform = value && input?.reduceMotion == false ? .init(translationX: 0, y: -8) : .identity
+            }
+            if animated && input?.reduceMotion == false {
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
+            } else { changes() }
+        }
+
+        private func reportIdle(on map: LayoutMap) {
+            idleTask?.cancel()
+            let token = cameraRevision
+            idleTask = Task { @MainActor [weak self, weak map] in
+                guard !Task.isCancelled, let self, let map, self.cameraRevision == token,
+                      self.input?.showsCenterPin == true,
+                      let point = self.validCoordinate(at: self.pinAnchor(on: map), on: map) else { return }
+                self.input?.onCameraIdle(MapKitCoordinates.fromMap(point))
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            guard input?.showsCenterPin == true else { return }
+            cameraRevision += 1
+            idleTask?.cancel()
+            moving = true
+            if !gestureMove {
+                gestureMove = hasActiveCameraGesture(in: mapView)
+                if gestureMove { feedback.prepare() }
+            }
+            setPinLifted(true, animated: true)
+            // UIKit can also call this synchronously while SwiftUI is updating the representable.
+            let token = cameraRevision
+            Task { @MainActor [weak self] in
+                guard let self, self.cameraRevision == token, self.moving, self.input?.showsCenterPin == true else { return }
+                self.input?.onCameraMove()
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            guard input?.showsCenterPin == true, let map = mapView as? LayoutMap else { return }
+            if gestureMove { feedback.impactOccurred() }
+            moving = false
+            gestureMove = false
+            setPinLifted(false, animated: true)
+            reportIdle(on: map)
+        }
+
+        private func hasActiveCameraGesture(in view: UIView) -> Bool {
+            (view.gestureRecognizers ?? []).contains { gesture in
+                (gesture is UIPanGestureRecognizer || gesture is UIPinchGestureRecognizer || gesture is UIRotationGestureRecognizer)
+                    && (gesture.state == .began || gesture.state == .changed)
+            } || view.subviews.contains(where: hasActiveCameraGesture(in:))
+        }
+
+        private func setTracking(_ mode: MKUserTrackingMode, animated: Bool, on map: LayoutMap) {
+            transitioningTrackingMode = true
+            map.setUserTrackingMode(mode, animated: animated)
+            transitioningTrackingMode = false
+        }
+
+        func mapView(_ mapView: MKMapView, didChange mode: MKUserTrackingMode, animated: Bool) {
+            guard !transitioningTrackingMode, following, mode == .none else { return }
+            following = false
+            let request = input?.recenterRequest
+            Task { @MainActor [weak self] in
+                guard let self, self.input?.followsUser == true, !self.following, request == self.input?.recenterRequest else { return }
+                self.input?.onFollowChange(false)
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
+            guard following, let map = mapView as? LayoutMap, map.userTrackingMode != .none else { return }
+            applyNavigationZoom(on: map)
+        }
+
+        private func applyNavigationZoom(on map: LayoutMap) {
+            guard let location = map.userLocation.location,
+                  CLLocationCoordinate2DIsValid(location.coordinate), !map.bounds.isEmpty else { return }
+            let point = MapKitCoordinates.toMap(Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+            // Preserve Apple's native tracking/heading; changing the visible rect would turn it off.
+            let camera = map.camera
+            let metersPerPoint = MKMetersPerMapPointAtLatitude(point.latitude)
+            let width = map.visibleMapRect.width * metersPerPoint
+            guard width.isFinite, width > 0, width > 650 || width < 200 else { return }
+            camera.centerCoordinateDistance *= 400 / width
+            transitioningTrackingMode = true
+            map.setCamera(camera, animated: false)
+            if map.userTrackingMode == .none { map.setUserTrackingMode(.followWithHeading, animated: false) }
+            transitioningTrackingMode = false
+        }
+
+        private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
+            let geometry = GeometryKey(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
+            let changed = geometry != lastGeometry
+            guard changed || lastSelection != input.selectedRouteID else { return false }
+            lastGeometry = geometry
+            lastSelection = input.selectedRouteID
+            map.removeOverlays(lines)
+            lines = (input.routes.filter { $0.id != input.selectedRouteID } + input.routes.filter { $0.id == input.selectedRouteID }).compactMap { route in
+                let points = route.coordinates.map(MapKitCoordinates.toMap)
+                guard points.count >= 2 else { return nil }
+                let line = RouteLine(coordinates: points, count: points.count)
                 line.routeID = route.id
-                line.isSelected = route.id == selectedRouteID || routes.count == 1
-                annotations.append(line)
+                line.highlighted = route.id == input.selectedRouteID || input.routes.count == 1
+                return line
             }
-            if let origin {
-                let point = EndpointAnnotation()
-                point.kind = .origin
-                point.coordinate = origin.clLocationCoordinate
-                point.title = "起点"
-                annotations.append(point)
-            }
-            if let destination {
-                let point = EndpointAnnotation()
-                point.kind = .destination
-                point.coordinate = destination.clLocationCoordinate
-                point.title = "终点"
-                annotations.append(point)
-            }
-            map.addAnnotations(annotations)
-
-            // Switching between routes of the same plan keeps the camera still: all routes are already in view.
-            visibleCoordinates = routes.isEmpty
-                ? [origin, destination].compactMap { $0 } + reachOutline
-                : routes.flatMap(\.coordinates)
-            let nextCameraSignature = "\(routeIDs)|\(endpoints)"
-            guard nextCameraSignature != cameraSignature else { return }
-            // 只有圈的半径变了（拨转盘、换配速）：镜头 0.18 秒跟上，不再等面板动画。
-            let isReachOnlyChange = reach != nil && routes.isEmpty && cameraSignature.hasPrefix("|")
-                && cameraSignature.split(separator: "-").dropLast().joined(separator: "-")
-                    == nextCameraSignature.split(separator: "-").dropLast().joined(separator: "-")
-            cameraSignature = nextCameraSignature
-            fitCamera(on: map, quick: isReachOnlyChange)
-            reportReachTop(on: map)
-            // 面板升起的动画过程中地图尺寸和留白还在变：稍后再取一次景。
-            guard !isReachOnlyChange else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak map] in
-                guard let self, let map, self.cameraSignature == nextCameraSignature else { return }
-                self.fitCamera(on: map)
-            }
-        }
-
-        /// quick：浅绿圈随时长、配速变化时，镜头 0.18 秒 easeOut 跟上。
-        private func fitCamera(on map: MLNMapView, quick: Bool = false) {
-            guard !isFollowing else { return }
-            let visible = visibleCoordinates
-            guard visible.count > 1 else {
-                if let only = visible.first {
-                    map.setCenter(only.clLocationCoordinate, zoomLevel: 14, animated: !reduceMotion)
+            map.addOverlays(lines, level: .aboveRoads)
+            if changed {
+                map.removeAnnotations(endpoints)
+                endpoints = [(input.origin, true), (input.destination, false)].compactMap { coordinate, isOrigin in
+                    guard let coordinate else { return nil }
+                    let annotation = Endpoint()
+                    annotation.coordinate = MapKitCoordinates.toMap(coordinate)
+                    annotation.title = isOrigin ? "起点" : "终点"
+                    annotation.isOrigin = isOrigin
+                    return annotation
                 }
-                return
+                map.addAnnotations(endpoints)
+                fitPoints = input.routes.flatMap(\.coordinates) + [input.origin, input.destination].compactMap { $0 }
             }
-            let bounds = MLNCoordinateBounds(
-                sw: CLLocationCoordinate2D(
-                    latitude: visible.map(\.latitude).min()!,
-                    longitude: visible.map(\.longitude).min()!
-                ),
-                ne: CLLocationCoordinate2D(
-                    latitude: visible.map(\.latitude).max()!,
-                    longitude: visible.map(\.longitude).max()!
-                )
-            )
-            // Content insets already exclude the floating UI; this is breathing room around the route.
-            if quick, !reduceMotion {
-                let camera = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 40, left: 32, bottom: 40, right: 32))
-                map.setCamera(camera, withDuration: 0.18, animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
-                return
+            return changed
+        }
+
+        private func fitCamera(on map: LayoutMap) {
+            guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
+            let rect = fitPoints.map { MKMapPoint(MapKitCoordinates.toMap($0)) }.reduce(MKMapRect.null) { result, point in
+                result.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
             }
-            map.setVisibleCoordinateBounds(
-                bounds,
-                edgePadding: UIEdgeInsets(top: 40, left: 32, bottom: 40, right: 32),
-                animated: !reduceMotion,
-                completionHandler: nil
-            )
+            guard let center = fitPoints.first else { return }
+            let metersPerPoint = MKMetersPerMapPointAtLatitude(center.latitude)
+            let minimumSize = 500 / metersPerPoint
+            let bounds = rect.insetBy(dx: min(0, (rect.width - minimumSize) / 2), dy: min(0, (rect.height - minimumSize) / 2))
+            map.setVisibleMapRect(bounds, edgePadding: UIEdgeInsets(top: insets.top + 30, left: 32,
+                bottom: insets.bottom + 30, right: 32), animated: input?.reduceMotion == false)
         }
 
-        func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
-            let following = mode != .none
-            guard isFollowing, !following else { return }
-            // The user panned away while navigating; let the UI offer a way back.
-            onFollowChange?(false)
+        @objc private func routeTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let map = gesture.view as? LayoutMap,
+                  input?.showsCenterPin == false, input?.followsUser == false else { return }
+            let tap = gesture.location(in: map)
+            var best: (UUID, CGFloat)?
+            for line in lines.reversed() {
+                guard let id = line.routeID else { continue }
+                let vertices = line.points()
+                let points = (0..<line.pointCount).map { map.convert(vertices[$0].coordinate, toPointTo: map) }
+                for (a, b) in zip(points, points.dropFirst()) {
+                    let dx = b.x - a.x, dy = b.y - a.y
+                    let length = dx * dx + dy * dy
+                    let t = length > 0 ? min(1, max(0, ((tap.x - a.x) * dx + (tap.y - a.y) * dy) / length)) : 0
+                    let distance = hypot(tap.x - a.x - t * dx, tap.y - a.y - t * dy)
+                    if distance <= 22, distance < (best?.1 ?? .infinity) { best = (id, distance) }
+                }
+            }
+            if let id = best?.0 { input?.onSelectRoute(id) }
         }
 
-        func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
-            mapView.deselectAnnotation(annotation, animated: false)
-            guard !showsCenterPin,
-                  let line = annotation as? RoutePolyline,
-                  let id = line.routeID,
-                  !line.isSelected else { return }
-            onSelectRoute?(id)
-        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-        func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
-            guard let endpoint = annotation as? EndpointAnnotation else { return nil }
-            let identifier = endpoint.kind.rawValue
-            if let reused = mapView.dequeueReusableAnnotationView(withIdentifier: identifier) { return reused }
-            let size: CGFloat = 18
-            let view = MLNAnnotationView(reuseIdentifier: identifier)
-            view.frame = CGRect(x: 0, y: 0, width: size, height: size)
-            view.layer.cornerRadius = size / 2
+        func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
+            guard let endpoint = annotation as? Endpoint else { return nil }
+            let identifier = endpoint.isOrigin ? "origin" : "destination"
+            let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+                ?? MKAnnotationView(annotation: endpoint, reuseIdentifier: identifier)
+            view.annotation = endpoint
+            view.frame.size = CGSize(width: 18, height: 18)
+            view.layer.cornerRadius = 9
             view.layer.borderWidth = 3
             view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = endpoint.kind == .origin ? Theme.origin : Theme.accent
-            view.layer.shadowColor = UIColor.black.cgColor
-            view.layer.shadowOpacity = 0.25
-            view.layer.shadowRadius = 3
-            view.layer.shadowOffset = CGSize(width: 0, height: 1)
+            view.backgroundColor = endpoint.isOrigin ? Theme.origin : Theme.accent
             view.isAccessibilityElement = true
             view.accessibilityLabel = endpoint.title
             return view
         }
 
-        func mapView(_ mapView: MLNMapView, strokeColorForShapeAnnotation annotation: MLNShape) -> UIColor {
-            return (annotation as? RoutePolyline)?.isSelected == false ? Theme.alternateRoute : Theme.accent
-        }
-
-        /// 备选路线 altRoute 不透明度 0.85，选中路线不透明。
-        func mapView(_ mapView: MLNMapView, alphaForShapeAnnotation annotation: MLNShape) -> CGFloat {
-            (annotation as? RoutePolyline)?.isSelected == false ? 0.85 : 1
-        }
-
-        /// 选中线宽 7，其余 5。
-        func mapView(_ mapView: MLNMapView, lineWidthForPolylineAnnotation annotation: MLNPolyline) -> CGFloat {
-            (annotation as? RoutePolyline)?.isSelected == false ? 5 : 7
+        func mapView(_ mapView: MKMapView, rendererFor overlay: any MKOverlay) -> MKOverlayRenderer {
+            guard let line = overlay as? RouteLine else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = line.highlighted ? Theme.accent : Theme.alternateRoute.withAlphaComponent(0.85)
+            renderer.lineWidth = line.highlighted ? 7 : 5
+            renderer.lineCap = .round
+            renderer.lineJoin = .round
+            return renderer
         }
     }
 }

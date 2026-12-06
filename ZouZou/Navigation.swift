@@ -271,8 +271,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         travelledDistanceMeters = 0
         hasBeenFarFromStart = false
         tripStart = context.origin
-        loopDistance = RoutePlanner.isLoop(origin: context.origin, destination: context.destination.coordinate)
-            ? context.route.distanceMeters : nil
+        loopDistance = context.isLoop && !context.isTimedTrip ? context.route.distanceMeters : nil
         resetDeviation()
         distanceRemaining = context.route.distanceMeters
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
@@ -392,7 +391,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceRemaining = position.distanceRemainingMeters
         distanceToNextStep = position.distanceToNextStepMeters
 
-        if let destination, shouldArrive(at: location, destination: destination.coordinate,
+        if let reachableEnd = route.coordinates.last, shouldArrive(at: location, destination: reachableEnd,
                                          route: route, remaining: position.distanceRemainingMeters, now: now) {
             arrive()
             return
@@ -483,6 +482,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         speak("已偏离路线，正在重算路线")
         // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
         let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
+        let forcesPointToPoint = loopDistance == nil
+        // A point-to-point session reroutes to the reachable end of its current path, not an off-road POI.
+        let rerouteDestination = forcesPointToPoint ? (route?.coordinates.last ?? destination.coordinate) : destination.coordinate
         rerouteGeneration += 1
         let generation = rerouteGeneration
         rerouteTask = Task { [weak self] in
@@ -491,10 +493,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             do {
                 let newRoute = try await rerouter(RoutePlanRequest(
                     origin: location,
-                    destination: destination.coordinate,
+                    destination: rerouteDestination,
                     activity: activity,
                     pace: pace,
-                    targetDuration: remainingTarget
+                    targetDuration: remainingTarget,
+                    forcesPointToPoint: forcesPointToPoint
                 ))
                 guard rerouteGeneration == generation, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)

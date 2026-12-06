@@ -1,7 +1,7 @@
 name: iOS CI
 
 # 所有 ready 的 main PR 都验证模拟器构建与单元测试，包括非发版 PR。
-# 此任务不验证高德真机行为。
+# 此任务不验证大陆 iPhone 的 MapKit 服务覆盖。
 
 on:
   pull_request:
@@ -38,18 +38,6 @@ jobs:
           fi
           xcodebuild -version
           xcrun simctl list runtimes | grep -i ios || true
-
-      - name: 补齐高德 SDK 的构建输入
-        run: |
-          # 模拟器构建整段排除高德：三个 AMap 源文件的 import 都在
-          # #if !targetEnvironment(simulator) 里，链接参数只在 sdk=iphoneos* 生效。
-          # 唯一挡路的是 project.pbxproj 把 AMap.bundle 无条件放进了 Resources 阶段，
-          # 文件不存在就报 "Build input file cannot be found"。
-          # 放一个占位 bundle 让构建输入成立，不引入 340 MB 的私有二进制。
-          if [ ! -d Vendor/AMap ]; then
-            mkdir -p Vendor/AMap/MAMapKit.framework/AMap.bundle
-            echo "已创建占位 AMap.bundle。模拟器不加载高德资源，这不影响被测代码。"
-          fi
 
       - name: 构建并测试
         run: |

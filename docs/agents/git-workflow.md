@@ -1,6 +1,6 @@
 # Git 工作流
 
-`main` 是唯一长期维护分支。走走只有一个 App、一条发布线，不区分比赛版和正式版，也不维护各自的分支或构建。`develop` 冻结并保持远端保护，不用于开发、合并或发版。
+`main` 是唯一长期维护分支。走走只有一个 App、一条发布线，不区分比赛版和正式版，也不维护各自的分支或构建。远端 `develop` 已删除，不再用于开发、合并或发版。
 
 ## 日常开发
 
@@ -40,6 +40,6 @@ git config core.hooksPath .githooks
 | `版本号必须前进` | 仅发版与已有 `v` 版本 tag 比较；常规 PR 显式检查版本字段未改。 |
 | `发版前构建与测试` | 所有 ready 的 `main` PR 都跑，不只发版、不跳过文档。 |
 
-iOS CI 在 Mac runner 上测试 GitHub 合并候选（`refs/pull/<n>/merge`），沿用 `ZouZou` 模拟器编译和 `ZouZouTests`；高德资源用占位 bundle，不验证高德真机行为。GitHub 对有合并冲突的 PR 不生成可用的合并候选；先解冲突，再等检查重跑。开启「Require branches to be up to date before merging」，确保候选基于最新 `main`；不要用管理员绕过或降低 runner/测试要求。
+iOS CI 在 Mac runner 上测试 GitHub 合并候选（`refs/pull/<n>/merge`），沿用 `ZouZou` 模拟器编译和 `ZouZouTests`；没有额外地图 SDK 构建输入；不验证大陆 iPhone 的 MapKit 服务覆盖。GitHub 对有合并冲突的 PR 不生成可用的合并候选；先解冲突，再等检查重跑。开启「Require branches to be up to date before merging」，确保候选基于最新 `main`；不要用管理员绕过或降低 runner/测试要求。
 
 **保留 `edited` 事件：** 标题和正文变更需要重跑分支策略，修改 PR 目标为 `main` 也靠此事件触发。iOS CI 同时实跑；即使只改标题或正文，也可能按 PR 编号取消旧构建并对同一候选重跑。不要跳过 required job 来节约用量：GitHub 可能将跳过视为成功，但这不能证明当前候选通过了测试。

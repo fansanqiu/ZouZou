@@ -28,12 +28,34 @@ final class PlannerModel {
     var destinationQuery = ""
     var selectedPlace: Place?
     var searchResults: [Place] = []
-    /// 地图最近一次停下时的中心；大头针还没定位时，列表的大头针行用它占位（坐标只是占位，选中时一律换成用户的位置）。
-    private var lastMapCenter: Coordinate?
+    private(set) var lastMapCenter: Coordinate?
+    private(set) var manualOrigin: Coordinate?
+    private var pinName = Place.unnamedPinName
 
-    /// 选点页大头针行：拖地图移动大头针，点它用当前大头针位置出发。离起点不到绕圈半径时显示绕圈。
     var pinPlace: Place {
-        Place.pin(at: origin ?? lastMapCenter ?? Coordinate(latitude: 0, longitude: 0))
+        Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
+    }
+
+    var canChoosePin: Bool { isMapServiceAllowed && !isPinMoving && lastMapCenter != nil && canChooseDestination }
+    var canSetManualOrigin: Bool { isMapServiceAllowed && !isPinMoving && lastMapCenter != nil && preciseOrigin == nil }
+
+    func setManualOriginAtPin() {
+        guard canSetManualOrigin else { return }
+        manualOrigin = lastMapCenter
+    }
+
+    func clearManualOrigin() { manualOrigin = nil }
+
+    func updatePinName() async {
+        guard isMapServiceAllowed, page == .picker, !isPinMoving, let center = lastMapCenter else { return }
+        let generation = pinMoveGeneration
+        do {
+            try await Task.sleep(for: .milliseconds(700))
+            let name = try await placeSearch.namePin(at: center)
+            guard !Task.isCancelled, isMapServiceAllowed, page == .picker, !isPinMoving,
+                  pinMoveGeneration == generation, lastMapCenter == center else { return }
+            pinName = name
+        } catch { /* A coordinate-only pin remains available. */ }
     }
 
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
@@ -55,18 +77,18 @@ final class PlannerModel {
         return "离你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
     }
 
-    /// 列表项第二行：大头针行写"拖地图移动大头针，点这行用这里出发"（Colo 原型 v5）；搜索结果为"离你 1.2 公里 · 地址"。
+    /// 列表项第二行：大头针行写"拖动地图，点这里设为终点"（Colo 原型 v5）；搜索结果为"离你 1.2 公里 · 地址"。
     func placeDetail(_ place: Place) -> String {
-        if place.isPin { return "拖地图移动大头针，点这行用这里出发" }
+        if place.isPin { return "拖动地图，点这里设为终点" }
         return [distanceDescription(to: place), place.subtitle.isEmpty ? nil : place.subtitle]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// 地图正在移动（大头针抬起）：从镜头开始移动到停下事件。此时大头针行显示"正在定位…"。
     private(set) var isPinMoving = false
-    /// 大头针所在位置还没确定：地图移动中。没同意地图服务或定位被拒时不显示"正在定位…"。
+    /// 地图移动时不允许选择前一次的精确大头针坐标。
     var isLocatingPin: Bool {
-        guard isMapServiceAllowed, locationPrompt == nil else { return false }
+        guard isMapServiceAllowed else { return false }
         return isPinMoving
     }
 
@@ -79,7 +101,11 @@ final class PlannerModel {
 
     /// 地图停下：立即结束定位状态；中心没变时不用动。
     func mapDidStop(at center: Coordinate) {
-        lastMapCenter = center
+        guard isMapServiceAllowed, page == .picker else { return }
+        if lastMapCenter != center {
+            pinName = Place.unnamedPinName
+            lastMapCenter = center
+        }
         isPinMoving = false
     }
 
@@ -90,6 +116,12 @@ final class PlannerModel {
         didSet {
             if !isMapServiceAllowed {
                 isPinMoving = false
+                lastMapCenter = nil
+                manualOrigin = nil
+                cancelPlanning()
+                clearPlan()
+                searchGeneration += 1
+                isSearching = false
                 searchResults = []
             }
         }
@@ -98,6 +130,8 @@ final class PlannerModel {
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
     private(set) var planDestination: Place?
+    private var plannedLoop = false
+    private var searchGeneration = 0
     var isSearching = false
     var isPlanning = false
     var errorMessage: String? {
@@ -109,18 +143,18 @@ final class PlannerModel {
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
         didSet {
-            if !locationState.isSameCase(as: oldValue) {
+            if manualOrigin == nil && !locationState.isSameCase(as: oldValue) {
                 cancelPlanning()
                 clearPlan()
             }
-            // 先选了「大头针这里」/绕圈记录、位置还没到：位置一到就把终点放到用户的位置。
+            // 先选了绕圈、位置还没到：位置到达后将终点设为起点。
             if isAwaitingOrigin, let origin, let place = selectedPlace {
                 selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
                 isAwaitingOrigin = false
             }
             if origin == nil, page == .picker { isAwaitingOrigin = false }
             // 在路线页等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点"好"时规划。
-            if page == .route, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
+            if manualOrigin == nil, page == .route, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
         }
     }
 
@@ -152,6 +186,7 @@ final class PlannerModel {
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
         rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
         mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
+        MapKitStoredPlaces.migrate(in: preferences)
         lastDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
             .flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
         recentPlaces = RecentPlaces.load(from: preferences)
@@ -189,7 +224,7 @@ final class PlannerModel {
 
     /// 从某张路线卡片出发时的导航上下文。
     func navigationContext(for route: RouteCandidate) -> NavigationContext? {
-        guard let origin = planOrigin,
+        guard isMapServiceAllowed, let origin = planOrigin,
               let destination = planDestination else { return nil }
         return NavigationContext(
             route: route,
@@ -197,13 +232,14 @@ final class PlannerModel {
             destination: destination,
             activity: activity,
             pace: pace,
-            targetDurationSeconds: TimeInterval(durationMinutes * 60)
+            targetDurationSeconds: TimeInterval(durationMinutes * 60),
+            isLoop: plannedLoop
         )
     }
 
     /// "出发"不可用的原因；可用时为 nil。规则与导航控制器的开始半径一致。
     func departureUnavailableReason(for route: RouteCandidate) -> String? {
-        guard let current = origin else { return locationPrompt ?? AppError.locationUnavailable.localizedDescription }
+        guard let current = preciseOrigin else { return "实时导航需要精确位置" }
         guard let start = planOrigin ?? route.coordinates.first else { return AppError.noRoute.localizedDescription }
         return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 \(Int(NavigationGeometry.maximumStartDistance)) 米"
     }
@@ -240,14 +276,14 @@ final class PlannerModel {
 
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有精确定位时不响应。
     func choose(_ place: Place) {
-        guard canChooseDestination else { return }
+        guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
         cancelPlanning()
         clearPlan()
         errorMessage = nil
         // 最近使用里的绕圈记录：在用户现在的位置绕圈。
         // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
         isAwaitingOrigin = false
-        if place.isLoopRecord || place.isPin {
+        if place.isLoopRecord {
             if let origin {
                 selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
             } else {
@@ -269,14 +305,14 @@ final class PlannerModel {
         guard page == .settings, selectedPlace != nil else { return }
         snapLoopDestination()
         durationFloor = nil
-        recordLastDeparture(mode: isLoop ? .loop : .destination, place: selectedPlace)
+        recordLastDeparture(mode: isLoop ? .loop : .destination, place: isLoop ? nil : selectedPlace)
         page = .route
         startPlanning()
     }
 
     /// 定时往返设置里点「好」：不进路线页，调用方直接开始导航（无路线、无可达圈）。
     func confirmTimedSettings() {
-        guard page == .settings, mode == .timedTrip, selectedPlace == nil, origin != nil else { return }
+        guard isMapServiceAllowed, page == .settings, mode == .timedTrip, selectedPlace == nil, preciseOrigin != nil else { return }
         recordLastDeparture(mode: .timedTrip, place: nil)
     }
 
@@ -376,12 +412,12 @@ final class PlannerModel {
     /// 运动设置里「好」可点：定时往返有位置即可；其余要有终点且有用户的位置。
     var canConfirmSettings: Bool {
         guard page == .settings, origin != nil, !isAwaitingOrigin else { return false }
-        return mode == .timedTrip || selectedPlace != nil
+        return isTimedSettings ? preciseOrigin != nil : selectedPlace != nil
     }
 
     /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，定时往返「不选终点 · 到时间提醒往回走」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
     var settingsSubtitle: String {
-        if isTimedSettings { return "不选终点 · 到时间提醒往回走" }
+        if isTimedSettings { return preciseOrigin == nil ? "定时往返需要精确位置" : "不选终点 · 到时间提醒往回走" }
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
         if isLoop { return "家门口绕圈" }
         let name = selectedPlace?.name ?? "终点"
@@ -454,7 +490,7 @@ final class PlannerModel {
         cancelPlanning()
         if !changingBatch { clearPlan() }
         errorMessage = nil
-        guard origin != nil else { return }
+        guard isMapServiceAllowed, origin != nil else { return }
         let generation = planGeneration
         isPlanning = true
         planning = Task { await runPlan(generation: generation, changingBatch: changingBatch) }
@@ -467,32 +503,36 @@ final class PlannerModel {
         isPlanning = false
     }
 
-    /// 选点页列表项是否可选：只有授权了精确定位才可选（坐标可以尚未取得）。
+    /// 允许以手动起点或系统精确位置规划。
     var canChooseDestination: Bool {
+        if manualOrigin != nil { return true }
         if case .precise = locationState { return true }
         return false
     }
 
     func search() async {
-        guard isMapServiceAllowed else { return }
+        guard isMapServiceAllowed, !Task.isCancelled else { return }
+        searchGeneration += 1
+        let generation = searchGeneration
         let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 1 else {
-            searchResults = []
-            return
+        let manualStart = manualOrigin
+        searchResults = []
+        isSearching = !query.isEmpty
+        guard !query.isEmpty else { return }
+        defer { if generation == searchGeneration { isSearching = false } }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && isMapServiceAllowed && searchGeneration == generation && manualOrigin == manualStart
+                && destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines) == query
         }
-        isSearching = true
-        defer { isSearching = false }
         do {
             try await Task.sleep(for: .milliseconds(350))
-            try Task.checkCancellation()
-            guard isMapServiceAllowed else { return }
-            let results = try await placeSearch.search(query, near: origin)
-            try Task.checkCancellation()
-            guard isMapServiceAllowed else { return }
+            guard isCurrent() else { return }
+            let results = try await placeSearch.search(query, near: origin ?? lastMapCenter)
+            guard isCurrent() else { return }
             searchResults = results
         } catch is CancellationError {
         } catch {
-            guard isMapServiceAllowed, !Task.isCancelled else { return }
+            guard isCurrent() else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -504,6 +544,7 @@ final class PlannerModel {
     }
 
     private func runPlan(generation: Int, changingBatch: Bool) async {
+        guard isMapServiceAllowed, generation == planGeneration else { return }
         snapLoopDestination()
         guard let origin, let place = selectedPlace else { return }
         do {
@@ -516,7 +557,7 @@ final class PlannerModel {
                 ? try planner.directPlan(request(from: origin, to: place, changingBatch: false), basis: basis)
                 : try await planner.plan(request(from: origin, to: place, changingBatch: changingBatch), basis: basis)
             guard generation == planGeneration else { return }
-            apply(result, origin: origin, destination: place)
+            apply(result, origin: origin, destination: place, isLoop: basis.isLoop)
         } catch {
             guard generation == planGeneration else { return }
             isPlanning = false
@@ -535,14 +576,15 @@ final class PlannerModel {
             pace: pace,
             targetDuration: TimeInterval(durationMinutes * 60),
             excludingSignatures: changingBatch ? Set(recentRouteSignatures) : [],
-            forcesPointToPoint: !place.canBeLoop
+            forcesPointToPoint: !isLoop
         )
     }
 
-    private func apply(_ result: RoutePlan, origin: Coordinate, destination place: Place) {
+    private func apply(_ result: RoutePlan, origin: Coordinate, destination place: Place, isLoop: Bool) {
         isPlanning = false
         plan = result
         planOrigin = origin
+        plannedLoop = isLoop
         planDestination = place
         selectedRouteID = result.recommendedRouteID
         for route in result.routes {
@@ -556,11 +598,11 @@ final class PlannerModel {
     }
 
     /// 偏好存储的键。读到的时长规整到最近的档位，配速取最近的预设。
-    private enum PreferenceKey {
+    fileprivate enum PreferenceKey {
         static let activity = "activity"
         static let duration = "duration"
         static let mode = "plannerMode"
-        static let lastDeparture = "lastDeparture"
+        static let lastDeparture = "mapKitLastDeparture"
         static func pace(for activity: Activity) -> String { "pace.\(activity.rawValue)" }
     }
 
@@ -579,28 +621,30 @@ final class PlannerModel {
         plan = nil
         planOrigin = nil
         planDestination = nil
+        plannedLoop = false
     }
 
     // MARK: - 定位与起点
 
-    /// 起点：只取当前精确定位。
-    var origin: Coordinate? {
-        if case .precise(let coordinate) = locationState { return coordinate }
-        return nil
-    }
+    var preciseOrigin: Coordinate? { locationState.preciseCoordinate }
+
+    /// Planning may use a deliberately chosen start; navigation must use a live fix.
+    var origin: Coordinate? { manualOrigin ?? preciseOrigin }
+
 
     /// 起点区提示；未决定和精确位置时不显示。
     var locationPrompt: String? {
         switch locationState {
-        case .denied, .restricted: "打开定位后才能规划路线"
-        case .approximate: "需要开启精确位置"
+        case .denied, .restricted: "实时导航需要定位，可在地图上设置起点"
+        case .approximate: "实时导航需要精确位置，可在地图上设置起点"
         case .notDetermined, .precise: nil
         }
     }
 
     /// 起点行文字；有提示（locationPrompt）时不显示。
     var originStatus: String {
-        switch locationState {
+        if manualOrigin != nil { return "地图上选定的起点" }
+        return switch locationState {
         case .notDetermined: "等待定位授权"
         case .precise(.none): "正在获取当前位置"
         default: "当前位置"
@@ -627,9 +671,9 @@ private extension LocationState {
     }
 }
 
-/// 最近使用的地点：存在偏好存储里的 JSON，键为 "recentPlaces"。
+/// 最近使用的地点：只从 MapKit 版本的偏好存储读取。
 enum RecentPlaces {
-    static let key = "recentPlaces"
+    static let key = "mapKitRecentPlaces"
     static let limit = 8
 
     static func load(from preferences: UserDefaults) -> [Place] {
@@ -664,5 +708,26 @@ enum LegacyFavorites {
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appending(path: "ZouZou/favorites.json")) {
         try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// Legacy records had no coordinate provenance. Never send their coordinates to Apple.
+@MainActor
+enum MapKitStoredPlaces {
+    static func migrate(in preferences: UserDefaults) {
+        if let data = preferences.data(forKey: "lastDeparture"),
+           var last = try? JSONDecoder().decode(LastDeparture.self, from: data),
+           last.mode != .destination, preferences.object(forKey: PlannerModel.PreferenceKey.lastDeparture) == nil {
+            last.place = nil
+            preferences.set(try? JSONEncoder().encode(last), forKey: PlannerModel.PreferenceKey.lastDeparture)
+        }
+        if let data = preferences.data(forKey: "recentPlaces"),
+           let places = try? JSONDecoder().decode([Place].self, from: data),
+           places.contains(where: \.isLoopRecord), preferences.object(forKey: RecentPlaces.key) == nil {
+            // A loop shortcut is semantic: choosing it always binds it to the new session's origin.
+            RecentPlaces.save([Place.loopRecord(at: Coordinate(latitude: 0, longitude: 0))], to: preferences)
+        }
+        preferences.removeObject(forKey: "lastDeparture")
+        preferences.removeObject(forKey: "recentPlaces")
     }
 }
