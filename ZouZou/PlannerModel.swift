@@ -23,8 +23,6 @@ final class PlannerModel {
     private(set) var mode: PlannerMode = .destination
     /// 上次出发的完整设置：快速开始条用它直接出发；出发过一次才有。
     private(set) var lastDeparture: LastDeparture?
-    /// 拨转盘或按 −/＋ 期间为 true：可达圈呼吸暂停（v25 §4）。由视图层写入。
-    var isAdjustingDuration = false
     /// 最近使用：最新在前，最多 8 个；出发时记录。
     private(set) var recentPlaces: [Place] = []
     var destinationQuery = ""
@@ -174,20 +172,6 @@ final class PlannerModel {
         return "你设的 \(rememberedDuration) 分钟走不到这里，已按直达时长调整为 \(floor) 分钟。"
     }
 
-    /// 转盘档位：10–90 分钟每 5 分钟一档。
-    var durationOptions: [Int] { TargetDuration.options }
-
-    /// 记住的时长按当前配速能跑/骑到的距离（米），用于运动设置地图上的浅绿圈。
-    var reachMeters: Double {
-        pace.distance(for: TimeInterval(rememberedDuration * 60))
-    }
-
-    /// 终点是否在浅绿圈里。
-    var isDestinationReachable: Bool {
-        guard !isAwaitingOrigin, let origin, let place = selectedPlace else { return false }
-        return place.coordinate.distance(to: origin) <= reachMeters
-    }
-
     /// 终点离起点的直线距离（米）；没有起点或终点时为 nil。
     var destinationDistance: Double? {
         guard !isAwaitingOrigin, let origin, let place = selectedPlace else { return nil }
@@ -245,9 +229,9 @@ final class PlannerModel {
         parametersChanged()
     }
 
-    /// 拨动转盘：写回偏好存储。不在 10–90 分钟档位里的值不可选。
+    /// 记住有效整数分钟。拖动档位由界面处理，直接输入不取整。
     func chooseDuration(_ minutes: Int) {
-        guard TargetDuration.options.contains(minutes), minutes != rememberedDuration else { return }
+        guard (TargetDuration.minimum...TargetDuration.maximum).contains(minutes), minutes != rememberedDuration else { return }
         rememberedDuration = minutes
         preferences.set(minutes, forKey: PreferenceKey.duration)
         durationFloor = nil

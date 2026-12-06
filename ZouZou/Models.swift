@@ -68,25 +68,75 @@ enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 期望总耗时（分钟）：运动设置转盘的档位，10–90 分钟每 5 分钟一档。
+/// 设置允许精确到分钟；直达算路下限仍按原来的 5 分钟向上取整。
 enum TargetDuration {
-    /// 首次使用时的期望总耗时。
     static let initial = 30
     static let minimum = 10
-    static let maximum = 90
-    static let step = 5
+    static let maximum = 240
 
-    /// 转盘档位：10、15……90。
-    static let options: [Int] = Array(stride(from: minimum, through: maximum, by: step))
-
-    /// 记忆值规整到档位：高于上限取上限，其余取最近的档位（等距时取较大值）。
     static func sanitized(_ minutes: Int) -> Int {
-        min(maximum, max(minimum, Int((Double(minutes) / Double(step)).rounded()) * step))
+        min(maximum, max(minimum, minutes))
     }
 
-    /// 直达到达下限：直达预计耗时向上取整到 5 分钟一格，不设上限（可以超过 90 分钟）。
     static func floor(directSeconds: TimeInterval) -> Int {
-        max(minimum, Int((directSeconds / 60 / Double(step)).rounded(.up)) * step)
+        let routingStep = 5
+        return max(minimum, Int((directSeconds / 60 / Double(routingStep)).rounded(.up)) * routingStep)
+    }
+}
+
+enum DurationDialScale {
+    static let stops = Array(stride(from: 10, through: 60, by: 5))
+        + Array(stride(from: 70, through: 120, by: 10))
+        + Array(stride(from: 135, through: 180, by: 15)) + [210, 240]
+    private struct Point { let minutes: Double; let angle: Double
+        init(_ minutes: Double, _ angle: Double) { self.minutes = minutes; self.angle = angle }
+    }
+    private static let points: [Point] = [
+        .init(10, 210), .init(60, 360), .init(90, 420), .init(120, 455), .init(180, 490), .init(240, 510)
+    ]
+
+    static func angle(for minutes: Double) -> Double { interpolate(minutes, \.minutes, \.angle) }
+    static func minutes(at angle: Double) -> Double { interpolate(angle, \.angle, \.minutes) }
+
+    private static func interpolate(
+        _ value: Double,
+        _ input: KeyPath<Point, Double>,
+        _ output: KeyPath<Point, Double>
+    ) -> Double {
+        if value <= points[0][keyPath: input] { return points[0][keyPath: output] }
+        for (lower, upper) in zip(points, points.dropFirst()) where value <= upper[keyPath: input] {
+            let t = (value - lower[keyPath: input]) / (upper[keyPath: input] - lower[keyPath: input])
+            return lower[keyPath: output] + t * (upper[keyPath: output] - lower[keyPath: output])
+        }
+        return points[points.count - 1][keyPath: output]
+    }
+
+    static func nearest(to minutes: Double) -> Int {
+        var best = stops[0]
+        for candidate in stops.dropFirst() {
+            // 插值会带来浮点舍入误差；在精确的中点仍取较大档。
+            if abs(Double(candidate) - minutes) <= abs(Double(best) - minutes) + 1e-9 { best = candidate }
+        }
+        return best
+    }
+
+    static func digits(in text: String) -> String {
+        String(text.unicodeScalars.compactMap { scalar in
+            switch scalar.value {
+            case 48...57: Character(scalar)
+            case 0xFF10...0xFF19: UnicodeScalar(scalar.value - 0xFF10 + 48).map(Character.init)
+            default: nil
+            }
+        })
+    }
+
+    static func commit(_ text: String, previous: Int) -> Int {
+        let digits = digits(in: text)
+        guard !digits.isEmpty else { return previous }
+        let significant = digits.drop(while: { $0 == "0" })
+        if significant.isEmpty { return TargetDuration.minimum }
+        guard significant.prefix(4).count <= 3, let value = Int(significant) else { return TargetDuration.maximum }
+        return TargetDuration.sanitized(value)
     }
 }
 
