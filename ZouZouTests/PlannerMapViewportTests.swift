@@ -103,6 +103,96 @@ struct PlannerMapViewportTests {
         #expect(abs(translated.latitude - target.latitude) < 0.000001)
     }
 
+    @Test func recenterPanDurationFollowsDistanceTiers() {
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 0) == 0.25)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 300) == 0.25)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 301) == 0.40)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 3_000) == 0.40)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 3_001) == 0.60)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 20_000) == 0.60)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 20_001) == nil)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 5_000_000) == nil)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: .nan) == nil)
+        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: -1) == nil)
+    }
+
+    @Test func recenterZoomDurationGrowsWithTheZoomAndCapsAt1_2() {
+        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 1) == 0)
+        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 2) == 0)
+        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.25) - 0.70) < 0.0001)
+        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.1) - 0.898) < 0.001)
+        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.04) - 1.096) < 0.001)
+        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.0001) == 1.2)
+        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 0) == 0)
+        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: .nan) == 0)
+    }
+
+    @Test func recenterPlanDoesNothingWhenAlreadyAtThePinAt200Meters() throws {
+        let target = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let plan = try #require(PlannerMapCamera.recenterPlan(center: target, shown: target, target: target,
+                                                              visibleWidthMeters: 250, metersPerPoint: 0.6))
+        #expect(plan.mode == .none)
+        #expect(plan.panCenter == nil)
+        #expect(plan.zoomScale == 1)
+        #expect(plan.panDuration == 0)
+        #expect(plan.zoomDuration == 0)
+    }
+
+    @Test func recenterPlanPansThenZoomsForANearbyMove() throws {
+        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        // The pin sits ~2.2 km south of the camera center on a 5 km-wide viewport, and you are 2 km east of it.
+        let shown = CLLocationCoordinate2D(latitude: 31.2104, longitude: 121.4737)
+        let target = CLLocationCoordinate2D(latitude: 31.2104, longitude: 121.4950)
+        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
+                                                              visibleWidthMeters: 5_000, metersPerPoint: 12.5))
+        #expect(plan.mode == .animated)
+        let pan = try #require(plan.panCenter)
+        // The pan segment keeps the scale: the offset under the pin is unchanged until the zoom starts.
+        #expect(abs(MKMapPoint(pan).x - MKMapPoint(target).x) < 1.0)
+        #expect(plan.panDuration == 0.40)
+        #expect(abs(plan.zoomScale - 0.2) < 0.0001)
+        // Zoom factor 5 (5 km wide to the 200 m scale) → 0.4 + 0.15·log2(5).
+        #expect(abs(plan.zoomDuration - (0.4 + 0.15 * log2(5))) < 0.0001)
+        let finalOffset = MKMapPoint(plan.finalCenter).x - MKMapPoint(target).x
+        #expect(abs(finalOffset) < 1.0)
+    }
+
+    @Test func recenterPlanLandsDirectlyAcrossCities() throws {
+        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let shown = CLLocationCoordinate2D(latitude: 31.2504, longitude: 121.4737)
+        let target = CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074)
+        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
+                                                              visibleWidthMeters: 50_000, metersPerPoint: 125))
+        #expect(plan.mode == .jump)
+        #expect(plan.panCenter == nil)
+        #expect(plan.panDuration == 0)
+        #expect(abs(plan.zoomScale - 0.02) < 0.0001)
+        #expect(plan.finalCenter.latitude > 39)
+    }
+
+    @Test func recenterPlanOnlyPansWhenAlreadyCloserThan200Meters() throws {
+        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let shown = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let target = CLLocationCoordinate2D(latitude: 31.2340, longitude: 121.4737)
+        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
+                                                              visibleWidthMeters: 300, metersPerPoint: 0.75))
+        #expect(plan.mode == .animated)
+        #expect(plan.panCenter != nil)
+        #expect(plan.panDuration == 0.40)
+        #expect(plan.zoomScale == 1)
+        #expect(plan.zoomDuration == 0)
+    }
+
+    @Test func recenterPlanTreatsSubPointDistanceAsAlreadyThere() throws {
+        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        let shown = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
+        // 0.3 m from the pin, i.e. inside one point on a wide viewport.
+        let target = CLLocationCoordinate2D(latitude: 31.23040270, longitude: 121.4737)
+        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
+                                                              visibleWidthMeters: 250, metersPerPoint: 1))
+        #expect(plan.mode == .none)
+    }
+
     @Test func previewFitKeyChangesOnlyWithViewportPageOrGeometry() {
         let endpoints = PlannerMapPreviewFitKey.Geometry(
             routes: [], origin: nil, destination: Coordinate(latitude: 31, longitude: 121)
