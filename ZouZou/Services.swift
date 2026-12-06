@@ -158,6 +158,9 @@ struct PlannerLocationRequest: Equatable {
     /// The blue dot's own accuracy ring. Indoors or on Wi-Fi-only fixes it is often 100 to 500 m; a
     /// larger ring is not a place to move the map to.
     static let maxAccuracy: CLLocationAccuracy = 1_000
+    /// A real phone's blue-dot timestamp can run a second or so ahead of its own clock; that is not a
+    /// future fix. Beyond this much it is.
+    static let clockSkew: TimeInterval = 5
     /// Accuracy of the last snapshot refused only for being too coarse, so a timeout can say so.
     private(set) var coarseAccuracy: CLLocationAccuracy?
     private var tapAccess: PlannerLocationAccess?
@@ -212,7 +215,7 @@ struct PlannerLocationRequest: Equatable {
             guard access == tapAccess else { return false }
         } else {
             let age = now.timeIntervalSince(fix.timestamp)
-            guard (0...15).contains(age) else { return false }
+            guard (-Self.clockSkew...15).contains(age) else { return false }
         }
         phase = .applying
         return true

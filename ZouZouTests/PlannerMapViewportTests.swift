@@ -185,7 +185,7 @@ struct PlannerLocationRequestTests {
         let now = tap + 16
         #expect(fix(at: now, nativeLatitude: 95) == nil)
         #expect(fix(at: now, reportedLatitude: 95) == nil)
-        for fix in [fix(at: now + 1), fix(at: tap + 0.999), fix(at: now, horizontalAccuracy: -1),
+        for fix in [fix(at: now + 6), fix(at: tap + 0.999), fix(at: now, horizontalAccuracy: -1),
                     fix(at: now, horizontalAccuracy: .infinity), fix(at: now, horizontalAccuracy: .nan),
                     fix(at: now, horizontalAccuracy: 1_000.001)] {
             let snapshot = try #require(fix)
@@ -195,6 +195,14 @@ struct PlannerLocationRequestTests {
         let weakPreTap = try #require(fix(at: tap - 1, horizontalAccuracy: 1_000.001))
         let accepted = request.claim(id, fix: weakPreTap, access: precise, at: tap + 1)
         #expect(!accepted)
+    }
+
+    @Test func aBlueDotStampedSlightlyAheadOfThePhoneClockIsStillCurrent() throws {
+        // Seen on a real iPhone: the blue dot's timestamp ran 0.4 to 0.8 s ahead of Date.now.
+        var (request, id) = try refreshing()
+        let ahead = try #require(fix(at: tap + 3.8, horizontalAccuracy: 14))
+        let applied = request.claim(id, fix: ahead, access: precise, at: tap + 3)
+        #expect(applied)
     }
 
     @Test func aWideAccuracyRingStillRecentersButAnUnbelievableOneDoesNot() throws {
