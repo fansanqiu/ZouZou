@@ -8,7 +8,7 @@ changed, and leaves the prose alone. Delete the block to force a full run.
 
 ## Branch model
 
-`main` 是唯一干线：一个正式 App 同时用于上架和参赛。短分支通过 PR squash 合入 `main`；只有维护者从本仓库 `release/*` 提交的发版 PR 会创建发布。`develop` 冻结并保留保护。详见 [Git 工作流](git-workflow.md)。
+`main` 是唯一干线：走走只有一个 App、一条发布线，不区分比赛版和正式版。短分支通过 PR squash 合入 `main`；只有维护者从本仓库 `release/*` 提交的发版 PR 会创建发布。`develop` 冻结并保留保护。详见 [Git 工作流](git-workflow.md)。
 
 ## Deliberately off
 

@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## 分支与合并流程
 
-正式上架和参赛使用同一个走走 App、同一条发布线。
+走走只有一个 App、一条发布线，不区分比赛版和正式版。产品约束和地图切换验收以 `AGENTS.md` 为准。
 
 - `main` 是唯一长期维护分支；从最新的 `origin/main` 切短分支，PR → `main` 用 squash，不直接推送 `main`。
 - 常规标题用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；每个关联 issue 在正文独占一行 `Closes #N`，由 GitHub 在合入默认分支时关闭。
