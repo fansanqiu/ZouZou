@@ -2,7 +2,7 @@
 
 本仓库中所有 agent 都按本节行事。提需求的人可能完全不用 git：他们用大白话描述改动，下面每一步 git 操作由 agent 完成，需要人决定的事用对方使用的语言（中文）讲清楚。分支模型、CI 档位和刻意不做的事记录在 `docs/agents/github-collab.md`。仓库里其他文件给出不同的 git 指令时，以本节为准，并向对方说明差异。
 
-下文是切换后的日常流程。管理员完成 [切换清单](docs/agents/git-workflow.md#一次性切换清单维护者操作) 前，日常任务仍从 `origin/develop` 切分支并提 PR 到 `develop`；最后一次 `develop` → `main` 发版用 merge commit。正式上架与参赛使用同一个走走 App，这次发版保留旧拨盘。
+下文是切换后的日常流程。[切换清单](docs/agents/git-workflow.md#一次性切换清单维护者操作) 中，冻结 `develop` 前仅按旧流程收尾（从 `origin/develop` 切分支并提 PR 到 `develop`）；冻结后暂停日常开发，最后一次 `develop` → `main` 发版用 merge commit。维护者验证新版发布、更换门禁并合入临时发版例外清理后，才恢复日常工作。正式上架与参赛使用同一个走走 App，这次发版保留旧拨盘。
 
 ### 动手之前
 

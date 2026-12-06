@@ -19,7 +19,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - 切换后，`main` 是唯一长期分支；从最新的 `origin/main` 切短分支，PR → `main` 用 squash，不直接推送 `main`。
 - 常规标题用 `feat:` `fix:` `chore:` `docs:` `test:` `refactor:`，可带 `(scope)`；每个关联 issue 在正文独占一行 `Closes #N`，由 GitHub 在合入默认分支时关闭。
 - 所有 ready 的 `main` PR 都要通过模拟器构建与测试。只在由人发起的 `release/<version>` PR 提升版本，标题用 `release:`；合入后自动按实际合并提交打 tag 并建 GitHub Release。
-- 最后一次 `develop` → `main` 发版仍走原来的检查和 merge commit，管理员切好门禁后才开始短分支 → `main`，最后再退役 `develop`。详见 [切换清单](docs/agents/git-workflow.md#一次性切换清单维护者操作)。
+- 最后一次 `develop` → `main` 发版用原来的门禁和 merge commit；发版前冻结 `develop`。维护者确认新版发布工作流实际成功后才更换门禁，再用短分支清掉 `develop` 发版例外；清理合入后才恢复日常工作。详见 [切换清单](docs/agents/git-workflow.md#一次性切换清单维护者操作)。
 
 日常顺序（切换后）：
 
