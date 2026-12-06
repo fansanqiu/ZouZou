@@ -5,7 +5,8 @@ struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
     /// 运动设置的常规面板高度。
-    private static let settingsDetent = PresentationDetent.fraction(0.70)
+    private static let settingsDetentFraction: CGFloat = 0.70
+    private static let settingsDetent = PresentationDetent.fraction(settingsDetentFraction)
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
     nonisolated private static let mapSpace = "map"
@@ -133,15 +134,6 @@ struct ContentView: View {
                 break
             }
         }
-        .onChange(of: sheetDetent) { old, new in
-            // 在运动设置里把面板往下拖 = 回到选点页重选（并取消选中）。
-            guard model.page == .settings, durationPreEditDetent == nil else { return }
-            // Returning from the keyboard's .large detent to the normal settings
-            // height is not a dismissal, even if the map briefly resized.
-            guard old == Self.settingsDetent || old == .large,
-                  new == .medium || new == Self.peekDetent else { return }
-            closeRoutePage()
-        }
         // 同意状态同步到模型后，用保留的搜索词重新执行。
         .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent && model.isMapServiceAllowed,
                             manualOrigin: model.manualOrigin)) {
@@ -205,7 +197,7 @@ struct ContentView: View {
             .sheet(isPresented: Binding(
                 get: { isPlannerSheetPresented },
                 set: { presented in
-                    // 在运动设置里下滑关闭面板 = 回到选点页。
+                    // 真正关闭运动设置才返回选点；切换面板高度保留所选终点。
                     if !presented, model.page == .settings { model.closeRoutePage() }
                 }
             )) {
@@ -344,21 +336,22 @@ struct ContentView: View {
 
     // MARK: - Map
 
-    private var obscuredTop: CGFloat {
-        navigation.isActive ? navigationCardBottom : 0
-    }
-
-    private var obscuredBottom: CGFloat {
-        if navigation.isActive { return max(0, mapHeight - navigationControlsTop) }
-        if !hasConsent { return 360 }
-        return isPlannerSheetPresented ? sheetHeight : 0
+    /// Intentional page transitions choose a detent before its live geometry arrives.
+    private var plannerTransitionDetentFraction: CGFloat? {
+        guard isPlannerSheetPresented else { return nil }
+        switch model.page {
+        case .picker: return nil
+        case .settings: return settingsNeedsLargeDetent ? 1 : Self.settingsDetentFraction
+        case .route: return 0.5
+        }
     }
 
     private var mapLayer: some View {
         mapView
         .accessibilityLabel("路线地图")
         .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
-        .ignoresSafeArea(edges: isWideLayout ? [] : .all)
+        .ignoresSafeArea(.container, edges: isWideLayout ? [] : .all)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive {
@@ -423,7 +416,12 @@ struct ContentView: View {
             showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination, centerTarget: centerTarget,
             followsUser: navigation.isActive, recenterRequest: recenterRequest,
-            obscuredTop: obscuredTop, obscuredBottom: obscuredBottom, reduceMotion: reduceMotion,
+            plannerPage: model.page, isWideLayout: isWideLayout,
+            plannerSheetHeight: isPlannerSheetPresented && !isPickingDestination ? sheetHeight : 0,
+            plannerTransitionDetentFraction: plannerTransitionDetentFraction,
+            navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
+            navigationObscuredBottom: navigation.isActive ? max(0, mapHeight - navigationControlsTop) : 0,
+            reduceMotion: reduceMotion,
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
