@@ -1,6 +1,51 @@
 import MapKit
 import SwiftUI
 
+/// Planner camera geometry comes from the map and device, never from the sheet.
+struct PlannerMapViewport: Equatable {
+    let bounds: CGRect
+    let safeArea: UIEdgeInsets
+    let isWideLayout: Bool
+
+    var pickerAnchor: CGPoint {
+        let safeBounds = bounds.inset(by: safeArea)
+        // On compact layouts the pin stays high enough to be usable at common detents.
+        let y = isWideLayout ? safeBounds.midY :
+            max(safeBounds.minY, min(bounds.minY + bounds.height * 0.30, safeBounds.maxY))
+        return CGPoint(x: safeBounds.midX, y: y)
+    }
+
+    var controlMargins: UIEdgeInsets {
+        UIEdgeInsets(top: safeArea.top + 8, left: max(8, safeArea.left),
+                     bottom: safeArea.bottom + 8, right: max(8, safeArea.right))
+    }
+
+    /// Use the target detent on page entry (the sheet may still report its old height),
+    /// then sample live occlusion for later intentional fits.
+    func previewPadding(sheetHeight: CGFloat, transitionDetentFraction: CGFloat? = nil) -> UIEdgeInsets {
+        let usableHeight = max(0, bounds.height - safeArea.top - safeArea.bottom)
+        let occlusion = transitionDetentFraction.map { usableHeight * $0 + safeArea.bottom } ?? sheetHeight
+        // At a nearly full-height detent, leave MapKit some room to fit before the sheet is lowered again.
+        let maxOcclusion = max(0, bounds.height - safeArea.top - 150)
+        return UIEdgeInsets(top: safeArea.top + 30, left: max(32, safeArea.left),
+                            bottom: max(safeArea.bottom, min(occlusion, maxOcclusion)) + 30,
+                            right: max(32, safeArea.right))
+    }
+}
+
+/// The conditions that may change a preview camera. Live sheet occlusion is only padding, not a fit trigger.
+struct PlannerMapPreviewFitKey: Equatable {
+    struct Geometry: Equatable {
+        let routes: [UUID]
+        let origin: Coordinate?
+        let destination: Coordinate?
+    }
+
+    let viewport: PlannerMapViewport
+    let page: PlannerPage
+    let geometry: Geometry
+}
+
 struct RouteMapView: UIViewRepresentable {
     let routes: [RouteCandidate]
     let selectedRouteID: UUID?
@@ -11,8 +56,12 @@ struct RouteMapView: UIViewRepresentable {
     let centerTarget: Coordinate?
     let followsUser: Bool
     let recenterRequest: Int
-    let obscuredTop: CGFloat
-    let obscuredBottom: CGFloat
+    let plannerPage: PlannerPage
+    let isWideLayout: Bool
+    let plannerSheetHeight: CGFloat
+    let plannerTransitionDetentFraction: CGFloat?
+    let navigationObscuredTop: CGFloat
+    let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
@@ -48,14 +97,17 @@ struct RouteMapView: UIViewRepresentable {
 
     final class LayoutMap: MKMapView {
         var onLayoutChange: (() -> Void)?
-        private var lastSize = CGSize.zero
+        private var lastBounds = CGRect.zero
         private var lastSafeArea = UIEdgeInsets.zero
+        private var lastWindowSafeArea = UIEdgeInsets.zero
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard bounds.size != lastSize || safeAreaInsets != lastSafeArea else { return }
-            lastSize = bounds.size
+            let windowSafeArea = window?.safeAreaInsets ?? .zero
+            guard bounds != lastBounds || safeAreaInsets != lastSafeArea || windowSafeArea != lastWindowSafeArea else { return }
+            lastBounds = bounds
             lastSafeArea = safeAreaInsets
+            lastWindowSafeArea = windowSafeArea
             onLayoutChange?()
         }
     }
@@ -75,7 +127,10 @@ struct RouteMapView: UIViewRepresentable {
         private var pin = UIImageView(image: Theme.centerPinImage)
         private let shadow = UIView()
         private let feedback = UIImpactFeedbackGenerator(style: .light)
-        private var insets = UIEdgeInsets.zero
+        private var plannerViewport: PlannerMapViewport?
+        private var pickerCoordinate: CLLocationCoordinate2D?
+        private var previewFitKey: PlannerMapPreviewFitKey?
+        private var navigationInsets: UIEdgeInsets?
         private var appliedCenter: Coordinate?
         private var following = false
         private var pinLifted = false
@@ -86,17 +141,12 @@ struct RouteMapView: UIViewRepresentable {
         private var lines: [RouteLine] = []
         private var endpoints: [Endpoint] = []
         private var fitPoints: [Coordinate] = []
-        private var lastGeometry: GeometryKey?
+        private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
         private var layoutTask: Task<Void, Never>?
         private var idleTask: Task<Void, Never>?
         private var needsInitialCamera = true
-
-        private struct GeometryKey: Equatable {
-            let routes: [UUID]
-            let origin: Coordinate?
-            let destination: Coordinate?
-        }
+        private var needsPickerCenter = false
 
         func install(on map: LayoutMap) {
             pin.isUserInteractionEnabled = false
@@ -131,16 +181,21 @@ struct RouteMapView: UIViewRepresentable {
             if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
             let enteredPicker = next.showsCenterPin && previous?.showsCenterPin != true
             let exitedPicker = !next.showsCenterPin && previous?.showsCenterPin == true
+            if enteredPicker { needsPickerCenter = true }
             if exitedPicker {
                 appliedCenter = nil
+                pickerCoordinate = nil
                 moving = false
                 gestureMove = false
                 setPinLifted(false, animated: false)
                 idleTask?.cancel()
             }
-            let oldAnchor = map.bounds.isEmpty ? nil : validCoordinate(at: pinAnchor(on: map), on: map)
-            let insetChanged = updateInsets(on: map)
+            pin.isHidden = !next.showsCenterPin
+            shadow.isHidden = !next.showsCenterPin
             let geometryChanged = render(next, on: map)
+            if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
+            if next.followsUser || next.showsCenterPin { previewFitKey = nil }
+            let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
             if !next.followsUser, previous?.followsUser == true {
                 following = false
                 setTracking(.none, animated: false, on: map)
@@ -151,15 +206,10 @@ struct RouteMapView: UIViewRepresentable {
                 applyNavigationZoom(on: map)
             }
             guard !map.bounds.isEmpty else { return }
-            if next.showsCenterPin {
-                if needsInitialCamera || enteredPicker || next.centerTarget != appliedCenter {
-                    applyPickerCenter(next.centerTarget, on: map)
-                } else if insetChanged, !moving, let oldAnchor {
-                    align(oldAnchor, toPinOn: map, animated: false)
-                    reportIdle(on: map)
-                }
-            } else if !following && (geometryChanged || insetChanged || previous?.followsUser == true && !next.followsUser) {
-                fitCamera(on: map)
+            if !next.followsUser {
+                updatePlannerViewport(next, on: map)
+            } else if !following && (geometryChanged || insetChanged) {
+                fitCamera(padding: navigationPadding, on: map)
             }
         }
 
@@ -167,41 +217,78 @@ struct RouteMapView: UIViewRepresentable {
             layoutTask?.cancel()
             layoutTask = Task { @MainActor [weak self, weak map] in
                 guard !Task.isCancelled, let self, let map, let input = self.input, !map.bounds.isEmpty else { return }
-                let previousPin = self.validCoordinate(at: self.pin.center.applying(.init(translationX: 0, y: self.pin.bounds.height / 2)), on: map)
-                let changed = self.updateInsets(on: map)
-                if input.showsCenterPin {
-                    if self.needsInitialCamera { self.applyPickerCenter(input.centerTarget, on: map) }
-                    else if changed && !self.moving, let previousPin {
-                        self.align(previousPin, toPinOn: map, animated: false)
-                        self.reportIdle(on: map)
-                    }
-                } else if self.following { self.applyNavigationZoom(on: map) }
-                else if changed || !self.fitPoints.isEmpty { self.fitCamera(on: map) }
+                if input.followsUser {
+                    _ = self.updateNavigationInsets(input, on: map)
+                    if self.following { self.applyNavigationZoom(on: map) }
+                    else { self.fitCamera(padding: self.navigationPadding, on: map) }
+                } else {
+                    self.updatePlannerViewport(input, on: map)
+                }
             }
         }
 
-        @discardableResult
-        private func updateInsets(on map: LayoutMap) -> Bool {
-            let previous = insets
-            guard let input else { return false }
+        private func updatePlannerViewport(_ input: RouteMapView, on map: LayoutMap) {
+            // Compact maps are full bleed; use the window's hardware safe area rather than
+            // local UIKit insets potentially affected by a presentation or keyboard.
+            let safeArea = input.isWideLayout ? map.safeAreaInsets : map.window?.safeAreaInsets ?? .zero
+            let viewport = PlannerMapViewport(bounds: map.bounds, safeArea: safeArea, isWideLayout: input.isWideLayout)
+            let viewportChanged = plannerViewport != viewport
+            if viewportChanged {
+                plannerViewport = viewport
+                setMargins(viewport.controlMargins, usingNativeSafeArea: false, on: map)
+            }
+
+            if input.showsCenterPin {
+                if viewportChanged || needsPickerCenter {
+                    let anchor = viewport.pickerAnchor
+                    pin.bounds = CGRect(origin: .zero, size: pin.image?.size ?? .zero)
+                    pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
+                    shadow.center = anchor
+                }
+                if needsInitialCamera || needsPickerCenter || input.centerTarget != appliedCenter {
+                    needsPickerCenter = false
+                    applyPickerCenter(input.centerTarget, in: viewport, on: map)
+                } else if viewportChanged, !moving, let pickerCoordinate {
+                    align(pickerCoordinate, toPinOn: map, animated: false)
+                }
+            } else if let lastGeometry {
+                let key = PlannerMapPreviewFitKey(viewport: viewport, page: input.plannerPage, geometry: lastGeometry)
+                guard previewFitKey != key else { return }
+                let enteredPage = previewFitKey?.page != key.page
+                previewFitKey = key
+                let padding = viewport.previewPadding(
+                    sheetHeight: input.plannerSheetHeight,
+                    transitionDetentFraction: enteredPage ? input.plannerTransitionDetentFraction : nil
+                )
+                fitCamera(padding: padding, on: map)
+            }
+        }
+
+        private func setMargins(_ margins: UIEdgeInsets, usingNativeSafeArea: Bool, on map: LayoutMap) {
+            if map.insetsLayoutMarginsFromSafeArea != usingNativeSafeArea {
+                map.insetsLayoutMarginsFromSafeArea = usingNativeSafeArea
+            }
+            if map.layoutMargins != margins { map.layoutMargins = margins }
+        }
+
+        private func updateNavigationInsets(_ input: RouteMapView, on map: LayoutMap) -> Bool {
             let safe = map.safeAreaInsets
-            insets = UIEdgeInsets(top: max(input.obscuredTop, safe.top), left: 0,
-                                  bottom: max(safe.bottom, min(input.obscuredBottom, map.bounds.height * 0.6)), right: 0)
-            map.layoutMargins = UIEdgeInsets(top: insets.top + 8, left: max(8, safe.left), bottom: insets.bottom + 8, right: max(8, safe.right))
-            let anchor = pinAnchor(on: map)
-            pin.isHidden = !input.showsCenterPin
-            shadow.isHidden = !input.showsCenterPin
-            pin.bounds = CGRect(origin: .zero, size: pin.image?.size ?? .zero)
-            pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
-            shadow.center = anchor
-            return previous != insets
+            let insets = UIEdgeInsets(top: max(input.navigationObscuredTop, safe.top), left: 0,
+                                     bottom: max(safe.bottom, min(input.navigationObscuredBottom, map.bounds.height * 0.6)), right: 0)
+            let changed = navigationInsets != insets
+            navigationInsets = insets
+            setMargins(UIEdgeInsets(top: insets.top + 8, left: max(8, safe.left),
+                                   bottom: insets.bottom + 8, right: max(8, safe.right)),
+                       usingNativeSafeArea: true, on: map)
+            return changed
         }
 
-        private func pinAnchor(on map: LayoutMap) -> CGPoint {
-            CGPoint(x: map.bounds.midX, y: (map.bounds.height + insets.top - insets.bottom) / 2)
+        private var navigationPadding: UIEdgeInsets {
+            let insets = navigationInsets ?? .zero
+            return UIEdgeInsets(top: insets.top + 30, left: 32, bottom: insets.bottom + 30, right: 32)
         }
 
-        private func applyPickerCenter(_ target: Coordinate?, on map: LayoutMap) {
+        private func applyPickerCenter(_ target: Coordinate?, in viewport: PlannerMapViewport, on map: LayoutMap) {
             appliedCenter = target
             let initial = needsInitialCamera
             needsInitialCamera = false
@@ -210,7 +297,8 @@ struct RouteMapView: UIViewRepresentable {
             if initial || target != nil {
                 let point = MapKitCoordinates.toMap(target ?? fallback)
                 let span = target == nil ? 6_000.0 : 1_000.0
-                let width = span * max(1, map.bounds.width / max(1, map.bounds.height - insets.bottom - insets.top))
+                let safeHeight = map.bounds.height - viewport.safeArea.top - viewport.safeArea.bottom
+                let width = span * max(1, map.bounds.width / max(1, safeHeight))
                 let height = width * max(1, map.bounds.height) / max(1, map.bounds.width)
                 map.setRegion(MKCoordinateRegion(center: point, latitudinalMeters: height, longitudinalMeters: width), animated: false)
                 align(point, toPinOn: map, animated: false)
@@ -219,9 +307,9 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         /// MKMapView has no public screen-anchor setter. Translate its visible rect so the target
-        /// sits under the pin in the unobscured viewport, rather than under the sheet.
+        /// sits under the fixed picker pin.
         private func align(_ coordinate: CLLocationCoordinate2D, toPinOn map: LayoutMap, animated: Bool) {
-            guard let current = validCoordinate(at: pinAnchor(on: map), on: map) else { return }
+            guard let anchor = plannerViewport?.pickerAnchor, let current = validCoordinate(at: anchor, on: map) else { return }
             let target = MKMapPoint(coordinate)
             let shown = MKMapPoint(current)
             let rect = map.visibleMapRect
@@ -230,7 +318,9 @@ struct RouteMapView: UIViewRepresentable {
             var dx = target.x - shown.x
             if dx > world / 2 { dx -= world }
             if dx < -world / 2 { dx += world }
-            map.setVisibleMapRect(MKMapRect(x: rect.origin.x + dx, y: rect.origin.y + target.y - shown.y,
+            let dy = target.y - shown.y
+            guard dx != 0 || dy != 0 else { return }
+            map.setVisibleMapRect(MKMapRect(x: rect.origin.x + dx, y: rect.origin.y + dy,
                                            width: rect.width, height: rect.height), animated: animated)
         }
 
@@ -257,7 +347,9 @@ struct RouteMapView: UIViewRepresentable {
             idleTask = Task { @MainActor [weak self, weak map] in
                 guard !Task.isCancelled, let self, let map, self.cameraRevision == token,
                       self.input?.showsCenterPin == true,
-                      let point = self.validCoordinate(at: self.pinAnchor(on: map), on: map) else { return }
+                      let anchor = self.plannerViewport?.pickerAnchor,
+                      let point = self.validCoordinate(at: anchor, on: map) else { return }
+                self.pickerCoordinate = point
                 self.input?.onCameraIdle(MapKitCoordinates.fromMap(point))
             }
         }
@@ -334,7 +426,7 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
-            let geometry = GeometryKey(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
+            let geometry = PlannerMapPreviewFitKey.Geometry(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
             let changed = geometry != lastGeometry
             guard changed || lastSelection != input.selectedRouteID else { return false }
             lastGeometry = geometry
@@ -365,7 +457,7 @@ struct RouteMapView: UIViewRepresentable {
             return changed
         }
 
-        private func fitCamera(on map: LayoutMap) {
+        private func fitCamera(padding: UIEdgeInsets, on map: LayoutMap) {
             guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
             let rect = fitPoints.map { MKMapPoint(MapKitCoordinates.toMap($0)) }.reduce(MKMapRect.null) { result, point in
                 result.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
@@ -374,8 +466,7 @@ struct RouteMapView: UIViewRepresentable {
             let metersPerPoint = MKMetersPerMapPointAtLatitude(center.latitude)
             let minimumSize = 500 / metersPerPoint
             let bounds = rect.insetBy(dx: min(0, (rect.width - minimumSize) / 2), dy: min(0, (rect.height - minimumSize) / 2))
-            map.setVisibleMapRect(bounds, edgePadding: UIEdgeInsets(top: insets.top + 30, left: 32,
-                bottom: insets.bottom + 30, right: 32), animated: input?.reduceMotion == false)
+            map.setVisibleMapRect(bounds, edgePadding: padding, animated: input?.reduceMotion == false)
         }
 
         @objc private func routeTap(_ gesture: UITapGestureRecognizer) {
