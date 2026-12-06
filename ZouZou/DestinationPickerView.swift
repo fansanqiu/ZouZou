@@ -20,6 +20,7 @@ struct DestinationPickerView: View {
     /// 未同意地图服务之前：不出快速开始条和模式胶囊（占位面板保持 v24 样子）。
     var showsV25Entries: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
@@ -177,11 +178,62 @@ struct DestinationPickerView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(model.searchResults) { place in
-                    placeRow(place, icon: PlaceIcon(category: place.category))
+                    searchResultRow(place)
                 }
             }
         }
         .listRowBackground(Color.cardBackground)
+    }
+
+    private func searchResultRow(_ place: Place) -> some View {
+        let distance = model.distanceDescription(to: place)
+        let address = place.subtitle.isEmpty ? nil : place.subtitle
+        return Button {
+            choose(place)
+        } label: {
+            HStack(spacing: 12) {
+                PlaceIcon(category: place.category)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name)
+                        .foregroundStyle(.primary)
+                    if distance != nil || address != nil {
+                        searchResultDetail(distance: distance, address: address)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(nil)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
+        .accessibilityLabel(Text(verbatim: [place.name, distance, address].compactMap { $0 }.joined(separator: "，")))
+    }
+
+    @ViewBuilder
+    private func searchResultDetail(distance: String?, address: String?) -> some View {
+        if let distance, let address, !dynamicTypeSize.isAccessibilitySize {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(distance)
+                    Text("·")
+                    Text(address)
+                }
+                stackedSearchResultDetail(distance: distance, address: address)
+            }
+        } else {
+            stackedSearchResultDetail(distance: distance, address: address)
+        }
+    }
+
+    private func stackedSearchResultDetail(distance: String?, address: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let distance { Text(distance) }
+            if let address { Text(address) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// 最近使用：只有地址的浅绿胶囊，最新在左，长按可移除。
