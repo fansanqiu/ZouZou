@@ -201,24 +201,59 @@ struct PlannerModelTests {
         #expect(model.searchResults.map(\.id) == [destination.id])
     }
 
-    @Test func newModelRestoresConsentOnlyForItsProvider() {
+    @Test func plannerNeverRequestsRouteWithoutMapConsent() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
+        let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
+                                 preferences: isolatedPreferences(), locationState: .precise(origin))
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+        #expect(model.planning == nil)
+        #expect(model.plan == nil)
+    }
+
+    @Test func searchRebiasesWhenManualOriginChangesOrIsCleared() async {
+        let search = RecordingPlaceSearch(places: [destination])
+        let model = PlannerModel(planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+                                 placeSearch: search, preferences: isolatedPreferences(), locationState: .denied,
+                                 isMapServiceAllowed: true)
+        model.destinationQuery = "公园"
+        model.mapDidStop(at: origin)
+        model.setManualOriginAtPin()
+        model.mapDidStop(at: destination.coordinate)
+        await model.search()
+        #expect(search.lastNear == origin)
+        model.setManualOriginAtPin()
+        await model.search()
+        #expect(search.lastNear == destination.coordinate)
+        model.locationState = .precise(origin)
+        model.clearManualOrigin()
+        await model.search()
+        #expect(search.lastNear == origin)
+        #expect(search.queries.count == 3)
+    }
+
+    @Test func locationUpdatesRequireBothAppleMapConsentAndSystemAuthorization() {
+        #expect(!LocationService.shouldUpdate(consented: false, authorization: .authorizedWhenInUse))
+        #expect(!LocationService.shouldUpdate(consented: false, authorization: .authorizedAlways))
+        #expect(!LocationService.shouldUpdate(consented: true, authorization: .denied))
+        #expect(!LocationService.shouldUpdate(consented: true, authorization: .notDetermined))
+        #expect(LocationService.shouldUpdate(consented: true, authorization: .authorizedWhenInUse))
+        #expect(LocationService.shouldUpdate(consented: true, authorization: .authorizedAlways))
+    }
+
+    @Test func newModelRestoresAppleMapConsent() {
         let preferences = isolatedPreferences()
-        let provider = MapProvider.personal
-        let otherProvider = MapProvider.amap
-
-        #expect(!provider.makeModel(preferences: preferences).isMapServiceAllowed)
-
-        preferences.set(true, forKey: provider.consentKey)
-
-        #expect(provider.makeModel(preferences: preferences).isMapServiceAllowed)
-        #expect(!otherProvider.makeModel(preferences: preferences).isMapServiceAllowed)
+        #expect(!MapKitConsent.makeModel(preferences: preferences).isMapServiceAllowed)
+        preferences.set(true, forKey: MapKitConsent.key)
+        #expect(MapKitConsent.makeModel(preferences: preferences).isMapServiceAllowed)
     }
 
     @Test(arguments: [
         (LocationState.notDetermined, nil as String?, false),
-        (.denied, "打开定位后才能规划路线", true),
-        (.restricted, "打开定位后才能规划路线", true),
-        (.approximate(Coordinate(latitude: 0, longitude: 0)), "需要开启精确位置", true),
+        (.denied, "实时导航需要定位，可在地图上设置起点", true),
+        (.restricted, "实时导航需要定位，可在地图上设置起点", true),
+        (.approximate(Coordinate(latitude: 0, longitude: 0)), "实时导航需要精确位置，可在地图上设置起点", true),
     ])
     func cannotPlanWithoutPreciseLocation(state: LocationState, prompt: String?, offersSettings: Bool) async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
@@ -448,6 +483,7 @@ struct PlannerModelTests {
             locationState: .precise(origin),
             isMapServiceAllowed: true
         )
+        model.mapDidStop(at: origin)
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
 
@@ -480,61 +516,58 @@ struct PlannerModelTests {
 
     // MARK: - 等待位置（isAwaitingOrigin）
 
-    /// 点了「大头针这里」时还没有位置：终点坐标保留占位，isAwaitingOrigin = true，好不可点。
-    @Test func choosingPinBeforeOriginSetsAwaitingOrigin() {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: StubPlaceSearch(),
-            preferences: isolatedPreferences(),
-            locationState: .precise(nil),
-            isMapServiceAllowed: true
-        )
-        let pin = model.pinPlace
-        // 精确定位已授权但还没拿到坐标：可以选，但终点要等位置。
-        #expect(model.canChooseDestination)
-        model.choose(pin)
-
-        #expect(model.page == .settings)
-        #expect(model.isAwaitingOrigin)
-        #expect(!model.canConfirmSettings)
-        #expect(model.settingsSubtitle == "正在找你的位置…")
-    }
-
-    /// 位置到达后自动修正终点坐标，不再等待。
-    @Test func originArrivalFixesAwaitingPinCoordinate() {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: StubPlaceSearch(),
-            preferences: isolatedPreferences(),
-            locationState: .precise(nil)
-        )
-        model.choose(model.pinPlace)   // isAwaitingOrigin = true
-        #expect(model.isAwaitingOrigin)
-
-        let userLocation = Coordinate(latitude: 31.2, longitude: 121.6)
-        model.locationState = .precise(userLocation)
-
-        #expect(!model.isAwaitingOrigin)
-        #expect(model.canConfirmSettings)
-        #expect(model.selectedPlace?.coordinate == userLocation)
-        #expect(model.settingsSubtitle == "家门口绕圈")
-    }
-
-    /// 距离计算绝不用占位坐标（0,0），等待时 settingsSubtitle 只显示「正在找你的位置…」。
-    @Test func awaitingOriginNeverShowsSpuriousDistance() {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: StubPlaceSearch(),
-            preferences: isolatedPreferences(),
-            locationState: .precise(nil)
-        )
+    @Test func pinPreservesDroppedDestinationWhileWaitingForPreciseOrigin() {
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(nil), isMapServiceAllowed: true)
+        model.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
-        #expect(model.isAwaitingOrigin)
-        #expect(model.destinationDistance == nil)
-        #expect(!model.settingsSubtitle.contains("公里"))
+        #expect(model.page == .settings)
+        #expect(!model.canConfirmSettings)
+        model.locationState = .precise(origin)
+        #expect(model.canConfirmSettings)
+        #expect(model.selectedPlace?.coordinate == destination.coordinate)
     }
 
-    @Test func deniedLocationNeverShowsLocatingPin() async {
+    @Test func deniedLocationCanPlanFromManualStartButCannotNavigate() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_500)))
+        let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
+                                 preferences: isolatedPreferences(), locationState: .denied, isMapServiceAllowed: true)
+        #expect(!model.canSetManualOrigin)
+        model.mapDidStop(at: origin)
+        model.setManualOriginAtPin()
+        #expect(model.origin == origin)
+        #expect(model.preciseOrigin == nil)
+        model.mapDidStop(at: destination.coordinate)
+        model.choose(model.pinPlace)
+        #expect(model.canConfirmSettings)
+        #expect(model.selectedPlace?.coordinate == destination.coordinate)
+        model.confirmSettings()
+        await model.planning?.value
+        let candidate = model.selectedRoute
+        #expect(candidate != nil)
+        if let candidate { #expect(model.departureUnavailableReason(for: candidate) == "实时导航需要精确位置") }
+        #expect(model.planOrigin == origin)
+    }
+
+    @Test func legacyCoordinateRecordsAreNotReusedButLoopShortcutAndSettingsSurvive() throws {
+        let preferences = isolatedPreferences()
+        preferences.set("running", forKey: "activity")
+        preferences.set(true, forKey: "amapServiceConsent")
+        preferences.set(try JSONEncoder().encode([destination, Place.loopRecord(at: destination.coordinate)]), forKey: "recentPlaces")
+        preferences.set(try JSONEncoder().encode(LastDeparture(mode: .loop, activity: .running, minutes: 42, paceValue: 6, place: destination)), forKey: "lastDeparture")
+        let model = MapKitConsent.makeModel(preferences: preferences)
+        #expect(!model.isMapServiceAllowed)
+        #expect(model.lastDeparture?.minutes == 42)
+        #expect(model.lastDeparture?.place == nil)
+        #expect(model.recentPlaces.count == 1)
+        #expect(model.recentPlaces.first?.isLoopRecord == true)
+        #expect(model.recentPlaces.first?.coordinate != destination.coordinate)
+        #expect(preferences.object(forKey: "lastDeparture") == nil)
+        #expect(preferences.object(forKey: "recentPlaces") == nil)
+        #expect(preferences.string(forKey: "activity") == "running")
+    }
+
+    @Test func deniedLocationStillTracksPinMovement() async {
         let center = Coordinate(latitude: 31.2, longitude: 121.6)
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
@@ -543,9 +576,9 @@ struct PlannerModelTests {
             locationState: .denied,
             isMapServiceAllowed: true
         )
-        #expect(model.locationPrompt == "打开定位后才能规划路线")
+        #expect(model.locationPrompt == "实时导航需要定位，可在地图上设置起点")
         model.mapWillMove()
-        #expect(!model.isLocatingPin)
+        #expect(model.isLocatingPin)
         model.mapDidStop(at: center)
         #expect(!model.isLocatingPin)
     }
@@ -799,11 +832,13 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: routes),
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
-            locationState: locationState ?? .precise(origin)
+            locationState: locationState ?? .precise(origin),
+            isMapServiceAllowed: true
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
         model.chooseDuration(durationMinutes)
+        if let place, place.isPin { model.mapDidStop(at: place.coordinate) }
         model.choose(place ?? destination)
         model.confirmSettings()
         return model
@@ -911,10 +946,18 @@ struct ChinaCoordinatesTests {
         #expect(back.distance(to: wgs) < 1)
     }
 
-    @Test func leavesCoordinatesOutsideChinaUnchanged() {
-        let tokyo = Coordinate(latitude: 35.6812, longitude: 139.7671)
-        #expect(ChinaCoordinates.toGCJ(tokyo) == tokyo)
-        #expect(ChinaCoordinates.toWGS(tokyo) == tokyo)
+    @Test(arguments: [
+        Coordinate(latitude: 35.6812, longitude: 139.7671), // Tokyo
+        Coordinate(latitude: 25.0330, longitude: 121.5654), // Taipei
+        Coordinate(latitude: 22.6273, longitude: 120.3014), // Kaohsiung
+        Coordinate(latitude: 37.5665, longitude: 126.9780), // Seoul
+        Coordinate(latitude: 33.4996, longitude: 126.5312), // Jeju
+        Coordinate(latitude: 35.1796, longitude: 129.0756), // Busan
+        Coordinate(latitude: 39.0392, longitude: 125.7625), // Pyongyang
+        Coordinate(latitude: 42.3656, longitude: 130.4649), // Rason
+    ]) func leavesKnownExcludedPointsUnchanged(point: Coordinate) {
+        #expect(ChinaCoordinates.toGCJ(point) == point)
+        #expect(ChinaCoordinates.toWGS(point) == point)
     }
 }
 

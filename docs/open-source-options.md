@@ -2,11 +2,11 @@
 
 状态：历史开源方案评估，保留选型背景
 
-调研日期：2026-08-25；2026-11-11 补充当前状态
+调研日期：2026-08-25；2026-11-11 补充当时接入状态
 
-当前方案已按用户决策改为高德地图、搜索和步骑行算路；原 MapLibre + OpenFreeMap + Apple MapKit 搜索 + Valhalla 保留为「个人版备用」。Photon 是早期候选，当前代码未使用。本文后续的推荐、许可证和公共服务政策描述均属于调研当日记录，本轮没有重新核验第三方政策。
+2026-11-11 曾按用户决策改用高德地图、搜索和步骑行算路；原 MapLibre + OpenFreeMap + Apple MapKit 搜索 + Valhalla 当时保留为「个人版备用」。Photon 是更早的候选，2026-11-11 的实现已不使用。下文的推荐、许可证和公共服务政策是当时的记录，未重新核验，不代表当前依赖。
 
-当前接入及验证范围见 [高德接入说明](amap-setup.md)，架构见 [ARCHITECTURE](ARCHITECTURE.md)，取舍见 [ADR-0001](adr/0001-amap-default-with-personal-backup.md)。
+当时的接入与验收见 [高德接入存档](archive/amap-setup.md)。现行方案只用 Apple MapKit，见 [ADR-0002](adr/0002-apple-mapkit-only.md) 和 [MapKit 接入说明](mapkit-setup.md)。
 
 ## 1. 评估目标
 

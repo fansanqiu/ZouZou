@@ -115,71 +115,9 @@ struct RoutePlannerTests {
 
     @Test func classifiesServiceFailures() {
         #expect(RoutePlanner.isServiceFailure(URLError(.timedOut)))
-        #expect(RoutePlanner.isServiceFailure(AppError.service(502)))
+        #expect(RoutePlanner.isServiceFailure(AppError.mapServiceUnavailable))
         #expect(RoutePlanner.isServiceFailure(AppError.invalidResponse))
-        #expect(!RoutePlanner.isServiceFailure(AppError.service(400)))
         #expect(!RoutePlanner.isServiceFailure(AppError.noRoute))
-    }
-
-    @Test func decodesPolyline6() throws {
-        let points = try Polyline6.decode("_izlhA~rlgdF_{geC~ywl@_kwzCn`{nI")
-        #expect(points.count == 3)
-        #expect(abs(points[0].latitude - 38.5) < 0.000001)
-        #expect(abs(points[0].longitude + 120.2) < 0.000001)
-    }
-
-    @Test func mergesThreeLegsAndSkipsIntermediateArriveDepartSteps() throws {
-        let a = Coordinate(latitude: 0, longitude: 0)
-        let b = Coordinate(latitude: 0, longitude: 0.001)
-        let c = Coordinate(latitude: 0.001, longitude: 0.001)
-        let d = Coordinate(latitude: 0.001, longitude: 0)
-        // 两个中间点（b、c）→ 三段；每段以出发（1）开始、到达（4）结束
-        let legs = [
-            ValhallaService.Leg(coordinates: [a, b], maneuvers: [
-                .init(type: 1, streetNames: ["甲路"], beginShapeIndex: 0),
-                .init(type: 4, streetNames: nil, beginShapeIndex: 1),
-            ]),
-            ValhallaService.Leg(coordinates: [b, c], maneuvers: [
-                .init(type: 2, streetNames: nil, beginShapeIndex: 0),
-                .init(type: 10, streetNames: ["乙路"], beginShapeIndex: 0),
-                .init(type: 5, streetNames: nil, beginShapeIndex: 1),
-            ]),
-            ValhallaService.Leg(coordinates: [c, d], maneuvers: [
-                .init(type: 3, streetNames: nil, beginShapeIndex: 0),
-                .init(type: 15, streetNames: ["丙路"], beginShapeIndex: 0),
-                .init(type: 4, streetNames: nil, beginShapeIndex: 1),
-            ]),
-        ]
-
-        let route = try ValhallaService.merge(legs: legs, distanceMeters: 300, activity: .running)
-
-        #expect(route.coordinates == [a, b, b, c, c, d])
-        #expect(route.distanceMeters == 300)
-        #expect(route.navigationSteps == [
-            NavigationStep(shapeIndex: 0, instruction: "开始跑步导航，沿路线前进，进入甲路"),
-            NavigationStep(shapeIndex: 2, instruction: "右转，进入乙路"),
-            NavigationStep(shapeIndex: 4, instruction: "左转，进入丙路"),
-            NavigationStep(shapeIndex: 5, instruction: "已到达目的地"),
-        ])
-    }
-
-    @Test func localizesNavigationManeuvers() {
-        #expect(NavigationStep.localized(
-            type: 10,
-            streetNames: ["Wilhelmstraße"],
-            activity: .running
-        ) == "右转，进入Wilhelmstraße")
-        #expect(NavigationStep.localized(
-            type: 4,
-            streetNames: nil,
-            activity: .cycling
-        ) == "已到达目的地")
-        #expect(NavigationStep.localized(
-            type: 1,
-            streetNames: ["滨江路"],
-            activity: .cycling,
-            isRouteStart: true
-        ) == "开始骑行导航，沿路线前进，进入滨江路")
     }
 
     @Test func computesNavigationProgressAndOffRouteDistance() throws {
@@ -630,7 +568,8 @@ struct RoutePlannerTests {
                 destination: Place.pin(at: origin, name: "大头针这里"),
                 activity: .cycling,
                 pace: Pace(activity: .cycling, value: 2.5),
-                targetDurationSeconds: 480
+                targetDurationSeconds: 480,
+                isLoop: true
             ),
             currentLocation: origin,
             now: startedAt
@@ -1028,7 +967,7 @@ struct LoopPlanningTests {
     }
 
     @Test func loopWithNoPathAnswersReportsLoopUnavailable() async {
-        let provider = FailingRouteProvider(error: AppError.service(400))
+        let provider = FailingRouteProvider(error: AppError.noRoute)
         await #expect(throws: AppError.loopUnavailable) {
             try await RoutePlanner(routing: provider).plan(RoutePlanRequest(
                 origin: origin, destination: origin, activity: .running, pace: pace, targetDuration: 30 * 60
@@ -1100,6 +1039,42 @@ struct LoopPlanningTests {
     }
 
     @MainActor
+    @Test func nearbyPointToPointArrivesAtSnappedEndInsteadOfApplyingLoopRules() {
+        let end = Coordinate(latitude: 0, longitude: 0.0006)
+        let poi = Place.pin(at: Coordinate(latitude: 0.0005, longitude: 0.0006))
+        let route = RouteCandidate(distanceMeters: 67, durationSeconds: 60, coordinates: [origin, end])
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let controller = NavigationController(usesSystemServices: false)
+        controller.start(context: .init(route: route, origin: origin, destination: poi, activity: .running,
+                                        pace: pace, targetDurationSeconds: 600), currentLocation: origin, now: startedAt)
+        controller.update(location: end, now: startedAt.addingTimeInterval(60))
+        #expect(controller.state == .arrived)
+    }
+
+    @MainActor
+    @Test func pointToPointReroutesToSnappedEndWithExplicitIntent() async {
+        let end = Coordinate(latitude: 0, longitude: 0.005)
+        let poi = Place.pin(at: Coordinate(latitude: 0.0005, longitude: 0.005))
+        let route = RouteCandidate(distanceMeters: 556, durationSeconds: 333, coordinates: [origin, end])
+        let offRoute = Coordinate(latitude: 0.001, longitude: 0.005)
+        let rerouted = RouteCandidate(distanceMeters: 111, durationSeconds: 75, coordinates: [offRoute, end])
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let recorder = LoopRerouteRecorder()
+        let controller = NavigationController(usesSystemServices: false) { request in
+            #expect(request.forcesPointToPoint)
+            await recorder.record(request.destination)
+            return rerouted
+        }
+        controller.start(context: .init(route: route, origin: origin, destination: poi, activity: .running,
+                                        pace: pace, targetDurationSeconds: 1_200), currentLocation: origin, now: startedAt)
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(120))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(121))
+        controller.update(location: offRoute, now: startedAt.addingTimeInterval(242))
+        await controller.waitForReroute()
+        #expect(await recorder.destination == end)
+    }
+
+    @MainActor
     @Test func loopNavigationDoesNotArriveRightAfterStart() {
         let (controller, startedAt, _) = makeLoopController()
         controller.update(location: Coordinate(latitude: 0.0001, longitude: 0), now: startedAt.addingTimeInterval(5))
@@ -1133,7 +1108,8 @@ struct LoopPlanningTests {
                 destination: start,
                 activity: .running,
                 pace: pace,
-                targetDurationSeconds: 1_200
+                targetDurationSeconds: 1_200,
+                isLoop: true
             ),
             currentLocation: origin,
             now: startedAt

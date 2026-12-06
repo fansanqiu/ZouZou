@@ -1,5 +1,7 @@
 Status: resolved
 
+> 历史工单，不是现行接入说明。走走只用 [Apple MapKit](../../../docs/mapkit-setup.md)。
+
 # 02：预重构：路线提供者支持有序中间点列表
 
 所属 spec：`../spec.md`（Implementation Decisions："绕圈"中"路线提供者协议的中间点参数从可选的单个点扩展为有序的点列表"）

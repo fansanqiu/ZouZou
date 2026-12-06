@@ -1,3 +1,0 @@
-// SDK Key is local to this checkout. See docs/amap-setup.md.
-AMAP_IOS_KEY =
-#include? "Secrets.xcconfig"

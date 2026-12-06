@@ -32,18 +32,28 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         manager.distanceFilter = 5
     }
 
-    /// 未决定时请求"使用期间"权限；已授权时持续更新位置。拒绝、受限由规划页面显示提示。
-    /// 只取一次位置（requestLocation）会让起点停在启动时的坐标，而地图上的蓝点继续移动，
-    /// 大头针对准蓝点时就判不出绕圈。
-    func request() {
-        switch manager.authorizationStatus {
-        case .notDetermined:
+    private var updatesAllowed = false
+
+    /// System authorization and the app's Apple Maps consent are independent gates.
+    func setUpdatesAllowed(_ allowed: Bool) {
+        updatesAllowed = allowed
+        if allowed, manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
-        case .authorizedAlways, .authorizedWhenInUse:
-            manager.startUpdatingLocation()
-        default:
-            break
         }
+        refreshUpdates()
+    }
+
+    private func refreshUpdates() {
+        if Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus) {
+            manager.startUpdatingLocation()
+        } else {
+            manager.stopUpdatingLocation()
+            coordinate = nil
+        }
+    }
+
+    static func shouldUpdate(consented: Bool, authorization: CLAuthorizationStatus) -> Bool {
+        consented && (authorization == .authorizedAlways || authorization == .authorizedWhenInUse)
     }
 
     func clearError() {
@@ -53,21 +63,18 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
-        if manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
-            manager.startUpdatingLocation()
-        } else {
-            manager.stopUpdatingLocation()
-        }
+        refreshUpdates()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let value = locations.last else { return }
+        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+              let value = locations.last else { return }
         coordinate = Coordinate(latitude: value.coordinate.latitude, longitude: value.coordinate.longitude)
         errorMessage = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if (error as? CLError)?.code == .locationUnknown { return }
+        guard updatesAllowed, (error as? CLError)?.code != .locationUnknown else { return }
         errorMessage = error.localizedDescription
     }
 }
@@ -87,6 +94,11 @@ extension RouteProvider {
 /// 地点搜索：输入查询文本和可选的附近坐标，返回地点列表。
 protocol PlaceSearching: Sendable {
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place]
+    func namePin(at coordinate: Coordinate) async throws -> String
+}
+
+extension PlaceSearching {
+    func namePin(at coordinate: Coordinate) async throws -> String { Place.unnamedPinName }
 }
 
 /// 定位状态：规划页面状态的输入。模糊位置和精确位置附带当前坐标（可能暂时为空）。
@@ -105,7 +117,7 @@ struct MapKitPlaceService: PlaceSearching {
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         let region = coordinate.map {
             MKCoordinateRegion(
-                center: ChinaCoordinates.toGCJ($0).clLocationCoordinate,
+                center: MapKitCoordinates.toMap($0),
                 latitudinalMeters: 20_000,
                 longitudinalMeters: 20_000
             )
@@ -149,16 +161,24 @@ struct MapKitPlaceService: PlaceSearching {
     }
 
     @MainActor
-    private static func reverseGeocode(_ gcj: Coordinate) async -> GeocodedName? {
-        let location = CLLocation(latitude: gcj.latitude, longitude: gcj.longitude)
-        guard let request = MKReverseGeocodingRequest(location: location),
-              let item = try? await request.mapItems.first else { return nil }
+    func namePin(at coordinate: Coordinate) async throws -> String {
+        let point = MapKitCoordinates.toMap(coordinate)
+        let location = CLLocation(latitude: point.latitude, longitude: point.longitude)
+        guard let request = MKReverseGeocodingRequest(location: location) else { return Place.unnamedPinName }
+        let items = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await request.mapItems
+        } onCancel: {
+            Task { @MainActor in request.cancel() }
+        }
+        try Task.checkCancellation()
+        guard let item = items.first else { return Place.unnamedPinName }
         let representations = item.addressRepresentations
-        return GeocodedName(
+        return Self.pinName(geocoded: GeocodedName(
             name: item.name,
             singleLineAddress: representations?.fullAddress(includingRegion: false, singleLine: true),
             cityName: representations?.cityName
-        )
+        ))
     }
 
     @MainActor
@@ -171,18 +191,27 @@ struct MapKitPlaceService: PlaceSearching {
         request.naturalLanguageQuery = query
         request.resultTypes = resultTypes
         if let region { request.region = region }
+        let search = MKLocalSearch(request: request)
         let response: MKLocalSearch.Response
         do {
-            response = try await MKLocalSearch(request: request).start()
+            response = try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                return try await search.start()
+            } onCancel: {
+                Task { @MainActor in search.cancel() }
+            }
+            try Task.checkCancellation()
         } catch let error as MKError where error.code == .placemarkNotFound {
             return []
         } catch {
-            throw AppError.invalidResponse
+            try Task.checkCancellation()
+            throw AppError.mapServiceUnavailable
         }
         return response.mapItems.compactMap { item in
             guard let name = item.name, !name.isEmpty else { return nil }
-            let gcj = Coordinate(latitude: item.location.coordinate.latitude, longitude: item.location.coordinate.longitude)
-            let coordinate = ChinaCoordinates.toWGS(gcj)
+            let point = item.location.coordinate
+            guard CLLocationCoordinate2DIsValid(point) else { return nil }
+            let coordinate = MapKitCoordinates.fromMap(point)
             return Place(
                 id: "\(name)-\(coordinate.latitude)-\(coordinate.longitude)",
                 name: name,
@@ -194,9 +223,22 @@ struct MapKitPlaceService: PlaceSearching {
     }
 }
 
-private extension Place {
-    func with(category: PlaceCategory) -> Place {
-        Place(id: id, name: name, subtitle: subtitle, coordinate: coordinate, category: category)
+/// Core Location and the planner use WGS-84. Native map positions, search, geocoding and directions
+/// use the same Apple coordinate adapter so a point is transformed exactly once at each boundary.
+enum MapKitCoordinates {
+    static func toMap(_ coordinate: Coordinate) -> CLLocationCoordinate2D {
+        ChinaCoordinates.toGCJ(coordinate).clLocationCoordinate
+    }
+
+    static func fromMap(_ coordinate: CLLocationCoordinate2D) -> Coordinate {
+        ChinaCoordinates.toWGS(Coordinate(latitude: coordinate.latitude, longitude: coordinate.longitude))
+    }
+
+    static func mapItem(_ coordinate: Coordinate, name: String? = nil) -> MKMapItem {
+        let point = toMap(coordinate)
+        let item = MKMapItem(location: CLLocation(latitude: point.latitude, longitude: point.longitude), address: nil)
+        item.name = name
+        return item
     }
 }
 
@@ -206,7 +248,13 @@ enum ChinaCoordinates {
     private static let ee = 0.006_693_421_622_965_943
 
     static func isOutsideChina(_ c: Coordinate) -> Bool {
-        c.longitude < 72.004 || c.longitude > 137.8347 || c.latitude < 0.8293 || c.latitude > 55.8271
+        if c.longitude < 72.004 || c.longitude > 137.8347 || c.latitude < 0.8293 || c.latitude > 55.8271 { return true }
+        // Provisional exclusions, not legal borders or claims about Apple's provider selection.
+        let taiwan = (21.8...25.4).contains(c.latitude) && (119.4...122.2).contains(c.longitude)
+        let koreanPeninsula = (32.9...39.4).contains(c.latitude) && (124.25...132).contains(c.longitude)
+            || (39.4...41.1).contains(c.latitude) && (124.8...130).contains(c.longitude)
+            || (41.1...43.1).contains(c.latitude) && (126.0...131).contains(c.longitude)
+        return taiwan || koreanPeninsula
     }
 
     static func toGCJ(_ c: Coordinate) -> Coordinate {
@@ -248,144 +296,207 @@ enum ChinaCoordinates {
     }
 }
 
-struct ValhallaService: RouteProvider {
-    private let endpoint = URL(string: "https://valhalla1.openstreetmap.de/route")!
-
-    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
-        // 中间点用 through：只要求路线经过，不在该点停下掉头（避免绕进死胡同再原路出来）。
-        let locations: [Request.Location] =
-            [.init(lat: origin.latitude, lon: origin.longitude, type: nil)]
-            + waypoints.map { .init(lat: $0.latitude, lon: $0.longitude, type: "through") }
-            + [.init(lat: destination.latitude, lon: destination.longitude, type: nil)]
-
-        let payload = Request(
-            locations: locations,
-            costing: activity.costing,
-            units: "kilometers",
-            language: "zh-CN"
-        )
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 15
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("ZouZou-personal-ios", forHTTPHeaderField: "X-Client-Id")
-        request.httpBody = try JSONEncoder().encode(payload)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try validate(response)
-        let decoded = try JSONDecoder().decode(Response.self, from: data)
-        let legs = try decoded.trip.legs.map { Leg(coordinates: try Polyline6.decode($0.shape), maneuvers: $0.maneuvers) }
-        return try Self.merge(legs: legs, distanceMeters: decoded.trip.summary.length * 1_000, activity: activity)
-    }
-
-    /// 把多段路线合并为一条：几何按顺序首尾拼接，导航步骤的形状下标加上前面各段的点数偏移。
-    /// 中间点处的到达类步骤（非最后一段）和出发类步骤（非第一段）都被跳过，经过中间点时不播报。
-    static func merge(legs: [Leg], distanceMeters: Double, activity: Activity) throws -> RawRoute {
-        var coordinates: [Coordinate] = []
-        var navigationSteps: [NavigationStep] = []
-        for (legIndex, leg) in legs.enumerated() {
-            let shapeOffset = coordinates.count
-            coordinates.append(contentsOf: leg.coordinates)
-            navigationSteps.append(contentsOf: leg.maneuvers.compactMap { maneuver -> NavigationStep? in
-                if legIndex < legs.count - 1, (4...6).contains(maneuver.type) { return nil }
-                if legIndex > 0, (1...3).contains(maneuver.type) { return nil }
-                let shapeIndex = shapeOffset + min(maneuver.beginShapeIndex, max(0, leg.coordinates.count - 1))
-                return NavigationStep(
-                    shapeIndex: shapeIndex,
-                    instruction: NavigationStep.localized(
-                        type: maneuver.type,
-                        streetNames: maneuver.streetNames,
-                        activity: activity,
-                        isRouteStart: legIndex == 0 && (1...3).contains(maneuver.type)
-                    )
-                )
-            })
-        }
-        guard coordinates.count > 1 else { throw AppError.noRoute }
-        return RawRoute(distanceMeters: distanceMeters, coordinates: coordinates, navigationSteps: navigationSteps)
-    }
-
-    /// 解码后的一段路线：几何点与该段的导航动作。
-    struct Leg {
-        let coordinates: [Coordinate]
-        let maneuvers: [Maneuver]
-    }
-
-    private func validate(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else { throw AppError.service(http.statusCode) }
-    }
-
-    private struct Request: Encodable {
-        let locations: [Location]
-        let costing: String
-        let units: String
-        let language: String
-
-        /// type 为 nil 时不编码（Valhalla 默认 break）。
-        struct Location: Encodable { let lat: Double; let lon: Double; let type: String? }
-    }
-
-    private struct Response: Decodable {
-        let trip: Trip
-    }
-
-    private struct Trip: Decodable {
-        let legs: [ResponseLeg]
-        let summary: Summary
-    }
-
-    private struct ResponseLeg: Decodable {
-        let shape: String
-        let maneuvers: [Maneuver]
-    }
-
-    struct Maneuver: Decodable {
-        let type: Int
-        let streetNames: [String]?
-        let beginShapeIndex: Int
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case streetNames = "street_names"
-            case beginShapeIndex = "begin_shape_index"
-        }
-    }
-    private struct Summary: Decodable { let length: Double }
-}
-
 struct RawRoute: Sendable {
     let distanceMeters: Double
     let coordinates: [Coordinate]
     let navigationSteps: [NavigationStep]
-}
+    let expectedTravelTime: TimeInterval?
 
-enum Polyline6 {
-    static func decode(_ encoded: String) throws -> [Coordinate] {
-        let bytes = Array(encoded.utf8)
-        var index = 0
-        var latitude = 0
-        var longitude = 0
-        var result: [Coordinate] = []
-
-        while index < bytes.count {
-            latitude += try decodeValue(bytes, index: &index)
-            longitude += try decodeValue(bytes, index: &index)
-            result.append(Coordinate(latitude: Double(latitude) / 1_000_000, longitude: Double(longitude) / 1_000_000))
-        }
-        return result
+    init(distanceMeters: Double, coordinates: [Coordinate], navigationSteps: [NavigationStep], expectedTravelTime: TimeInterval? = nil) {
+        self.distanceMeters = distanceMeters
+        self.coordinates = coordinates
+        self.navigationSteps = navigationSteps
+        self.expectedTravelTime = expectedTravelTime
     }
 
-    private static func decodeValue(_ bytes: [UInt8], index: inout Int) throws -> Int {
-        var value = 0
-        var shift = 0
-        while index < bytes.count {
-            let byte = Int(bytes[index]) - 63
-            index += 1
-            value |= (byte & 0x1f) << shift
-            if byte < 0x20 { return (value & 1) == 1 ? ~(value >> 1) : value >> 1 }
-            shift += 5
+    /// Walking/cycling use Apple's direct ETA; running requests walking geometry but still uses running pace.
+    func directDuration(activity: Activity, pace: Pace) -> TimeInterval {
+        if activity != .running, let expectedTravelTime, expectedTravelTime.isFinite, expectedTravelTime > 0 {
+            return expectedTravelTime
         }
-        throw AppError.invalidResponse
+        return pace.duration(for: distanceMeters)
+    }
+}
+
+struct MapKitRouteService: RouteProvider {
+    /// Snapshot of the Apple response (native coordinate space). The returned transport metadata can be
+    /// `.automobile` for a cycling request in mainland China; the request is the only mode authority.
+    struct Leg: Sendable {
+        struct Step: Sendable {
+            let instruction: String
+            let points: [Coordinate]
+        }
+        let returnedMode: MKDirectionsTransportType
+        let distance: Double
+        let eta: TimeInterval
+        let points: [Coordinate]
+        let steps: [Step]
+    }
+
+    typealias Calculate = @Sendable (Coordinate, Coordinate, MKDirectionsTransportType) async throws -> Leg
+    private let calculate: Calculate
+
+    init(calculate: @escaping Calculate = Self.calculateLeg) {
+        self.calculate = calculate
+    }
+
+    static func transport(for activity: Activity) -> MKDirectionsTransportType {
+        activity == .cycling ? .cycling : .walking
+    }
+
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        let mode = Self.transport(for: activity)
+        let points = [origin] + waypoints + [destination]
+        var legs: [RawRoute] = []
+        for (start, end) in zip(points, points.dropFirst()) {
+            try Task.checkCancellation()
+            let leg = try await calculate(start, end, mode)
+            try Task.checkCancellation()
+            legs.append(try Self.translate(leg, from: start, to: end))
+        }
+        return try Self.stitch(legs, activity: activity, closesLoop: !waypoints.isEmpty && origin == destination)
+    }
+
+    @MainActor
+    private static func calculateLeg(from: Coordinate, to: Coordinate, mode: MKDirectionsTransportType) async throws -> Leg {
+        let request = MKDirections.Request()
+        request.source = MapKitCoordinates.mapItem(from)
+        request.destination = MapKitCoordinates.mapItem(to)
+        request.transportType = mode
+        request.requestsAlternateRoutes = false
+        let directions = MKDirections(request: request)
+        do {
+            return try await DirectionsCall(directions).run()
+        } catch AppError.noRoute {
+            throw AppError.noRoute
+        } catch let error as MKError where error.code == .directionsNotFound || error.code == .placemarkNotFound {
+            throw AppError.noRoute
+        } catch {
+            try Task.checkCancellation()
+            throw AppError.mapServiceUnavailable
+        }
+    }
+
+    private static func translate(_ leg: Leg, from start: Coordinate, to end: Coordinate) throws -> RawRoute {
+        guard leg.distance.isFinite, leg.distance > 0, leg.points.count >= 2,
+              leg.points.allSatisfy({ CLLocationCoordinate2DIsValid($0.clLocationCoordinate) }) else { throw AppError.invalidResponse }
+        let points = leg.points.map { MapKitCoordinates.fromMap($0.clLocationCoordinate) }
+        guard let first = points.first, let last = points.last,
+              first.distance(to: start) <= 100, last.distance(to: end) <= 100 else { throw AppError.noRoute }
+        var steps: [NavigationStep] = []
+        var lowerBound = 0
+        for step in leg.steps {
+            let instruction = step.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !instruction.isEmpty, let anchor = step.points.first,
+                  CLLocationCoordinate2DIsValid(anchor.clLocationCoordinate) else { continue }
+            let location = MapKitCoordinates.fromMap(anchor.clLocationCoordinate)
+            // Match each instruction at the start of its own Apple step, in travel order.
+            guard let index = points.indices.dropFirst(lowerBound).min(by: {
+                points[$0].distance(to: location) < points[$1].distance(to: location)
+            }), points[index].distance(to: location) <= 30 else { continue }
+            lowerBound = index
+            guard index < points.count - 1 else { continue }
+            if steps.last?.shapeIndex == index {
+                let earlier = steps.removeLast()
+                if earlier.instruction == instruction { steps.append(earlier); continue }
+                steps.append(NavigationStep(shapeIndex: index, instruction: "\(earlier.instruction)，\(instruction)"))
+            } else {
+                steps.append(NavigationStep(shapeIndex: index, instruction: instruction))
+            }
+        }
+        return RawRoute(distanceMeters: leg.distance, coordinates: points, navigationSteps: steps,
+                        expectedTravelTime: leg.eta.isFinite && leg.eta > 0 ? leg.eta : nil)
+    }
+
+    static func stitch(_ legs: [RawRoute], activity: Activity, closesLoop: Bool) throws -> RawRoute {
+        guard !legs.isEmpty else { throw AppError.noRoute }
+        var coordinates: [Coordinate] = []
+        var steps: [NavigationStep] = []
+        var distance = 0.0
+        for (index, leg) in legs.enumerated() {
+            guard leg.coordinates.count >= 2, leg.distanceMeters.isFinite, leg.distanceMeters > 0 else { throw AppError.invalidResponse }
+            // Never draw an unverified connection across independently snapped legs.
+            let repeatsJoin = !coordinates.isEmpty
+            if let previous = coordinates.last, previous.distance(to: leg.coordinates[0]) > 1 {
+                throw AppError.noRoute
+            }
+            let offset = coordinates.count - (repeatsJoin ? 1 : 0)
+            coordinates.append(contentsOf: leg.coordinates.dropFirst(repeatsJoin ? 1 : 0))
+            distance += leg.distanceMeters
+            for step in leg.navigationSteps {
+                guard leg.coordinates.indices.contains(step.shapeIndex) else { throw AppError.invalidResponse }
+                if index < legs.count - 1 {
+                    let text = step.instruction.lowercased()
+                    if text.contains("到达") || text.contains("抵达") || text.contains("arriv") { continue }
+                }
+                steps.append(NavigationStep(shapeIndex: step.shapeIndex + offset, instruction: step.instruction))
+            }
+        }
+        if closesLoop {
+            guard let first = coordinates.first, let last = coordinates.last, first.distance(to: last) <= 1 else {
+                throw AppError.noRoute
+            }
+            coordinates[coordinates.count - 1] = first
+        }
+        guard distance.isFinite else { throw AppError.invalidResponse }
+        if steps.first?.shapeIndex != 0 {
+            steps.insert(NavigationStep(shapeIndex: 0, instruction: "开始\(activity.title)导航，沿路线前进"), at: 0)
+        }
+        return RawRoute(distanceMeters: distance, coordinates: coordinates, navigationSteps: steps,
+                        expectedTravelTime: legs.count == 1 ? legs[0].expectedTravelTime : nil)
+    }
+}
+
+/// Bridge one request with cancellation and a deadline. Finish exactly once even if a cancelled
+/// MapKit callback arrives late. Each leg/candidate owns a distinct MKDirections instance.
+@MainActor
+private final class DirectionsCall {
+    private let directions: MKDirections
+    private var continuation: CheckedContinuation<MapKitRouteService.Leg, any Error>?
+    private var timeout: Task<Void, Never>?
+
+    init(_ directions: MKDirections) { self.directions = directions }
+
+    func run() async throws -> MapKitRouteService.Leg {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                timeout = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    self?.finish(.failure(AppError.mapServiceUnavailable), cancel: true)
+                }
+                directions.calculate { [weak self] response, error in
+                    let result: Result<MapKitRouteService.Leg, any Error>
+                    if let error { result = .failure(error) }
+                    else if let route = response?.routes.first {
+                        result = .success(MapKitRouteService.Leg(
+                            returnedMode: route.transportType, distance: route.distance, eta: route.expectedTravelTime,
+                            points: Self.points(on: route.polyline),
+                            steps: route.steps.map { .init(instruction: $0.instructions, points: Self.points(on: $0.polyline)) }
+                        ))
+                    } else { result = .failure(AppError.noRoute) }
+                    Task { @MainActor in self?.finish(result) }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(.failure(CancellationError()), cancel: true) }
+        }
+    }
+
+    private nonisolated static func points(on line: MKPolyline) -> [Coordinate] {
+        var values = [CLLocationCoordinate2D](repeating: .init(), count: line.pointCount)
+        guard !values.isEmpty else { return [] }
+        line.getCoordinates(&values, range: NSRange(location: 0, length: values.count))
+        return values.map { Coordinate(latitude: $0.latitude, longitude: $0.longitude) }
+    }
+
+    private func finish(_ result: Result<MapKitRouteService.Leg, any Error>, cancel: Bool = false) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timeout?.cancel()
+        timeout = nil
+        if cancel { directions.cancel() }
+        continuation.resume(with: result)
     }
 }

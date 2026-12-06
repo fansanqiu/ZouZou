@@ -1,0 +1,21 @@
+---
+status: accepted
+date: 2026-12-06
+supersedes: 0001-amap-default-with-personal-backup.md
+---
+
+# 仅使用 Apple MapKit
+
+## 背景
+
+走走面向中国大陆个人使用，只有一个 App、一条发布线。之前同时维护默认地图与需手动切换的个人版备用，涉及不同 SDK、构建配置和数据服务同意流程。2026-12-06 13:17，用户在消息 463 确认 Apple MapKit 在 iPhone 上可行，并要求只保留 Apple 地图。证据范围见 [MapKit 真机验收](../mapkit-validation.md)。
+
+## 决策
+
+- 底图、地点搜索、逆地理编码、步行和骑行算路统一用系统 MapKit。不保留供应商切换、备用地图、第三方地图 SDK 或地图 Key。
+- 跑步使用步行请求；骑行使用骑行请求，不以驾车代替，也不把 Apple 返回的交通方式标签当作实际可骑的证据。
+- Apple 地图服务须单独取得同意；旧服务同意不能代替，系统定位授权也不能代替。允许手动指定起点规划；实时导航仍需精确定位。
+
+## 影响与限制
+
+本地构建不再需要外部地图依赖，选路与导航仍使用应用的领域模型。实际覆盖、限流与路线质量受当地网络和 Apple 服务影响；失败时如实提示，不自动回退，也不因地图切换等待账号、分享或触发 TestFlight 上传。参见[接入说明](../mapkit-setup.md)和[架构](../ARCHITECTURE.md)。原选型及验收记录保留在 [ADR-0001](0001-amap-default-with-personal-backup.md) 和[高德接入存档](../archive/amap-setup.md)。

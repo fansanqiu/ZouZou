@@ -1,15 +1,15 @@
 ## 产品与地图约束
 
 - 走走只有一个 App，不区分比赛版和正式版，不因比赛冻结地图方案。
-- 可在独立分支准备迁移。在中国大陆网络的 iPhone 上，用走走实际流程验过地图显示、地点搜索、步行和骑行直达、步行和骑行绕圈后，才合入完整切换。直达验收看路线、距离和预计用时；绕圈验收看能生成闭合路线。模拟器或独立验证页的结果不能代替走走真机验收。
-- 地图、地点搜索和算路通过验收后统一使用 Apple MapKit，不保留高德或其他地图方案作为回退。不把驾车请求替代骑行请求；按实际请求模式展示，不能仅凭苹果的返回标签判断骑行是否成功。
+- 地图显示、地点搜索和步行／骑行算路只用 Apple MapKit，不保留其他地图方案作为回退。跑步请求步行路线，不用驾车代替骑行；按实际请求模式展示，不能仅凭 Apple 返回的标签判断路线可骑。
+- 2026-12-06 13:17，用户确认走走在 iPhone 上使用 Apple MapKit 可行，要求只保留 Apple 地图。已知证据范围及后续回归清单见 [MapKit 真机验收](docs/mapkit-validation.md)。模拟器或独立验证页不能代替走走真机回归。
 - 地图切换不等待账号或分享，不触发 TestFlight 上传。
 
 ## GitHub collaboration
 
 本仓库中所有 agent 都按本节行事。提需求的人可能完全不用 git：他们用大白话描述改动，下面每一步 git 操作由 agent 完成，需要人决定的事用对方使用的语言（中文）讲清楚。分支模型、CI 档位和刻意不做的事记录在 `docs/agents/github-collab.md`。仓库里其他文件给出不同的 git 指令时，以本节为准，并向对方说明差异。
 
-日常开发和发版都以 `main` 为唯一干线。走走只有一个 App、一条发布线，不区分比赛版和正式版。`develop` 已冻结并保留保护，不从它切工作分支、不向它推送或合入 PR，也不从它发版。
+日常开发和发版都以 `main` 为唯一干线。走走只有一个 App、一条发布线，不区分比赛版和正式版。远端 `develop` 已删除，不再用于开发、合并或发版。
 
 ### 动手之前
 
@@ -34,7 +34,7 @@
 1. 只暂存本任务改过的文件，逐个写路径：`git add <path>…`。不要用 `git add -A` 或 `git add .`。
 2. iOS CI 对每个 ready 的 `main` PR 必跑，验证合并候选。能在本机跑时，先跑 CI 跑的同一条命令：
    `xcodebuild test -project ZouZou.xcodeproj -scheme ZouZou -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ZouZouTests CODE_SIGNING_ALLOWED=NO`。
-   跑不了（没有 Xcode、缺少 `Vendor/AMap` 等）就在 PR 里写明。只改文档时不必跑。
+   跑不了（例如没有 Xcode 或可用的 iOS 模拟器）就在 PR 里写明。只改文档时不必跑。
 3. 推送前检查冲突：`git fetch origin`，然后
    `git merge-tree --write-tree --name-only origin/main HEAD`。退出码 0 表示无冲突。退出码 1 表示别人已经合入了改同一处的变更，冲突文件列在第一行与第一个空行之间。（`merge-tree --write-tree` 需要 git 2.38；更老的 git 用
    `git merge --no-commit --no-ff origin/main`，看完结果再 `git merge --abort`。）出现冲突时：

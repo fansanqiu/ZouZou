@@ -24,7 +24,7 @@ struct RoutePlanner: Sendable {
 
     let routing: any RouteProvider
 
-    init(routing: any RouteProvider = ValhallaService()) {
+    init(routing: any RouteProvider = MapKitRouteService()) {
         self.routing = routing
     }
 
@@ -47,7 +47,7 @@ struct RoutePlanner: Sendable {
             return Basis(direct: nil, durationFloorMinutes: Self.loopMinimumMinutes)
         }
         let direct = try await routing.route(from: request.origin, to: request.destination, activity: request.activity)
-        let floor = TargetDuration.floor(directSeconds: request.pace.duration(for: direct.distanceMeters))
+        let floor = TargetDuration.floor(directSeconds: direct.directDuration(activity: request.activity, pace: request.pace))
         return Basis(direct: direct, durationFloorMinutes: floor)
     }
 
@@ -80,7 +80,7 @@ struct RoutePlanner: Sendable {
             throw failure
         }
         var via: [[Coordinate]] = []
-        if request.targetDuration > request.pace.duration(for: direct.distanceMeters) {
+        if request.targetDuration > direct.directDuration(activity: request.activity, pace: request.pace) {
             via = waypoints(
                 origin: request.origin,
                 destination: request.destination,
@@ -96,7 +96,7 @@ struct RoutePlanner: Sendable {
         guard let direct = basis.direct else { throw AppError.noRoute }
         let route = RouteCandidate(
             distanceMeters: direct.distanceMeters,
-            durationSeconds: request.pace.duration(for: direct.distanceMeters),
+            durationSeconds: direct.directDuration(activity: request.activity, pace: request.pace),
             coordinates: direct.coordinates,
             navigationSteps: direct.navigationSteps,
             detourRatio: 1,
@@ -135,14 +135,16 @@ struct RoutePlanner: Sendable {
         try Task.checkCancellation()
         let isLoop = direct == nil
         if rawRoutes.isEmpty {
-            // 一条都没算出：有网络或服务错误就如实报出；都是"这里没路"（HTTP 4xx 等）则按没有路线处理。
+            // 一条都没算出：有网络或服务错误就如实报出；都是"这里没路"则按没有路线处理。
             if let serviceError = failures.first(where: Self.isServiceFailure) { throw serviceError }
             throw isLoop ? AppError.loopUnavailable : AppError.noRoute
         }
-        let candidates = rawRoutes.map { raw in
+        let candidates = rawRoutes.enumerated().map { index, raw in
             RouteCandidate(
                 distanceMeters: raw.distanceMeters,
-                durationSeconds: request.pace.duration(for: raw.distanceMeters),
+                durationSeconds: index == 0 && !isLoop
+                    ? raw.directDuration(activity: request.activity, pace: request.pace)
+                    : request.pace.duration(for: raw.distanceMeters),
                 coordinates: raw.coordinates,
                 navigationSteps: raw.navigationSteps,
                 detourRatio: raw.distanceMeters / detourBaseline,
@@ -163,12 +165,10 @@ struct RoutePlanner: Sendable {
     }
 
     /// 是否属于网络或地图服务本身出错（而不是"这里没有路"）。
-    /// Valhalla 在找不到路径时回 HTTP 400，属于后者；超时、断网、5xx、数据无法识别属于前者。
     static func isServiceFailure(_ error: Error) -> Bool {
         if error is URLError || error is DecodingError { return true }
         switch error as? AppError {
-        case .service(let code): return !(400..<500).contains(code) || code == 429
-        case .invalidResponse: return true
+        case .invalidResponse, .mapServiceUnavailable: return true
         case .noRoute, .loopUnavailable: return false
         default: return !(error is AppError)
         }

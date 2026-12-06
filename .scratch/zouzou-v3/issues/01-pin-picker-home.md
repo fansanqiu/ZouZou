@@ -1,5 +1,7 @@
 Status: ready-for-human
 
+> 历史工单，不是现行接入说明。走走只用 [Apple MapKit](../../../docs/mapkit-setup.md)。
+
 # 01：选点页作为首页（中心大头针、MapKit 附近地点与搜索）
 
 所属 spec：`../spec.md`（用户故事 1–15、50、51；Implementation Decisions："模块""页面阶段与操作""附近地点与地点搜索""数据说明"）
