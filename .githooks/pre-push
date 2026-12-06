@@ -1,17 +1,16 @@
 #!/bin/sh
-# 阻止直接推送到 main / develop。合并只走 PR。
+# main 只通过 PR 合并；develop 已冻结。两者都不允许直接推送或删除。
 # 启用：git config core.hooksPath .githooks
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main|refs/heads/develop)
-      # 删除长期分支时 local_sha 全零；仅管理员可按切换清单操作 GitHub。
       if [ "$local_ref" = "(delete)" ]; then
         echo "拒绝：不允许删除长期分支 $remote_ref。请见 docs/agents/git-workflow.md。" >&2
         exit 1
       else
         echo "拒绝：不允许直接推送到 $remote_ref。" >&2
-        echo "请走 PR：切换后从 origin/main 切短分支，切换前沿用 develop。" >&2
+        echo "请从 origin/main 切短分支，并提 PR 到 main。develop 已冻结。" >&2
         exit 1
       fi
       ;;

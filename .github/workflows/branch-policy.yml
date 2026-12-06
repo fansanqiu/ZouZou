@@ -3,44 +3,12 @@ name: Branch policy
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
-    branches: [develop, main]
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  # 过渡门禁：最终 develop → main 发版仍需要这个同名检查。切换 ruleset
-  # 后常规短分支会显示此项失败，但不再阻塞；确认切换后另提 PR 移除。
-  main-only-from-develop:
-    name: main 只接受来自 develop 的 PR
-    if: github.event.pull_request.base.ref == 'main'
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          if [ "$HEAD_REF" = develop ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
-            echo "来源为 develop，允许。"
-            exit 0
-          fi
-          echo "::error::这是过渡检查。最终发版仅接受本仓库 develop；管理员切换规则后，短分支无需通过本项。"
-          exit 1
-
-  develop-not-from-main:
-    name: develop 不接受来自 main 的 PR
-    if: github.event.pull_request.base.ref == 'develop'
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          if [ "$HEAD_REF" = "main" ]; then
-            echo "::error::develop 是集成分支，不接受来自 main 的 PR。"
-            exit 1
-          fi
-          echo "来源为 '$HEAD_REF'，允许。"
-
   pr-title:
     name: PR 标题符合规范
     if: github.event.pull_request.draft == false
@@ -48,27 +16,24 @@ jobs:
     steps:
       - env:
           TITLE: ${{ github.event.pull_request.title }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ "$BASE_REF" = main ]; then
-            case "$HEAD_REF" in
-              develop|release/*)
-                if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] &&
-                   printf '%s' "$TITLE" | grep -Eq '^release(\([a-z0-9._-]+\))?!?: .+'; then
-                  echo "发版 PR 标题合规。"
-                  exit 0
-                fi
-                echo "::error::发版 PR 必须来自本仓库的 release/*（过渡期为 develop），且标题使用 release: 前缀。"
-                exit 1
-                ;;
-              main)
-                echo "::error::不接受以 main 为来源的 PR。"
-                exit 1
-                ;;
-            esac
-          fi
+          case "$HEAD_REF" in
+            release/*)
+              if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] &&
+                 printf '%s' "$TITLE" | grep -Eq '^release(\([a-z0-9._-]+\))?!?: .+'; then
+                echo "发版 PR 标题合规。"
+                exit 0
+              fi
+              echo "::error::发版 PR 必须来自本仓库的 release/*，且标题使用 release: 前缀。"
+              exit 1
+              ;;
+            main)
+              echo "::error::不接受以 main 为来源的 PR。"
+              exit 1
+              ;;
+          esac
 
           if printf '%s' "$TITLE" | grep -Eq '^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._-]+\))?!?: .+'; then
             echo "标题合规：$TITLE"
@@ -87,19 +52,17 @@ jobs:
     steps:
       - env:
           BODY: ${{ github.event.pull_request.body }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ "$BASE_REF" = main ]; then
-            if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
-              case "$HEAD_REF" in
-                develop|release/*) echo "发版流程 PR 不要求关联 issue。"; exit 0 ;;
-              esac
-            fi
+          if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            case "$HEAD_REF" in
+              release/*) echo "发版 PR 不要求关联 issue。"; exit 0 ;;
+            esac
+          fi
 
-            # 排除 Markdown 围栏代码块、HTML 注释与缩进代码；侧栏链接不算。
-            if python3 - <<'PYCODE'
+          # 排除 Markdown 围栏代码块、HTML 注释与缩进代码；侧栏链接不算。
+          if python3 - <<'PYCODE'
           import os
           import re
           import sys
@@ -119,26 +82,16 @@ jobs:
                   sys.exit(0)
           sys.exit(1)
           PYCODE
-            then
-              echo "已关联 issue。"
-              exit 0
-            fi
-            echo "::error::PR 正文必须有独立的 'Closes #N' 行；每个 issue 用一行，不加列表符、逗号或额外文字。"
-            exit 1
-          fi
-
-          # develop 过渡期保留旧解析，与 on-pr-merge.yml 的关 issue 逻辑一致。
-          if printf '%s' "$BODY" \
-            | grep -Eqi '^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and|&)?[[:space:]]*#[0-9]+)*'; then
-            echo "已关联 issue，允许。"
+          then
+            echo "已关联 issue。"
             exit 0
           fi
-          echo "::error::PR 正文必须有一行 'Closes #<issue>'，多个用 'Closes #1, #2'。这一行不能混在句子里，侧栏 link 也不算。"
+          echo "::error::PR 正文必须有独立的 'Closes #N' 行；每个 issue 用一行，不加列表符、逗号或额外文字。"
           exit 1
 
   version-bumped:
     name: 版本号必须前进
-    if: github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       # 与 iOS CI 使用同一合并候选；不运行 PR 中的脚本或保留 git 凭据。
@@ -174,9 +127,8 @@ jobs:
               raise SystemExit(f"::error::{message}")
 
           base, merged = settings(os.environ["BASE_SHA"]), settings("HEAD")
-          head_ref = os.environ["HEAD_REF"]
           release = os.environ["HEAD_REPO"] == os.environ["GITHUB_REPOSITORY"] and (
-              head_ref == "develop" or head_ref.startswith("release/")
+              os.environ["HEAD_REF"].startswith("release/")
           )
           if not release:
               if base != merged:

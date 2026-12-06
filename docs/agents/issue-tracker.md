@@ -40,8 +40,6 @@ Closes #456
 
 Do not write `Closes #123, #456`: [GitHub requires the full closing expression for each issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword). GitHub closes linked issues when the PR merges into the default branch (`main`). It also supports other keywords and manual sidebar links, but those do not replace the repository’s required PR-body format. Check the linked issue in the PR if in doubt. Release PRs do not require an issue. Do not manually close issues that a PR is about to close.
 
-Until `develop` is retired, its legacy workflow still closes issues on merge and accepts the old list syntax; use the standalone format for new PRs so they work with either target. A merge into non-default `develop` does not natively close issues; the legacy job may not be able to close issues for forks with a read-only GitHub token.
-
 ## Frontier
 
 An issue is ready to grab when it is open, labelled `ready-for-agent`, and every issue in its `Blocked by` section is closed. Lowest number first.

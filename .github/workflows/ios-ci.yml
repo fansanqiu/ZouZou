@@ -1,7 +1,7 @@
 name: iOS CI
 
 # 所有 ready 的 main PR 都验证模拟器构建与单元测试，包括非发版 PR。
-# develop 在最终迁移发版之前沿用旧流程。此任务不验证高德真机行为。
+# 此任务不验证高德真机行为。
 
 on:
   pull_request:
