@@ -73,6 +73,25 @@ struct PlannerMapViewportTests {
         #expect(abs((after.y - newAnchor.y) * newMeters - (before.y - oldAnchor.y) * oldMeters) < 0.01)
     }
 
+    @Test func recenterZoomsInTo200MeterScaleButNeverOut() {
+        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 5_000) == 0.2)
+        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 1_000) == 1)
+        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 300) == 1)
+        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: .nan) == 1)
+    }
+
+    @Test func recenterOffsetShrinksWithTheZoom() throws {
+        let center = CLLocationCoordinate2D(latitude: 31, longitude: 121)
+        let shown = CLLocationCoordinate2D(latitude: 31.01, longitude: 121.01)
+        let target = CLLocationCoordinate2D(latitude: 31, longitude: 121)
+        let full = try #require(PlannerMapCamera.translatedCenter(from: center, showing: shown, to: target))
+        let zoomed = try #require(PlannerMapCamera.translatedCenter(from: center, showing: shown, to: target, distanceScale: 0.2))
+        let targetPoint = MKMapPoint(target)
+        let fullOffset = abs(MKMapPoint(full).x - targetPoint.x)
+        let zoomedOffset = abs(MKMapPoint(zoomed).x - targetPoint.x)
+        #expect(abs(zoomedOffset - fullOffset * 0.2) < 0.01)
+    }
+
     @Test func recenterUsesShortestOffsetAndWrapsAtAntimeridian() throws {
         let center = CLLocationCoordinate2D(latitude: 0, longitude: -179.99)
         let shown = CLLocationCoordinate2D(latitude: 0, longitude: 179.99)

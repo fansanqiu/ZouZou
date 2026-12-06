@@ -317,6 +317,15 @@ struct DestinationPickerView: View {
                     Spacer()
                 }
                 .accessibilityElement(children: .combine)
+            } else if model.isNamingPin {
+                HStack(spacing: 12) {
+                    PlaceIcon.pin
+                    Text("正在获取地址…")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    ProgressView()
+                }
+                .accessibilityElement(children: .combine)
             } else {
                 placeRow(model.pinPlace, icon: .pin)
                     .disabled(!model.canChoosePin)

@@ -50,15 +50,26 @@ struct PlannerMapViewport: Equatable {
 }
 
 enum PlannerMapCamera {
+    /// Visible map width, in meters, that the recenter zooms in to (about a 200 m scale bar).
+    static let recenterWidthMeters: Double = 1_000
+
+    /// Camera-distance factor for a recenter: zoom in to `recenterWidthMeters`, never out.
+    static func recenterDistanceScale(visibleWidthMeters: Double) -> Double {
+        guard visibleWidthMeters.isFinite, visibleWidthMeters > recenterWidthMeters else { return 1 }
+        return recenterWidthMeters / visibleWidthMeters
+    }
+
+    /// `distanceScale` is the camera-distance factor applied at the same time: the screen offset stays
+    /// fixed in points, so its length in meters scales with it.
     static func translatedCenter(from center: CLLocationCoordinate2D, showing shown: CLLocationCoordinate2D,
-                                 to target: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
+                                 to target: CLLocationCoordinate2D, distanceScale: Double = 1) -> CLLocationCoordinate2D? {
         let world = MKMapRect.world
         let oldCenter = MKMapPoint(center)
         let oldAnchor = MKMapPoint(shown)
         let newAnchor = MKMapPoint(target)
         // Preserve the sampled screen offset at the same camera distance (in meters).
         // Its projected length changes with latitude, even though the camera zoom does not.
-        let scale = MKMapPointsPerMeterAtLatitude(target.latitude) / MKMapPointsPerMeterAtLatitude(center.latitude)
+        let scale = MKMapPointsPerMeterAtLatitude(target.latitude) / MKMapPointsPerMeterAtLatitude(center.latitude) * distanceScale
         let dx = (oldCenter.x - oldAnchor.x).remainder(dividingBy: world.width)
         let x = (newAnchor.x + dx * scale).truncatingRemainder(dividingBy: world.width)
         let y = newAnchor.y + (oldCenter.y - oldAnchor.y) * scale
@@ -399,21 +410,26 @@ struct RouteMapView: UIViewRepresentable {
                 let sheetHeight = self.plannerOcclusion(input, viewport: viewport)
                 let visible = viewport.visibleBounds(sheetHeight: sheetHeight)
                 // Use the same validated native annotation snapshot, with no coordinate conversion.
+                // On the picker the blue dot lands on the pin tip, so the pin keeps pointing at where you are.
+                let anchor = input.showsCenterPin ? viewport.pickerAnchor : CGPoint(x: visible.midX, y: visible.midY)
                 let applied = viewport.hasRoomForLocationButton(sheetHeight: sheetHeight)
-                    && self.recenter(fix.coordinate, at: CGPoint(x: visible.midX, y: visible.midY), on: map, animated: !input.reduceMotion)
+                    && self.recenter(fix.coordinate, at: anchor, on: map, animated: !input.reduceMotion)
                 if applied, input.showsCenterPin { self.userClaimedPickerCamera = true }
                 input.onPlannerLocationApplied(id, applied)
             }
         }
 
-        /// The screen conversion samples the current heading and pitch. Change only the camera's
-        /// center so the existing distance, heading and pitch carry over.
+        /// The screen conversion samples the current heading and pitch. Change the camera's center, and
+        /// zoom in to about 200 m when farther out; heading and pitch carry over.
         private func recenter(_ coordinate: CLLocationCoordinate2D, at anchor: CGPoint, on map: LayoutMap, animated: Bool) -> Bool {
             guard CLLocationCoordinate2DIsValid(coordinate), let shown = validCoordinate(at: anchor, on: map) else { return false }
             let camera = map.camera
+            let widthMeters = map.visibleMapRect.width * MKMetersPerMapPointAtLatitude(camera.centerCoordinate.latitude)
+            let zoom = PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: widthMeters)
             guard let center = PlannerMapCamera.translatedCenter(from: camera.centerCoordinate, showing: shown,
-                                                                to: coordinate) else { return false }
+                                                                to: coordinate, distanceScale: zoom) else { return false }
             camera.centerCoordinate = center
+            camera.centerCoordinateDistance *= zoom
             map.setCamera(camera, animated: animated)
             return true
         }

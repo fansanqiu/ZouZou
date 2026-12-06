@@ -46,12 +46,31 @@ final class PlannerModel {
 
     func clearManualOrigin() { manualOrigin = nil }
 
+    /// 大头针停下后到名字出来之前（含失败）：大头针行显示加载中，不先回落成"地图上的位置"。
+    private(set) var isNamingPin = false
+    /// 地址等待上限：超过后用兜底名字，不让大头针行一直转圈。
+    private static let pinNameTimeout = Duration.seconds(5)
+
     func updatePinName() async {
-        guard isMapServiceAllowed, page == .picker, !isPinMoving, let center = lastMapCenter else { return }
+        guard isMapServiceAllowed, page == .picker, !isPinMoving, let center = lastMapCenter else {
+            isNamingPin = false
+            return
+        }
         let generation = pinMoveGeneration
+        // 任务被新的移动取消时由下一次任务收尾；自然结束或失败才在这里结束加载。
+        defer { if !Task.isCancelled { isNamingPin = false } }
         do {
             try await Task.sleep(for: .milliseconds(700))
-            let name = try await placeSearch.namePin(at: center)
+            let service = placeSearch
+            let name = try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask { try await service.namePin(at: center) }
+                group.addTask {
+                    try await Task.sleep(for: Self.pinNameTimeout)
+                    return Place.unnamedPinName
+                }
+                defer { group.cancelAll() }
+                return try await group.next() ?? Place.unnamedPinName
+            }
             guard !Task.isCancelled, isMapServiceAllowed, page == .picker, !isPinMoving,
                   pinMoveGeneration == generation, lastMapCenter == center else { return }
             pinName = name
@@ -105,6 +124,7 @@ final class PlannerModel {
         if lastMapCenter != center {
             pinName = Place.unnamedPinName
             lastMapCenter = center
+            isNamingPin = true
         }
         isPinMoving = false
     }
@@ -116,6 +136,7 @@ final class PlannerModel {
         didSet {
             if !isMapServiceAllowed {
                 isPinMoving = false
+                isNamingPin = false
                 lastMapCenter = nil
                 manualOrigin = nil
                 cancelPlanning()
