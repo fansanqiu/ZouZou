@@ -5,10 +5,13 @@
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main|refs/heads/develop)
-      # 删除分支时 local_sha 全零，放行
-      if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+      # 删除长期分支时 local_sha 全零；仅管理员可按切换清单操作 GitHub。
+      if [ "$local_ref" = "(delete)" ]; then
+        echo "拒绝：不允许删除长期分支 $remote_ref。请见 docs/agents/git-workflow.md。" >&2
+        exit 1
+      else
         echo "拒绝：不允许直接推送到 $remote_ref。" >&2
-        echo "请从 develop 切功能分支，改走 PR。" >&2
+        echo "请走 PR：切换后从 origin/main 切短分支，切换前沿用 develop。" >&2
         exit 1
       fi
       ;;

@@ -31,9 +31,16 @@ The user will normally pass the issue number or URL.
 
 ## Closing work
 
-A PR into `develop` closes its issues when its body contains a line that starts with `Closes #N`; several at once work as `Closes #1, #2`. The keyword must be the first thing on its line (a leading `-` or `*` is fine) — mid-sentence mentions are ignored, so quoting the syntax inside prose or a code span is safe. GitHub's native auto-close only fires on merges into the default branch, so the `close-linked-issues` job in `on-pr-merge.yml` does it for `develop`. Never close an issue by hand if a PR is about to land — let the PR do it.
+Put the closing keyword in the PR body. For a normal PR into `main`, write one exact, standalone line per issue, outside lists, quotations, code blocks and HTML comments:
 
-Link the issue **in the PR body**. Linking it from the sidebar does not count: `closingIssuesReferences` returns nothing for PRs targeting `develop`, because that field encodes the default-branch-only rule. The policy check parses the body text for the same reason.
+```text
+Closes #123
+Closes #456
+```
+
+Do not write `Closes #123, #456`: [GitHub requires the full closing expression for each issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword). GitHub closes linked issues when the PR merges into the default branch (`main`). It also supports other keywords and manual sidebar links, but those do not replace the repository’s required PR-body format. Check the linked issue in the PR if in doubt. Release PRs do not require an issue. Do not manually close issues that a PR is about to close.
+
+Until `develop` is retired, its legacy workflow still closes issues on merge and accepts the old list syntax; use the standalone format for new PRs so they work with either target. A merge into non-default `develop` does not natively close issues; the legacy job may not be able to close issues for forks with a read-only GitHub token.
 
 ## Frontier
 
