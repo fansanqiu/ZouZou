@@ -23,7 +23,10 @@ struct MapKitRouteServiceTests {
         let request = RoutePlanRequest(origin: a, destination: b, activity: .cycling, pace: .initial(for: .cycling), targetDuration: 600)
         let plan = try await RoutePlanner(routing: service).plan(request)
         #expect(plan.routes.count >= 1)
-        #expect(plan.routes.contains(where: { $0.distanceMeters == 1_250 && $0.durationSeconds == 480 }))
+        let hasRouteWithExpectedDistanceAndDuration = plan.routes.contains { route in
+            route.distanceMeters == 1_250 && route.durationSeconds == 480
+        }
+        #expect(hasRouteWithExpectedDistanceAndDuration)
     }
 
     @Test func runningRequestsWalkingAndKeepsPaceRatherThanAppleWalkingETA() async throws {
