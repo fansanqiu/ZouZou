@@ -177,8 +177,8 @@ struct PlannerModelTests {
         #expect(model.originStatus == text)
     }
 
-    @Test func searchUsesModelsOwnOrigin() async {
-        let search = RecordingPlaceSearch()
+    @Test func searchWaitsForMapConsentThenUsesRetainedQueryAndOrigin() async {
+        let search = RecordingPlaceSearch(places: [destination])
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: search,
@@ -189,7 +189,29 @@ struct PlannerModelTests {
 
         await model.search()
 
+        #expect(search.queries.isEmpty)
+        #expect(model.searchResults.isEmpty)
+        #expect(!model.isSearching)
+
+        model.isMapServiceAllowed = true
+        await model.search()
+
+        #expect(search.queries == ["公园"])
         #expect(search.lastNear == origin)
+        #expect(model.searchResults.map(\.id) == [destination.id])
+    }
+
+    @Test func newModelRestoresConsentOnlyForItsProvider() {
+        let preferences = isolatedPreferences()
+        let provider = MapProvider.personal
+        let otherProvider = MapProvider.amap
+
+        #expect(!provider.makeModel(preferences: preferences).isMapServiceAllowed)
+
+        preferences.set(true, forKey: provider.consentKey)
+
+        #expect(provider.makeModel(preferences: preferences).isMapServiceAllowed)
+        #expect(!otherProvider.makeModel(preferences: preferences).isMapServiceAllowed)
     }
 
     @Test(arguments: [
@@ -413,7 +435,8 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
-            locationState: .precise(origin)
+            locationState: .precise(origin),
+            isMapServiceAllowed: true
         )
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
@@ -445,17 +468,16 @@ struct PlannerModelTests {
             == "ZZNAV travelled=12 remaining=1336 far=false state=navigating")
     }
 
-    /// 没同意地图服务：附近只有一项「大头针这里」绕圈，不显示距离、不显示"正在定位…"；
-    /// 同意并拿到位置后换回正常的附近列表。
     // MARK: - 等待位置（isAwaitingOrigin）
 
     /// 点了「大头针这里」时还没有位置：终点坐标保留占位，isAwaitingOrigin = true，好不可点。
-    @Test func choosingPreConsentPinBeforeOriginSetsAwaitingOrigin() {
+    @Test func choosingPinBeforeOriginSetsAwaitingOrigin() {
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
-            locationState: .precise(nil)
+            locationState: .precise(nil),
+            isMapServiceAllowed: true
         )
         let pin = model.pinPlace
         // 精确定位已授权但还没拿到坐标：可以选，但终点要等位置。
@@ -508,7 +530,8 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
-            locationState: .denied
+            locationState: .denied,
+            isMapServiceAllowed: true
         )
         #expect(model.locationPrompt == "打开定位后才能规划路线")
         model.mapWillMove()
@@ -849,12 +872,20 @@ private struct StubPlaceSearch: PlaceSearching {
 
 private final class RecordingPlaceSearch: PlaceSearching, @unchecked Sendable {
     private let lock = NSLock()
+    private let places: [Place]
+    private var recordedQueries: [String] = []
     private var near: Coordinate?
+    var queries: [String] { lock.withLock { recordedQueries } }
     var lastNear: Coordinate? { lock.withLock { near } }
 
+    init(places: [Place]) { self.places = places }
+
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
-        lock.withLock { near = coordinate }
-        return []
+        lock.withLock {
+            recordedQueries.append(query)
+            near = coordinate
+        }
+        return places
     }
 }
 

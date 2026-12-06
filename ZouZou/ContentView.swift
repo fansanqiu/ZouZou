@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var isWideLayout = false
     @AppStorage private var hasConsent: Bool
     @State private var showingConsent = false
+    @State private var acceptedConsent = false
     /// 同意地图服务之前点下的地点：同意并拿到位置后接着进运动设置。
     @State private var pendingPlace: Place?
     @State private var showingInfo = false
@@ -148,8 +149,8 @@ struct ContentView: View {
             guard old == settings, new != settings, new != .large else { return }
             closeRoutePage()
         }
-        // 同意之后再搜：第一次提交搜索时先出同意卡，同意后这里重新执行。
-        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent)) {
+        // 同意状态同步到模型后，用保留的搜索词重新执行。
+        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent && model.isMapServiceAllowed)) {
             guard hasConsent else { return }
             await model.search()
         }
@@ -171,8 +172,8 @@ struct ContentView: View {
         .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
         .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
-        .sheet(isPresented: $showingConsent) {
-            ConsentCard(provider: provider, agree: agree, decline: decline, showInfo: { showingInfo = true })
+        .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
+            ConsentCard(provider: provider, agree: agree, decline: { showingConsent = false }, changeProvider: changeProvider)
                 .presentationDetents([.height(440)])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled)
@@ -194,8 +195,8 @@ struct ContentView: View {
 
     // MARK: - Layouts
 
-    /// iPhone portrait: the map fills the screen. Before consent the picker sits on the map and
-    /// tapping anything asks for consent; afterwards the planner floats over it in a resizable sheet.
+    /// iPhone portrait: the picker sits on a plain background before consent.
+    /// Afterwards the planner floats over the map in a resizable sheet.
     private var compactLayout: some View {
         Group {
             if hasConsent {
@@ -272,10 +273,12 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
-                submitSearch: submitSearch,
+                submitSearch: requestMapConsent,
+                showMapConsent: requestMapConsent,
                 showPrivacy: { showingInfo = true },
                 quickStart: { withAnimation(motion) { quickStart() } },
-                chooseMode: { mode in withAnimation(motion) { chooseMode(mode) } }
+                chooseMode: { mode in withAnimation(motion) { chooseMode(mode) } },
+                showsV25Entries: hasConsent
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -299,7 +302,7 @@ struct ContentView: View {
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
     }
 
-    /// 同意地图服务之前的面板：只有搜索框和地图上的位置，点任意一处先出同意卡。
+    /// 同意地图服务之前的面板：搜索框、未开启地图行和最近使用。
     /// 同意前占位面板：保持 v24 样子，不出快速开始条和模式胶囊。
     private var preConsentPanel: some View {
         VStack(spacing: 0) {
@@ -313,7 +316,8 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
-                submitSearch: submitSearch,
+                submitSearch: requestMapConsent,
+                showMapConsent: requestMapConsent,
                 showPrivacy: { showingInfo = true },
                 showsV25Entries: false
             )
@@ -478,22 +482,32 @@ struct ContentView: View {
         navigation.clearError()
     }
 
-    /// 同意地图服务：记下来、请求定位；有等着的地点就等位置到了再接着走。
-    private func agree() {
-        hasConsent = true
-        showingConsent = false
-        location.request()
+    private func requestMapConsent() {
+        guard !hasConsent else { return }
+        isDestinationFocused = false
+        showingConsent = true
     }
 
-    /// 暂不：收起同意卡，进入无地图态（地图隐藏、大头针行灰态引导）。
-    private func decline() {
+    private func agree() {
+        acceptedConsent = true
         showingConsent = false
-        pendingPlace = nil
+    }
+
+    /// 先收起同意卡，再恢复地图和选点面板，并请求系统定位授权。
+    private func finishConsent() {
+        guard acceptedConsent else {
+            pendingPlace = nil
+            return
+        }
+        acceptedConsent = false
+        hasConsent = true
+        location.request()
+        continuePendingPlace()
     }
 
     /// 同意后、精确位置到达时，接着把之前点下的地点送进运动设置。
     private func continuePendingPlace() {
-        guard let place = pendingPlace else { return }
+        guard hasConsent, let place = pendingPlace else { return }
         guard model.canChooseDestination else {
             if model.locationPrompt != nil { pendingPlace = nil }
             return
@@ -510,18 +524,10 @@ struct ContentView: View {
         navigation.start(context: context, currentLocation: origin)
     }
 
-    /// 提交搜索：还没同意地图服务时先出同意卡；同意后搜索任务会自动执行。
-    private func submitSearch() {
-        guard !hasConsent else { return }
-        isDestinationFocused = false
-        showingConsent = true
-    }
-
     private func chooseDestination(_ place: Place) {
-        // 大头针行只是预览位置（不传数据），不要同意卡；其余地点仍要先同意地图服务。
-        if !place.isPin, !hasConsent {
+        if !hasConsent {
             pendingPlace = place
-            showingConsent = true
+            requestMapConsent()
             return
         }
         guard model.canChooseDestination else {
@@ -651,7 +657,8 @@ private struct ConsentCard: View {
     let provider: MapProvider
     let agree: () -> Void
     let decline: () -> Void
-    let showInfo: () -> Void
+    let changeProvider: (MapProvider) -> Void
+    @State private var showingInfo = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -671,7 +678,7 @@ private struct ConsentCard: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
                 .padding(.top, 8)
-            Button("查看完整说明", action: showInfo)
+            Button("查看完整说明") { showingInfo = true }
                 .font(.subheadline)
                 .padding(.top, 6)
             Spacer(minLength: 12)
@@ -693,6 +700,9 @@ private struct ConsentCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("使用\(provider.title)说明")
+        .sheet(isPresented: $showingInfo) {
+            InfoSheet(provider: provider, changeProvider: changeProvider)
+        }
     }
 }
 
