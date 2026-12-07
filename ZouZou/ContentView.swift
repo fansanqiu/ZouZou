@@ -68,6 +68,11 @@ struct ContentView: View {
     @State private var plannerLocationError: PlannerLocationError?
     /// 上一次回到当前位置失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
     @State private var plannerLocationFailed = false
+    /// 地图停稳时蓝点是否偏离大头针、比例尺是否偏离默认；还没报上来时按位置偏处理，按钮先露出来。
+    @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
+    /// 本轮已点「回到原位」几次；手动动地图、按钮隐藏或失败时归零。
+    @State private var recenterTaps = 0
+    @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -350,7 +355,8 @@ struct ContentView: View {
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
                 showAccount: showUserCenter,
-                closeSearch: closeSearch
+                closeSearch: closeSearch,
+                recenterButton: showsRecenterButton ? plannerLocationButton : nil
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
@@ -562,14 +568,6 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            if plannerLocationAvailable, scenePhase == .active {
-                plannerLocationButton
-                    .padding(.top, PlannerMapViewport.locationTop)
-                    .padding(.trailing, PlannerMapViewport.locationTrailing)
-                    .transition(.identity)
-            }
-        }
         .overlay(alignment: .top) {
             // 算路卡片：点「开始」后浮在地图上方，算好直接进导航，8 秒算不出就原地变成失败。
             if isCalculating && !isWideLayout {
@@ -608,6 +606,7 @@ struct ContentView: View {
             plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
             plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
             plannerLocationRequest: plannerLocation,
+            scaleResetRequest: scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
             navigationObscuredBottom: navigation.isActive ? max(0, mapHeight - navigationControlsTop) : 0,
@@ -615,6 +614,7 @@ struct ContentView: View {
             onPlannerViewport: { plannerViewport = $0 },
             onUserCameraGesture: {
                 didClaimInitialCamera = true
+                recenterTaps = 0
                 cancelPlannerLocation()
             },
             claimPlannerLocation: { id, fix in
@@ -624,6 +624,10 @@ struct ContentView: View {
                 return plannerLocation.claim(id, fix: fix, access: location.currentPlannerAccess(at: now), at: now)
             },
             onPlannerLocationApplied: plannerLocationApplied,
+            onRecenterNeed: { need in
+                recenterNeed = need
+                if !need.positionOff && !need.scaleOff { recenterTaps = 0 }
+            },
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap,
@@ -648,14 +652,38 @@ struct ContentView: View {
     }
 
     private var recenterButtonState: RecenterButtonState {
-        if plannerLocation.phase != nil { return .acquiring }
         let denied = location.authorizationStatus == .denied || location.authorizationStatus == .restricted
         return plannerLocationFailed || denied ? .unavailable : .ready
     }
 
-    private var plannerLocationButton: some View {
+    private var plannerLocationButton: RecenterButton {
         RecenterButton(state: recenterButtonState, reduceTransparency: reduceTransparency,
-                       action: requestPlannerLocation)
+                       action: tapRecenter)
+    }
+
+    private var showsRecenterButton: Bool {
+        plannerLocationAvailable && scenePhase == .active
+            && RecenterStep.next(positionOff: recenterNeed.positionOff, scaleOff: recenterNeed.scaleOff,
+                                 tap: recenterTaps + 1) != .hidden
+    }
+
+    /// 先摆正位置，再回默认比例尺：这一次做哪件由 `RecenterStep` 决定。
+    private func tapRecenter() {
+        guard plannerLocationAvailable, scenePhase == .active else { return }
+        // 这一次的定位还没让地图动起来，或镜头正在飞：这次点击不算。
+        if plannerLocation.id != nil, !(plannerLocation.isCorrecting && plannerLocation.phase == .refreshing) { return }
+        recenterTaps += 1
+        switch RecenterStep.next(positionOff: recenterNeed.positionOff, scaleOff: recenterNeed.scaleOff, tap: recenterTaps) {
+        case .recenter:
+            cancelPlannerLocation()
+            requestPlannerLocation()
+        case .resetScale:
+            cancelPlannerLocation()
+            didClaimInitialCamera = true
+            scaleResetRequest += 1
+        case .none, .hidden:
+            break
+        }
     }
 
     private func requestPlannerLocation() {
@@ -720,6 +748,8 @@ struct ContentView: View {
             do { try await Task.sleep(for: .seconds(9)) } catch { return }
             let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
             guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
+            // 旧定位已经把地图移过去了，等不到更新的就保持原样，不提示失败。
+            if plannerLocation.isCorrecting { cancelPlannerLocation(); return }
             if !enabled { failPlannerLocation(.servicesOff) }
             else if location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
                 failPlannerLocation(.denied)
@@ -732,9 +762,13 @@ struct ContentView: View {
     private func plannerLocationApplied(_ id: UUID, _ applied: Bool) {
         guard plannerLocation.id == id else { return }
         if applied {
-            cancelPlannerLocation()
+            // 用较旧的定位先移过去时请求还在等新定位校正；校正落地不再重复播报。
+            let awaitingCorrection = plannerLocation.phase == .refreshing
+            if awaitingCorrection || !plannerLocation.isCorrecting {
+                AccessibilityNotification.Announcement("已回到当前位置").post()
+            }
             plannerLocationFailed = false
-            AccessibilityNotification.Announcement("已回到当前位置").post()
+            if !awaitingCorrection { cancelPlannerLocation() }
         } else if plannerLocationAvailable, scenePhase == .active {
             failPlannerLocation(location.plannerAccuracyAuthorization == .reducedAccuracy ? .preciseRequired : .unavailable)
         } else {
@@ -751,6 +785,7 @@ struct ContentView: View {
 
     private func failPlannerLocation(_ error: PlannerLocationError) {
         cancelPlannerLocation()
+        recenterTaps = 0
         plannerLocationError = error
         // 失败后按钮变淡，但仍可点：下一次点击就是重试。
         plannerLocationFailed = true
@@ -896,6 +931,10 @@ struct ContentView: View {
                 startedAt: navigation.startedAt ?? .now
             )
             endCard = makeEndCard(summary: summary, context: context)
+            // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
+            if let record = HistoryRecord(summary: summary) {
+                Task.detached(priority: .utility) { try? HistoryStore().append(record) }
+            }
         }
         navigation.stop()
     }
@@ -1033,13 +1072,11 @@ private struct InfoSheet: View {
 enum RecenterButtonState: Equatable {
     /// 可点。
     case ready
-    /// 正在取这一次的定位：禁用并变灰。
-    case acquiring
     /// 权限被拒或定位关闭：图标变淡，但仍可点，点一下重试。
     case unavailable
 }
 
-/// 地图右上角的「回到当前位置」圆形按钮：选点页与首页共用。
+/// 首页面板里头像下方的「回到原位」圆形按钮：点下就动镜头，不转圈、不禁用。
 struct RecenterButton: View {
     let state: RecenterButtonState
     let reduceTransparency: Bool
@@ -1047,16 +1084,10 @@ struct RecenterButton: View {
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if state == .acquiring {
-                    ProgressView().tint(.secondary)
-                } else {
-                    Image(systemName: "location")
-                        .font(.system(size: 18, weight: .semibold))
-                }
-            }
-            .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-            .frame(width: PlannerMapViewport.locationSize, height: PlannerMapViewport.locationSize)
+            Image(systemName: "scope")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .frame(width: 44, height: 44)
             .background {
                 if reduceTransparency {
                     Circle().fill(Color(uiColor: .systemBackground))
@@ -1067,7 +1098,6 @@ struct RecenterButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .disabled(state == .acquiring)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("回到当前位置")

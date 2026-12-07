@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// 用户中心入口页：顶部头像与名字，下面固定三行——用户条款、隐私政策、关于。
+/// 用户中心入口页：顶部头像与名字，下面固定四行——历史、用户条款、隐私政策、关于。
 /// 入口：首页面板 44pt 头像。不碰选点页和地图。
 struct UserCenterSheet: View {
     var body: some View {
@@ -39,7 +39,7 @@ private struct SecondaryPageChrome: ViewModifier {
 }
 
 struct UserCenterView: View {
-    /// 三行都以 sheet 打开，同一时间只有一张。
+    /// 四行都以 sheet 打开，同一时间只有一张。
     @State private var presentedRow: UserCenterRow?
     @State private var showingProfile = false
     @State private var store = ProfileStore()
@@ -59,7 +59,7 @@ struct UserCenterView: View {
                     }
                     .foregroundStyle(.primary)
                     // 不用 .ignore：保留系统按钮 trait，读作「标题，按钮」。
-                    .accessibilityHint(row == .about ? "" : "在 App 内打开网页")
+                    .accessibilityHint(row == .terms || row == .privacy ? "在 App 内打开网页" : "")
                 }
             }
         }
@@ -72,6 +72,7 @@ struct UserCenterView: View {
         }
         .sheet(item: $presentedRow) { row in
             switch row {
+            case .history: HistorySheet()
             case .terms: LegalPageSheet(page: .terms)
             case .privacy: LegalPageSheet(page: .privacy)
             case .about: AboutSheet()

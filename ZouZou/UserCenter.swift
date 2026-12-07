@@ -1,17 +1,19 @@
 import Foundation
 import Observation
 
-/// 用户中心的三行：顺序固定，测试里锁死。
+/// 用户中心的四行：顺序固定，测试里锁死。
 enum UserCenterRow: CaseIterable, Identifiable {
+    case history
     case terms
     case privacy
     case about
 
     var id: Self { self }
 
-    /// 行标题：「用户条款」「隐私政策」「关于」。
+    /// 行标题：「历史」「用户条款」「隐私政策」「关于」。
     var title: String {
         switch self {
+        case .history: "历史"
         case .terms: "用户条款"
         case .privacy: "隐私政策"
         case .about: "关于"
@@ -21,6 +23,7 @@ enum UserCenterRow: CaseIterable, Identifiable {
     /// 点这一行以 sheet 打开的页面。
     var page: SecondaryPage {
         switch self {
+        case .history: .history
         case .terms: .terms
         case .privacy: .privacy
         case .about: .about
@@ -35,6 +38,7 @@ enum SecondaryPage {
     case privacy
     case about
     case search
+    case history
 
     init(_ legal: LegalPage) {
         switch legal {
@@ -51,6 +55,7 @@ enum SecondaryPage {
         case .privacy: "关闭隐私政策"
         case .about: "关闭关于页"
         case .search: "关闭搜索"
+        case .history: "关闭历史"
         }
     }
 }
