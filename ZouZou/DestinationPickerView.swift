@@ -387,8 +387,8 @@ enum PickerLayout {
     }
 }
 
-/// 头像占位：圆形主色底加人形符号。浅色白、深色近黑，和 R6 用户中心的头像同一套配色。
-/// 首页用 44pt；用户中心以后复用时传 72。
+/// 头像占位：圆形主色底加人形符号。浅色白、深色近黑，来自 `Theme.avatarGlyphUIColor`。
+/// 首页用 44pt。用户中心的无图头像样式不同（`AvatarView`），不要直接套用。
 struct HomeAvatar: View {
     var size: CGFloat = 44
 

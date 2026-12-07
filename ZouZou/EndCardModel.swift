@@ -300,7 +300,6 @@ final class SystemPhotoLibrary: EndCardPhotoLibrary {
 // MARK: - 数据格式
 
 enum EndCardFormatting {
-    private static let weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
 
     /// 「12月7日 清晨」：出发那天的日期加时段，不写年份、星期和钟点。日历由外面传入，方便测试。
     static func dateLine(departure: Date, calendar: Calendar = .current) -> String {

@@ -68,8 +68,8 @@ enum Theme {
     static let onAccentUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 6 / 255, green: 40 / 255, blue: 26 / 255, alpha: 1) : .white
     }
-    /// 头像里的人形：浅色白（深绿底约 6:1），深色改用系统背景色（近黑，浅绿底约 9:1）。
-    /// 与 R6 用户中心里的头像样式一致。
+    /// 首页头像里的人形：浅色白（深绿底约 6:1），深色改用系统背景色（近黑，浅绿底约 9:1）。
+    /// 只给 `HomeAvatar` 用；用户中心的无图头像用 secondaryLabel 叠 tertiarySystemFill，不走这里。
     static let avatarGlyphUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor.systemBackground.resolvedColor(with: traits)
