@@ -19,9 +19,12 @@ struct SportSettingsView: View {
 
     private enum ScrollTarget: Hashable { case duration }
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
-    private var useVerticalSports: Bool { panelWidth > 0 && panelWidth < 320 }
     /// 辅助功能字号起，胶囊内改图标在上、文字在下。
     private var stackedCapsule: Bool { typeSize >= .accessibility1 }
+    /// 辅助功能字号起改为圆角矩形；普通字号保持胶囊。
+    private var sportShape: AnyShape {
+        stackedCapsule ? AnyShape(RoundedRectangle(cornerRadius: 20)) : AnyShape(Capsule())
+    }
 
     private var displayedMinutes: Int {
         isEditingDuration ? model.rememberedDuration : (liveMinutes ?? model.rememberedDuration)
@@ -146,7 +149,7 @@ struct SportSettingsView: View {
     private var confirmButton: some View {
         Button(action: confirmDurationSettings) {
             Text("开始")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(Color.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(Color.accentColor, in: .capsule)
@@ -175,17 +178,15 @@ struct SportSettingsView: View {
 
     @ViewBuilder
     private var sports: some View {
-        let layout = useVerticalSports
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
-        layout {
+        // 三档始终保持一行、等宽；窄屏也不再退回竖排。
+        HStack(spacing: 8) {
             ForEach(Activity.allCases) { sportCapsule($0) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("运动方式")
     }
 
-    /// 散步 / 跑步 / 骑行：等宽 44pt 胶囊，选中为主色底。
+    /// 散步 / 跑步 / 骑行：等宽三档一行，选中为主色底；普通字号是胶囊，辅助功能字号是圆角矩形。
     private func sportCapsule(_ activity: Activity) -> some View {
         let selected = model.activity == activity
         return Button {
@@ -208,10 +209,12 @@ struct SportSettingsView: View {
             // 图标与文字共用同一套字体；辅助功能字号也按此比例放大。
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .multilineTextAlignment(.center)
+            .padding(.vertical, stackedCapsule ? 12 : 0)
+            .padding(.horizontal, stackedCapsule ? 8 : 0)
             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .foregroundStyle(selected ? Self.selectedPillForeground : Color(.label))
-            .background(selected ? Color.accentColor : Color(.tertiarySystemFill), in: .capsule)
-            .contentShape(.capsule)
+            .background(selected ? Color.accentColor : Color(.tertiarySystemFill), in: sportShape)
+            .contentShape(sportShape)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
