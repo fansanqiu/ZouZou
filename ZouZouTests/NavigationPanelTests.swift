@@ -134,13 +134,13 @@ struct NavigationPanelTests {
         #expect(machine.isPressing)
     }
 
-    @Test func completionOnlyHappensAtTwoPointFiveSeconds() {
+    @Test func completionOnlyHappensAtOneSecond() {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(2.49)) == .ignored)
+        #expect(machine.update(at: start.addingTimeInterval(0.99)) == .ignored)
         #expect(machine.isPressing)
-        #expect(machine.update(at: start.addingTimeInterval(2.5)) == .completed)
+        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
         #expect(machine.isCompleted)
     }
 
@@ -148,8 +148,8 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(2.5)) == .completed)
-        #expect(machine.release(at: start.addingTimeInterval(2.6)) == .ignored)
+        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
+        #expect(machine.release(at: start.addingTimeInterval(1.1)) == .ignored)
         #expect(machine.isCompleted)
     }
 
@@ -174,7 +174,7 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.release(at: start.addingTimeInterval(2.5)) == .completed)
+        #expect(machine.release(at: start.addingTimeInterval(1)) == .completed)
         #expect(machine.isCompleted)
     }
 
@@ -189,7 +189,7 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        _ = machine.update(at: start.addingTimeInterval(2.5))
+        _ = machine.update(at: start.addingTimeInterval(1))
         machine.reset()
         #expect(machine.phase == .idle)
         #expect(machine.press(at: start.addingTimeInterval(3)) == .began)
