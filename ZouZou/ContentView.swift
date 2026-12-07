@@ -74,6 +74,10 @@ struct ContentView: View {
     @State private var recenterTaps = 0
     @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
+    /// 点「开始」到进导航之间的过场；进了导航、过了 2.5 秒兜底、取消或失败后为 nil。
+    @State private var startTransition: StartTransition?
+    /// 波纹起点：「开始」按钮中心（全局坐标）。
+    @State private var startTransitionTouch: CGPoint?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -103,7 +107,8 @@ struct ContentView: View {
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
-        if isPickingDestination { return [] }
+        // 过场期间地图不画候选路线，免得镜头在暗场或模糊下面飞去框路线。
+        if isPickingDestination || startTransition != nil { return [] }
         // 时长被调成直达：地图只画这一条直达路线。
         if model.isDurationAdjusted, let plan = model.plan { return [plan.recommended] }
         return model.plan?.routes ?? []
@@ -112,7 +117,7 @@ struct ContentView: View {
         navigation.route?.id ?? model.selectedRoute?.id
     }
     private var isPlannerSheetPresented: Bool {
-        hasConsent && !isWideLayout && !navigation.isActive && summary == nil && !isCalculating
+        hasConsent && !isWideLayout && !navigation.isActive && summary == nil && !isCalculating && startTransition == nil
     }
     private var plannerSheetOcclusion: CGFloat {
         // The panel's layout height does not include the bottom hardware safe area.
@@ -195,6 +200,10 @@ struct ContentView: View {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
+            // 取消或失败：撤掉过场，露出运动设置或失败卡片。
+            if page == .settings || page == .failed, let transition = startTransition {
+                withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+            }
             cancelPlannerLocation()
             didClaimInitialCamera = true
             durationPreEditDetent = nil
@@ -225,11 +234,33 @@ struct ContentView: View {
         .onChange(of: navigationMapMode) { _, _ in
             syncHiddenMap()
         }
-        // 算路成功：模型把页面切回首页并加一次出发计数，界面直接进入导航。
+        // 算路成功：模型把页面切回首页并加一次出发计数。过场还在就交给过场决定何时进导航，否则直接进。
         .onChange(of: model.departureCount) { _, _ in
             guard let route = model.selectedRoute else { return }
             isDestinationFocused = false
-            depart(on: route)
+            if startTransition != nil {
+                startTransition?.routeReady(at: .now)
+            } else {
+                depart(on: route)
+            }
+        }
+        // 过场计时：到点进导航；2.5 秒还没算完就撤掉过场、回到算路卡片，之后算完照常直接进导航。
+        .task(id: startTransition) {
+            guard let transition = startTransition else { return }
+            while !Task.isCancelled {
+                switch transition.phase(at: .now) {
+                case .entering:
+                    finishStartTransition()
+                    return
+                case .fallback:
+                    withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+                    return
+                case .cancelled:
+                    return
+                case .opening, .waiting, .growing:
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+            }
         }
         // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
         .onChange(of: navigation.state) { _, state in
@@ -265,6 +296,13 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingUserCenter) {
             UserCenterSheet()
+        }
+        .overlay {
+            if let startTransition {
+                StartTransitionView(transition: startTransition, touch: startTransitionTouch,
+                                    route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            }
         }
         .overlay {
             if let endCard {
@@ -317,7 +355,7 @@ struct ContentView: View {
                     .frame(minWidth: 360, maxWidth: .infinity)
             }
 
-            if !navigation.isActive, summary == nil, !isCalculating {
+            if !navigation.isActive, summary == nil, !isCalculating, startTransition == nil {
                 // 侧栏有自己的导航栈，首页与运动设置依次切换。
                 NavigationStack {
                     panel
@@ -569,8 +607,8 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .top) {
-            // 算路卡片：点「开始」后浮在地图上方，算好直接进导航，8 秒算不出就原地变成失败。
-            if isCalculating && !isWideLayout {
+            // 算路卡片：过场 2.5 秒兜底之后（或没有过场时）浮在地图上方，算好直接进导航，8 秒算不出就原地变成失败。
+            if isCalculating && !isWideLayout && startTransition == nil {
                 calculatingCard
                     .padding(.top, topSafeInset)
                     .transition(slide(from: .top))
@@ -581,6 +619,17 @@ struct ContentView: View {
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
             settingsNeedsLargeDetent = $0 > 0 && $0 < 700
         }
+        // ===== 1.3 收尾删除：过场 A/B 调试切换按钮（连同 StartTransitionDebug.swift）=====
+        #if DEBUG
+        .overlay(alignment: .bottomLeading) {
+            if isPickingDestination, startTransition == nil {
+                StartTransitionDebugToggle()
+                    .padding(.leading, 16)
+                    .padding(.bottom, max(plannerSheetOcclusion, bottomSafeInset) + 12)
+            }
+        }
+        #endif
+        // ===== 1.3 收尾删除 到此为止 =====
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
@@ -890,10 +939,33 @@ struct ContentView: View {
         withAnimation(motion) { model.backToHome() }
     }
 
-    /// 运动设置里点「开始」：进入算路卡片，算好后进导航。
-    private func confirmSettings() {
+    /// 运动设置里点「开始」：进入算路中并起过场，过场决定何时进导航。
+    private func confirmSettings(touch: CGPoint?) {
         if hasConsent { location.requestAuthorizationIfNeeded() }
         withAnimation(motion) { model.confirmSettings() }
+        guard model.page == .calculating else { return }
+        // ===== 1.3 收尾删除：调试构建用切换按钮选的那套；删除时只留 #else 里那一行 =====
+        #if DEBUG
+        let style = StartTransitionStyle.debugChoice
+        #else
+        let style = StartTransitionStyle.standard
+        #endif
+        // ===== 1.3 收尾删除 到此为止 =====
+        startTransitionTouch = touch
+        startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
+    }
+
+    /// 过场走完（或到 2.5 秒）：进导航，同时撤掉过场；导航面板沿用原来的从底部升起。
+    private func finishStartTransition() {
+        guard let transition = startTransition else { return }
+        if let route = model.selectedRoute { depart(on: route) }
+        withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+    }
+
+    /// 过场里点「取消」：先让过场作废（之后不会再进导航），再回到运动设置；过场由页面变化撤掉。
+    private func cancelStartTransition() {
+        startTransition?.cancel()
+        withAnimation(motion) { model.cancelCalculation() }
     }
 
     /// 显示地图 / 隐藏地图：隐藏时让导航只计时、不导航；切回时恢复路线指引。

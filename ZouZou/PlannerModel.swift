@@ -569,8 +569,9 @@ final class PlannerModel {
     }
 
     /// 算路卡片上点「取消」（或失败后返回）：取消规划，回到运动设置；地点、运动方式、时长都保留。
+    /// 过场里算路已回来（页面已回首页）、还没进导航时同样可取消；导航中不调用这里。
     func cancelCalculation() {
-        guard page == .calculating || page == .failed else { return }
+        guard page == .calculating || page == .failed || (page == .home && plan != nil) else { return }
         cancelPlanning()
         cancelPlanTimeout()
         clearPlan()
