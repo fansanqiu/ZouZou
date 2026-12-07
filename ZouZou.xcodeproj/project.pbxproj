@@ -28,6 +28,8 @@
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
 		10000000000000000000000E /* DestinationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* DestinationPickerView.swift */; };
 		10000000000000000000000D /* NavigationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* NavigationOverlay.swift */; };
+		100000000000000000000056 /* NavigationPanelLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000056 /* NavigationPanelLogic.swift */; };
+		100000000000000000000057 /* NavigationPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000057 /* NavigationPanelTests.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
 		100000000000000000000031 /* MapKitConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000031 /* MapKitConsent.swift */; };
 		100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
@@ -81,6 +83,8 @@
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* DestinationPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerView.swift; sourceTree = "<group>"; };
 		20000000000000000000000F /* NavigationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationOverlay.swift; sourceTree = "<group>"; };
+		200000000000000000000056 /* NavigationPanelLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLogic.swift; sourceTree = "<group>"; };
+		200000000000000000000057 /* NavigationPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelTests.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 		200000000000000000000031 /* MapKitConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitConsent.swift; sourceTree = "<group>"; };
 		200000000000000000000034 /* MapKitRouteServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitRouteServiceTests.swift; sourceTree = "<group>"; };
@@ -146,6 +150,7 @@
 				2000000000000000000A10F1 /* EndCardCopy.swift */,
 				200000000000000000000010 /* DestinationPickerView.swift */,
 				20000000000000000000000F /* NavigationOverlay.swift */,
+				200000000000000000000056 /* NavigationPanelLogic.swift */,
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
@@ -174,6 +179,7 @@
 				2000000000000000000A40F1 /* EndCardTests.swift */,
 				200000000000000000000090 /* UserCenterTests.swift */,
 				200000000000000000000083 /* ProfileStoreTests.swift */,
+				200000000000000000000057 /* NavigationPanelTests.swift */,
 			);
 			path = ZouZouTests;
 			sourceTree = "<group>";
@@ -306,6 +312,7 @@
 				1000000000000000000A10B1 /* EndCardCopy.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
 				10000000000000000000000D /* NavigationOverlay.swift in Sources */,
+				100000000000000000000056 /* NavigationPanelLogic.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
 				100000000000000000000070 /* VoiceAnnouncer.swift in Sources */,
@@ -330,6 +337,7 @@
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
 				100000000000000000000090 /* UserCenterTests.swift in Sources */,
 				100000000000000000000083 /* ProfileStoreTests.swift in Sources */,
+				100000000000000000000057 /* NavigationPanelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

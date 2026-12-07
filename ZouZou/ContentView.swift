@@ -45,6 +45,8 @@ struct ContentView: View {
     @State private var mapHeight: CGFloat = 0
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
+    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 12。
+    @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
     @State private var isFollowingUser = true
@@ -140,6 +142,7 @@ struct ContentView: View {
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeInset = $0 }
         // 首次启动先弹地图服务说明卡；定位授权只由定位按钮触发。
         .task {
             if !hasConsent { showingConsent = true }
@@ -474,7 +477,8 @@ struct ContentView: View {
                     navigation: navigation,
                     finish: finishNavigation,
                     isFollowingUser: $isFollowingUser,
-                    recenterRequest: $recenterRequest
+                    recenterRequest: $recenterRequest,
+                    bottomInset: bottomSafeInset
                 )
                     .onGeometryChange(for: CGFloat.self) {
                         $0.frame(in: .named(Self.mapSpace)).minY
