@@ -402,6 +402,10 @@ struct ContentView: View {
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
+            // 运动设置下拉到设置档以下：返回地图，与左上角返回相同。
+            .onChange(of: sheetDetent) { _, detent in
+                if model.page == .settings, detent == Self.peekDetent || detent == .medium { closeRoutePage() }
+            }
             // 面板本身已经是一层 sheet：说明页、用户中心都必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingInfoFromSheet) {
                 InfoSheet()
@@ -551,6 +555,7 @@ struct ContentView: View {
         return RouteMapView(
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
+            destinationPin: model.destinationPinCoordinate,
             showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
