@@ -685,13 +685,6 @@ struct RoutePlannerTests {
     }
 
     @MainActor
-    @Test func navigationProgressIsClampedShareOfRoute() {
-        #expect(NavigationCard.progress(total: 1_000, remaining: 250) == 0.75)
-        #expect(NavigationCard.progress(total: 1_000, remaining: 1_200) == 0)
-        #expect(NavigationCard.progress(total: nil, remaining: 0) == 0)
-    }
-
-    @MainActor
     @Test func arrivingStopsFurtherPrompts() {
         let (controller, _, startedAt) = makeGuidanceController()
         controller.update(location: Coordinate(latitude: 0, longitude: 0.0099), now: startedAt.addingTimeInterval(300))

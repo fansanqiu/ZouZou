@@ -49,15 +49,17 @@ struct ContentView: View {
     @State private var mapHeight: CGFloat = 0
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
-    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 12。
+    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
     @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
-    @State private var isFollowingUser = true
+    /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
+    @State private var navigationCamera = NavigationCameraMachine()
+    /// 每次在导航地图上松手递增：重新开始数 8 秒。
+    @State private var navigationGestureEnds = 0
     @State private var durationPreEditDetent: PresentationDetent?
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
-    @State private var recenterRequest = 0
     @State private var plannerViewport: PlannerMapViewport?
     @State private var plannerLocation = PlannerLocationRequest()
     @State private var plannerLocationTask: Task<Void, Never>?
@@ -200,10 +202,17 @@ struct ContentView: View {
             await model.search()
         }
         .onChange(of: navigation.isActive) { _, isActive in
-            if isActive { isFollowingUser = true }
+            if isActive { navigationCamera = NavigationCameraMachine() }
             // 导航结束回到显示地图；隐藏地图只存在于导航中。
             if !isActive { navigationMapMode = .showsMap }
             syncHiddenMap()
+        }
+        // 导航地图松手后数 8 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
+        .task(id: navigationGestureEnds) {
+            guard navigationGestureEnds > 0 else { return }
+            try? await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds))
+            guard !Task.isCancelled else { return }
+            navigationCamera.returnToFollowIfIdle(at: .now)
         }
         // 切到隐藏地图：停止路线匹配与转向播报，只继续计时；切回恢复导航。
         .onChange(of: navigationMapMode) { _, _ in
@@ -482,7 +491,8 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive, navigationMapMode != .hidesMap {
-                    NavigationCard(navigation: navigation)
+                    NavigationCard(navigation: navigation, cameraMode: navigationCamera.mode,
+                                   onLocate: { navigationCamera.tapLocate() })
                         .onGeometryChange(for: CGFloat.self) {
                             $0.frame(in: .named(Self.mapSpace)).maxY
                         } action: { navigationCardBottom = $0 }
@@ -495,8 +505,6 @@ struct ContentView: View {
                 NavigationControls(
                     navigation: navigation,
                     finish: finishNavigation,
-                    isFollowingUser: $isFollowingUser,
-                    recenterRequest: $recenterRequest,
                     mapMode: $navigationMapMode,
                     bottomInset: bottomSafeInset
                 )
@@ -555,7 +563,11 @@ struct ContentView: View {
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
-            followsUser: navigation.isActive, recenterRequest: recenterRequest,
+            followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
+            navigationOverviewBox: navigation.route.flatMap {
+                NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
+                                                current: navigation.currentLocation)
+            },
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
             plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
@@ -578,8 +590,25 @@ struct ContentView: View {
             onPlannerLocationApplied: plannerLocationApplied,
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
-            onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
+            onSelectRoute: selectRouteOnMap,
+            onNavigationGesture: navigationGesture
         )
+    }
+
+    /// 导航中手指拖动或缩放地图：离开跟随；松手后开始数 8 秒。
+    private func navigationGesture(_ phase: RouteMapView.NavigationGesture) {
+        switch phase {
+        case .began:
+            navigationCamera.beginGesture()
+        case .ended:
+            navigationCamera.endGesture(at: .now)
+            navigationGestureEnds += 1
+        case .trackingLost:
+            // MapKit 自己停了跟随（没有经过手势）：按一次已松手的手动处理。
+            guard navigationCamera.mode == .following else { return }
+            navigationCamera.beginGesture()
+            navigationGesture(.ended)
+        }
     }
 
     private var recenterButtonState: RecenterButtonState {
