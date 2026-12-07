@@ -189,9 +189,18 @@ struct NavigationControls: View {
     let finish: () -> Void
     @Binding var isFollowingUser: Bool
     @Binding var recenterRequest: Int
+    /// 面板展开：只有展开时才有「换一条」，收起时一个都不出现。
+    @State private var isExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
+
+    private var showsRefresh: Bool {
+        NavigationPanelPolicy.showsRefresh(
+            isExpanded: isExpanded, isTimedTrip: navigation.isTimedTrip,
+            isReturningToStart: navigation.isReturningToStart, state: navigation.state
+        )
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -209,6 +218,11 @@ struct NavigationControls: View {
                 .transition(.scale.combined(with: .opacity))
             }
 
+            VStack(spacing: 12) {
+            if isExpanded {
+                refreshRow
+                    .transition(.opacity)
+            }
             HStack(spacing: 20) {
                 stat("还剩", Formatting.distance(navigation.distanceRemaining))
                     .contentTransition(.numericText(value: navigation.distanceRemaining))
@@ -220,7 +234,17 @@ struct NavigationControls: View {
 
                 Spacer(minLength: 0)
 
+                Button {
+                    isExpanded.toggle()
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "收起面板" : "展开面板")
+
                 HoldToEndButton(action: finish)
+            }
             }
             .padding(.vertical, 14)
             .padding(.horizontal, 16)
@@ -228,6 +252,41 @@ struct NavigationControls: View {
         }
         .padding(.horizontal, 12)
         .animation(motion, value: isFollowingUser)
+    }
+
+    /// 展开后的一行：「换一条」；失败时下面一行小字（不弹 Alert）。
+    @ViewBuilder
+    private var refreshRow: some View {
+        if showsRefresh || navigation.isRefreshingRoute || navigation.refreshMessage != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if showsRefresh || navigation.isRefreshingRoute {
+                    Button {
+                        Task { await navigation.refreshRoute() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if navigation.isRefreshingRoute {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            Text("换一条")
+                        }
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(navigation.isRefreshingRoute)
+                    .accessibilityHint("换一条新路线，起点在 200 米内")
+                }
+                if let message = navigation.refreshMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func stat(_ title: String, _ value: String) -> some View {

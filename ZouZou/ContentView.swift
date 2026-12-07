@@ -156,6 +156,10 @@ struct ContentView: View {
         // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
         .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
+        // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
+        .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
+            navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
+        }
         // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
         .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
         .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
@@ -590,7 +594,8 @@ struct ContentView: View {
                 elapsedSeconds: navigation.elapsedTime(),
                 travelledMeters: travelled,
                 coordinates: route.coordinates,
-                destinationName: context.isLoop ? nil : context.destination.name,
+                // 「换一条」把终点改成了起点：和绕圈一样回到起点，小结不写原来的终点名。
+                destinationName: context.isLoop || navigation.isReturningToStart ? nil : context.destination.name,
                 endedEarly: !arrived,
                 isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
