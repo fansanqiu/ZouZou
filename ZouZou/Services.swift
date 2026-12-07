@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
+    private let manager: CLLocationManager
     private(set) var coordinate: Coordinate?
     private(set) var authorizationStatus: CLAuthorizationStatus
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
@@ -23,7 +23,8 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    override init() {
+    init(manager: CLLocationManager = CLLocationManager()) {
+        self.manager = manager
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         plannerAccess = PlannerLocationAccess(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
@@ -66,6 +67,12 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     func setUpdatesAllowed(_ allowed: Bool) {
         updatesAllowed = allowed
         refreshUpdates()
+    }
+
+    /// 只在用户真正需要位置时（点「开始」）才弹系统授权；首次打开首页不主动索取。
+    func requestAuthorizationIfNeeded() {
+        guard manager.authorizationStatus == .notDetermined else { return }
+        manager.requestWhenInUseAuthorization()
     }
 
     private func refreshUpdates() {
