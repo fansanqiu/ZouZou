@@ -37,6 +37,12 @@
 		100000000000000000000071 /* VoiceVolumeControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000071 /* VoiceVolumeControl.swift */; };
 		100000000000000000000070 /* VoiceAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000070 /* VoiceAnnouncer.swift */; };
 		100000000000000000000047 /* PickerMapGestureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000047 /* PickerMapGestureTests.swift */; };
+		100000000000000000000090 /* UserCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000090 /* UserCenterTests.swift */; };
+		100000000000000000000091 /* UserCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000091 /* UserCenter.swift */; };
+		100000000000000000000092 /* UserCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000092 /* UserCenterView.swift */; };
+		100000000000000000000081 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000081 /* ProfileStore.swift */; };
+		100000000000000000000082 /* ProfileEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000082 /* ProfileEditView.swift */; };
+		100000000000000000000083 /* ProfileStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000083 /* ProfileStoreTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -83,6 +89,12 @@
 		200000000000000000000071 /* VoiceVolumeControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceVolumeControl.swift; sourceTree = "<group>"; };
 		200000000000000000000070 /* VoiceAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncer.swift; sourceTree = "<group>"; };
 		200000000000000000000047 /* PickerMapGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerMapGestureTests.swift; sourceTree = "<group>"; };
+		200000000000000000000090 /* UserCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterTests.swift; sourceTree = "<group>"; };
+		200000000000000000000091 /* UserCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenter.swift; sourceTree = "<group>"; };
+		200000000000000000000092 /* UserCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterView.swift; sourceTree = "<group>"; };
+		200000000000000000000081 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
+		200000000000000000000082 /* ProfileEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditView.swift; sourceTree = "<group>"; };
+		200000000000000000000083 /* ProfileStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStoreTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -136,6 +148,10 @@
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
 				200000000000000000000031 /* MapKitConsent.swift */,
+				200000000000000000000091 /* UserCenter.swift */,
+				200000000000000000000092 /* UserCenterView.swift */,
+				200000000000000000000081 /* ProfileStore.swift */,
+				200000000000000000000082 /* ProfileEditView.swift */,
 				200000000000000000000046 /* PrivacyInfo.xcprivacy */,
 				200000000000000000000009 /* Info.plist */,
 				200000000000000000000060 /* Assets.xcassets */,
@@ -153,6 +169,8 @@
 				2000000000000000000002A0 /* PlannerModelTests.swift */,
 				200000000000000000000072 /* VoiceAnnouncerTests.swift */,
 				2000000000000000000A40F1 /* EndCardTests.swift */,
+				200000000000000000000090 /* UserCenterTests.swift */,
+				200000000000000000000083 /* ProfileStoreTests.swift */,
 			);
 			path = ZouZouTests;
 			sourceTree = "<group>";
@@ -288,6 +306,10 @@
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
 				100000000000000000000070 /* VoiceAnnouncer.swift in Sources */,
+				100000000000000000000091 /* UserCenter.swift in Sources */,
+				100000000000000000000092 /* UserCenterView.swift in Sources */,
+				100000000000000000000081 /* ProfileStore.swift in Sources */,
+				100000000000000000000082 /* ProfileEditView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -302,6 +324,8 @@
 				1000000000000000000002A0 /* PlannerModelTests.swift in Sources */,
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
+				100000000000000000000090 /* UserCenterTests.swift in Sources */,
+				100000000000000000000083 /* ProfileStoreTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
