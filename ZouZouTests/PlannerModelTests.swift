@@ -537,6 +537,47 @@ struct PlannerModelTests {
         #expect(!model.isPinMoving)
     }
 
+    // MARK: - 运动设置页的终点针
+
+    @Test func settingsPageMarksDestinationWithPin() {
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(origin), isMapServiceAllowed: true)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.choose(destination)
+
+        #expect(model.page == .settings)
+        #expect(model.destinationPinCoordinate == destination.coordinate)
+    }
+
+    @Test func destinationPinLeavesWithSettingsPage() {
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(origin), isMapServiceAllowed: true)
+        model.choose(destination)
+
+        model.backToHome()
+        #expect(model.page == .home)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.choose(destination)
+        model.confirmSettings()
+        #expect(model.page == .calculating)
+        #expect(model.destinationPinCoordinate == nil)
+    }
+
+    @Test func destinationPinWaitsForLoopOrigin() {
+        // 最近使用里的绕圈记录在位置到达前没有可信坐标：不放针，与终点圆点一致。
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(nil), isMapServiceAllowed: true)
+        let loop = Place.loopRecord(at: destination.coordinate)
+        model.choose(loop)
+        #expect(model.page == .settings)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.locationState = .precise(origin)
+        #expect(model.destinationPinCoordinate == origin)
+    }
+
     @Test func navigationLogLinesAreReplayable() {
         #expect(NavigationLog.routeLines([
             Coordinate(latitude: 31.2, longitude: 121.4),

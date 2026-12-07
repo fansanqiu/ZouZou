@@ -196,6 +196,12 @@ final class PlannerModel {
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
 
+    /// 运动设置页地图上终点那枚针：只在设置页显示；绕圈记录还在等位置时没有可信坐标，不放针。
+    var destinationPinCoordinate: Coordinate? {
+        guard page == .settings, !isAwaitingOrigin else { return nil }
+        return selectedPlace?.coordinate
+    }
+
     /// 列表项是否算绕圈：离起点不到绕圈半径（200 米）。
     func isLoopCandidate(_ place: Place) -> Bool {
         guard let origin else { return false }
