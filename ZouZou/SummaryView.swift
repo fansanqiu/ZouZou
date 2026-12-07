@@ -453,6 +453,8 @@ struct RouteThumbnail: View {
     var lineWidth: CGFloat = 3.5
     /// 颜色显式传入：ImageRenderer 里环境主色拿不到，`Color.accentColor` 会画成系统蓝。
     var lineColor: Color = .accentColor
+    /// 起终点标记固定 14pt，历史列表里的小缩略图放不下，关掉只画折线。
+    var showsMarkers = true
 
     var body: some View {
         Canvas { context, size in
@@ -473,6 +475,7 @@ struct RouteThumbnail: View {
             var path = Path()
             path.addLines(points)
             context.stroke(path, with: .color(lineColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            guard showsMarkers else { return }
             // 起终点标记：半径 7。起点空心（白底、主色描边 3.5），终点实心（主色、白描边 2.5）。
             // 绕圈时起终点是一点，只画起点样式。
             func marker(_ point: CGPoint, fill: Color, stroke: Color, strokeWidth: CGFloat) {

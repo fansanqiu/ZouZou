@@ -896,6 +896,10 @@ struct ContentView: View {
                 startedAt: navigation.startedAt ?? .now
             )
             endCard = makeEndCard(summary: summary, context: context)
+            // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
+            if let record = HistoryRecord(summary: summary) {
+                Task.detached(priority: .utility) { try? HistoryStore().append(record) }
+            }
         }
         navigation.stop()
     }
