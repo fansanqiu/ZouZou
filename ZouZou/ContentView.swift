@@ -19,6 +19,8 @@ struct ContentView: View {
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
+    /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
+    @State private var pickerFocusRequest = 0
     @State private var isWideLayout = false
     @AppStorage(MapKitConsent.key) private var hasConsent = false
     @State private var showingConsent = false
@@ -49,15 +51,17 @@ struct ContentView: View {
     @State private var mapHeight: CGFloat = 0
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
-    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 12。
+    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
     @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
     @State private var navigationControlsTop: CGFloat = 0
-    @State private var isFollowingUser = true
+    /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
+    @State private var navigationCamera = NavigationCameraMachine()
+    /// 每次在导航地图上松手递增：重新开始数 8 秒。
+    @State private var navigationGestureEnds = 0
     @State private var durationPreEditDetent: PresentationDetent?
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
-    @State private var recenterRequest = 0
     @State private var plannerViewport: PlannerMapViewport?
     @State private var plannerLocation = PlannerLocationRequest()
     @State private var plannerLocationTask: Task<Void, Never>?
@@ -205,10 +209,17 @@ struct ContentView: View {
             await model.search()
         }
         .onChange(of: navigation.isActive) { _, isActive in
-            if isActive { isFollowingUser = true }
+            if isActive { navigationCamera = NavigationCameraMachine() }
             // 导航结束回到显示地图；隐藏地图只存在于导航中。
             if !isActive { navigationMapMode = .showsMap }
             syncHiddenMap()
+        }
+        // 导航地图松手后数 8 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
+        .task(id: navigationGestureEnds) {
+            guard navigationGestureEnds > 0 else { return }
+            try? await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds))
+            guard !Task.isCancelled else { return }
+            navigationCamera.returnToFollowIfIdle(at: .now)
         }
         // 切到隐藏地图：停止路线匹配与转向播报，只继续计时；切回恢复导航。
         .onChange(of: navigationMapMode) { _, _ in
@@ -339,10 +350,12 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
                 showAccount: showUserCenter,
+                closeSearch: closeSearch,
                 recenterButton: showsRecenterButton ? plannerLocationButton : nil
             )
             .toolbar(.hidden, for: .navigationBar)
@@ -393,10 +406,34 @@ struct ContentView: View {
         }
     }
 
+    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回到中等高度。
+    private func closeSearch() {
+        isDestinationFocused = false
+        model.exitSearch()
+        if sheetDetent == .large { sheetDetent = .medium }
+    }
+
+    /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
+    /// 代码里直接改 `sheetDetent`（如选中地点后回到中等高度）不经过这里，不会误退出。
+    private var plannerDetentSelection: Binding<PresentationDetent> {
+        Binding(
+            get: { sheetDetent },
+            set: { detent in
+                let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent != .large
+                    && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: model.destinationQuery)
+                sheetDetent = detent
+                if pulledDownFromSearch {
+                    isDestinationFocused = false
+                    model.exitSearch()
+                }
+            }
+        )
+    }
+
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-            .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
+            .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             .presentationBackground(Color.panelBackground)
             .presentationDragIndicator(.visible)
@@ -438,10 +475,12 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
-                showAccount: showUserCenter
+                showAccount: showUserCenter,
+                closeSearch: closeSearch
             )
         }
         .frame(height: 360)
@@ -492,7 +531,8 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive, navigationMapMode != .hidesMap {
-                    NavigationCard(navigation: navigation)
+                    NavigationCard(navigation: navigation, cameraMode: navigationCamera.mode,
+                                   onLocate: { navigationCamera.tapLocate() })
                         .onGeometryChange(for: CGFloat.self) {
                             $0.frame(in: .named(Self.mapSpace)).maxY
                         } action: { navigationCardBottom = $0 }
@@ -505,8 +545,6 @@ struct ContentView: View {
                 NavigationControls(
                     navigation: navigation,
                     finish: finishNavigation,
-                    isFollowingUser: $isFollowingUser,
-                    recenterRequest: $recenterRequest,
                     mapMode: $navigationMapMode,
                     bottomInset: bottomSafeInset
                 )
@@ -558,7 +596,12 @@ struct ContentView: View {
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
-            followsUser: navigation.isActive, recenterRequest: recenterRequest,
+            pickerFocusRequest: pickerFocusRequest,
+            followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
+            navigationOverviewBox: navigation.route.flatMap {
+                NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
+                                                current: navigation.currentLocation)
+            },
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
             plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
@@ -587,8 +630,25 @@ struct ContentView: View {
             },
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
-            onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
+            onSelectRoute: selectRouteOnMap,
+            onNavigationGesture: navigationGesture
         )
+    }
+
+    /// 导航中手指拖动或缩放地图：离开跟随；松手后开始数 8 秒。
+    private func navigationGesture(_ phase: RouteMapView.NavigationGesture) {
+        switch phase {
+        case .began:
+            navigationCamera.beginGesture()
+        case .ended:
+            navigationCamera.endGesture(at: .now)
+            navigationGestureEnds += 1
+        case .trackingLost:
+            // MapKit 自己停了跟随（没有经过手势）：按一次已松手的手动处理。
+            guard navigationCamera.mode == .following else { return }
+            navigationCamera.beginGesture()
+            navigationGesture(.ended)
+        }
     }
 
     private var recenterButtonState: RecenterButtonState {
@@ -804,6 +864,19 @@ struct ContentView: View {
         choose(place)
     }
 
+    /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
+    private func focusSearchResult(_ place: Place) {
+        guard hasConsent, model.page == .home else { return }
+        isDestinationFocused = false
+        if sheetDetent == .large { sheetDetent = .medium }
+        // 正在「回到原位」的那次请求让位给用户刚选的地点。
+        cancelPlannerLocation()
+        didClaimInitialCamera = true
+        centerTarget = place.coordinate
+        pickerFocusRequest += 1
+        withAnimation(motion) { model.focus(place) }
+    }
+
     private func choose(_ place: Place) {
         isDestinationFocused = false
         // 搜索时升到了全高：收起键盘后回到中等高度，露出地图上的终点；其余高度保持不变。
@@ -858,6 +931,10 @@ struct ContentView: View {
                 startedAt: navigation.startedAt ?? .now
             )
             endCard = makeEndCard(summary: summary, context: context)
+            // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
+            if let record = HistoryRecord(summary: summary) {
+                Task.detached(priority: .utility) { try? HistoryStore().append(record) }
+            }
         }
         navigation.stop()
     }

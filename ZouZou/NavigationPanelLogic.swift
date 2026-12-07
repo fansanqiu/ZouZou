@@ -147,3 +147,133 @@ struct HoldToEndMachine: Equatable, Sendable {
         phase = .idle
     }
 }
+
+/// 导航地图镜头：跟随（大比例尺跟着人走）、总览（剩余路线全段）、手动（用户拖过或缩放过）。
+/// 定位按钮在跟随与总览之间切换；手动后停手 8 秒自动回到跟随。
+struct NavigationCameraMachine: Equatable, Sendable {
+    enum Mode: Equatable, Sendable {
+        case following
+        case overview
+        case manual
+
+        /// 按钮图标显示「点了会去哪」：跟随时是路线总览，其余时候是定位箭头。
+        var locateSymbol: String {
+            self == .following ? "point.topleft.down.to.point.bottomright.curvepath" : "location.fill"
+        }
+
+        /// 旁白读按钮要做的事。
+        var locateLabel: String {
+            self == .following ? "全路段总览" : "回到跟随"
+        }
+    }
+
+    /// 停手多久回到跟随。
+    static let idleSeconds: TimeInterval = 8
+
+    private(set) var mode: Mode = .following
+    /// 手动模式下最后一次松手的时刻；手指还在地图上时为 nil。
+    private var lastGestureEnd: Date?
+
+    /// 跟随 → 总览；总览或手动 → 跟随。
+    mutating func tapLocate() {
+        mode = mode == .following ? .overview : .following
+        lastGestureEnd = nil
+    }
+
+    /// 手指落在地图上拖动或缩放：离开跟随 / 总览，暂停计时。
+    mutating func beginGesture() {
+        mode = .manual
+        lastGestureEnd = nil
+    }
+
+    /// 松手：从这一刻起重新数 8 秒。
+    mutating func endGesture(at date: Date) {
+        guard mode == .manual else { return }
+        lastGestureEnd = date
+    }
+
+    /// 手动且停手满 8 秒时回到跟随，返回是否切换了。
+    @discardableResult
+    mutating func returnToFollowIfIdle(at date: Date) -> Bool {
+        guard mode == .manual, let lastGestureEnd,
+              date.timeIntervalSince(lastGestureEnd) >= Self.idleSeconds else { return false }
+        mode = .following
+        self.lastGestureEnd = nil
+        return true
+    }
+}
+
+/// 总览取景：剩余路线（当前位置 + 还没走过的路线点）的包围盒，四周让出转向卡与底部面板。
+enum NavigationOverview {
+    struct Box: Equatable, Sendable {
+        let minLatitude: Double
+        let maxLatitude: Double
+        let minLongitude: Double
+        let maxLongitude: Double
+    }
+
+    struct Padding: Equatable, Sendable {
+        let top: Double
+        let leading: Double
+        let bottom: Double
+        let trailing: Double
+    }
+
+    /// 被遮住区域之外再留的边距。
+    static let margin: Double = 30
+    static let sideMargin: Double = 32
+
+    /// `passedShapeIndex` 是已走到的路线点下标；越界时按最后一点算。
+    static func remainingBox(route: [Coordinate], passedShapeIndex: Int, current: Coordinate?) -> Box? {
+        guard !route.isEmpty else { return nil }
+        let start = min(max(0, passedShapeIndex), route.count - 1)
+        let points = Array(route[start...]) + [current].compactMap { $0 }
+        return Box(
+            minLatitude: points.map(\.latitude).min()!,
+            maxLatitude: points.map(\.latitude).max()!,
+            minLongitude: points.map(\.longitude).min()!,
+            maxLongitude: points.map(\.longitude).max()!
+        )
+    }
+
+    static func padding(obscuredTop: Double, obscuredBottom: Double) -> Padding {
+        Padding(top: obscuredTop + margin, leading: sideMargin,
+                bottom: obscuredBottom + margin, trailing: sideMargin)
+    }
+}
+
+/// 转向卡的两段文字：上段是转向动作，下段是路名。都从既有导航步骤的中文指令里取。
+struct NavigationTurnText: Equatable, Sendable {
+    let action: String
+    let road: String?
+
+    init(action: String, road: String?) {
+        self.action = action
+        self.road = road
+    }
+
+    /// 「右转进入福州路」→ 右转 / 福州路；取最后一个「进入」或「转入」。拆不出路名时整句留在上段。
+    init(instruction: String) {
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let marks = ["进入", "转入"].compactMap { text.range(of: $0, options: .backwards) }
+        guard let mark = marks.max(by: { $0.lowerBound < $1.lowerBound }) else {
+            self.init(action: text, road: nil)
+            return
+        }
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let action = text[..<mark.lowerBound].trimmingCharacters(in: trim)
+        let road = text[mark.upperBound...].trimmingCharacters(in: trim)
+        guard !action.isEmpty, !road.isEmpty else {
+            self.init(action: text, road: nil)
+            return
+        }
+        self.init(action: action, road: road)
+    }
+
+    /// 左右转用 arrow.turn.up.right / left，其余直行 arrow.turn.up。
+    static func symbol(for instruction: String) -> String {
+        if instruction.contains("右") { return "arrow.turn.up.right" }
+        if instruction.contains("左") { return "arrow.turn.up.left" }
+        return "arrow.turn.up"
+    }
+}

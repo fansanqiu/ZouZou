@@ -2,13 +2,32 @@ import Foundation
 import Testing
 @testable import ZouZou
 
-/// 用户中心：三行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
+/// 用户中心：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
 @MainActor
 struct UserCenterTests {
     // MARK: - 行
 
-    @Test func rowsAreTermsPrivacyAboutInOrder() {
-        #expect(UserCenterRow.allCases.map(\.title) == ["用户条款", "隐私政策", "关于"])
+    @Test func rowsAreHistoryTermsPrivacyAboutInOrder() {
+        #expect(UserCenterRow.allCases.map(\.title) == ["历史", "用户条款", "隐私政策", "关于"])
+    }
+
+    // MARK: - 关闭
+
+    /// 四行都以 sheet 打开各自的页面；关于不再 push。
+    @Test func everyRowOpensItsOwnSheetPage() {
+        #expect(UserCenterRow.allCases.map(\.page) == [.history, .terms, .privacy, .about])
+        #expect(SecondaryPage(LegalPage.terms) == .terms)
+        #expect(SecondaryPage(LegalPage.privacy) == .privacy)
+    }
+
+    /// 右上角唯一的关闭按钮：读屏念「关闭」加页名，不只念「关闭」。
+    @Test func closeButtonsHaveReadableLabels() {
+        #expect(SecondaryPage.userCenter.closeLabel == "关闭用户中心")
+        #expect(SecondaryPage.terms.closeLabel == "关闭用户条款")
+        #expect(SecondaryPage.privacy.closeLabel == "关闭隐私政策")
+        #expect(SecondaryPage.about.closeLabel == "关闭关于页")
+        #expect(SecondaryPage.search.closeLabel == "关闭搜索")
+        #expect(SecondaryPage.history.closeLabel == "关闭历史")
     }
 
     // MARK: - 网址

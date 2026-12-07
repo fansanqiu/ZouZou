@@ -1,20 +1,61 @@
 import Foundation
 import Observation
 
-/// 用户中心的三行：顺序固定，测试里锁死。
+/// 用户中心的四行：顺序固定，测试里锁死。
 enum UserCenterRow: CaseIterable, Identifiable {
+    case history
     case terms
     case privacy
     case about
 
     var id: Self { self }
 
-    /// 行标题：「用户条款」「隐私政策」「关于」。
+    /// 行标题：「历史」「用户条款」「隐私政策」「关于」。
     var title: String {
         switch self {
+        case .history: "历史"
         case .terms: "用户条款"
         case .privacy: "隐私政策"
         case .about: "关于"
+        }
+    }
+
+    /// 点这一行以 sheet 打开的页面。
+    var page: SecondaryPage {
+        switch self {
+        case .history: .history
+        case .terms: .terms
+        case .privacy: .privacy
+        case .about: .about
+        }
+    }
+}
+
+/// 二、三级页：一律下拉关闭，右上角只有一个关闭按钮，没有返回。
+enum SecondaryPage {
+    case userCenter
+    case terms
+    case privacy
+    case about
+    case search
+    case history
+
+    init(_ legal: LegalPage) {
+        switch legal {
+        case .terms: self = .terms
+        case .privacy: self = .privacy
+        }
+    }
+
+    /// 关闭按钮的读屏标签：「关闭」加页名。
+    var closeLabel: String {
+        switch self {
+        case .userCenter: "关闭用户中心"
+        case .terms: "关闭用户条款"
+        case .privacy: "关闭隐私政策"
+        case .about: "关闭关于页"
+        case .search: "关闭搜索"
+        case .history: "关闭历史"
         }
     }
 }

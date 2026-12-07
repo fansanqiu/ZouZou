@@ -382,7 +382,8 @@ enum EndCardFormatting {
         return String(format: "%.1f \(EndCardCopy.speedSpokenUnit)", kilometersPerHour)
     }
 
-    private static func kilometersPerHour(seconds: TimeInterval, meters: Double) -> Double? {
+    /// 平均速度（公里/时）；距离不到 50 米时算不出。历史记录也按这条规则存。
+    static func kilometersPerHour(seconds: TimeInterval, meters: Double) -> Double? {
         guard meters >= 50, seconds >= 1 else { return nil }
         return meters * 3.6 / seconds
     }
