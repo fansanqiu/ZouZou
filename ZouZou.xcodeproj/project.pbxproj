@@ -36,6 +36,7 @@
 		100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000072 /* VoiceAnnouncerTests.swift */; };
 		100000000000000000000071 /* VoiceVolumeControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000071 /* VoiceVolumeControl.swift */; };
 		100000000000000000000070 /* VoiceAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000070 /* VoiceAnnouncer.swift */; };
+		100000000000000000000047 /* PickerMapGestureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000047 /* PickerMapGestureTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -81,6 +82,7 @@
 		200000000000000000000072 /* VoiceAnnouncerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncerTests.swift; sourceTree = "<group>"; };
 		200000000000000000000071 /* VoiceVolumeControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceVolumeControl.swift; sourceTree = "<group>"; };
 		200000000000000000000070 /* VoiceAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncer.swift; sourceTree = "<group>"; };
+		200000000000000000000047 /* PickerMapGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerMapGestureTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -146,6 +148,7 @@
 			children = (
 				200000000000000000000034 /* MapKitRouteServiceTests.swift */,
 				200000000000000000000035 /* PlannerMapViewportTests.swift */,
+				200000000000000000000047 /* PickerMapGestureTests.swift */,
 				200000000000000000000008 /* RoutePlannerTests.swift */,
 				2000000000000000000002A0 /* PlannerModelTests.swift */,
 				200000000000000000000072 /* VoiceAnnouncerTests.swift */,
@@ -294,6 +297,7 @@
 			files = (
 				100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */,
 				100000000000000000000035 /* PlannerMapViewportTests.swift in Sources */,
+				100000000000000000000047 /* PickerMapGestureTests.swift in Sources */,
 				100000000000000000000008 /* RoutePlannerTests.swift in Sources */,
 				1000000000000000000002A0 /* PlannerModelTests.swift in Sources */,
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,

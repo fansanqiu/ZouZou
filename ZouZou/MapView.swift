@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 /// The map and its hardware safe area define fixed controls; sheet occlusion only clips the visible viewport.
 struct PlannerMapViewport: Equatable {
@@ -136,6 +137,217 @@ enum PlannerMapCamera {
         guard x.isFinite, y.isFinite, (0...world.height).contains(y) else { return nil }
         return MKMapPoint(x: x < 0 ? x + world.width : x, y: y).coordinate
     }
+
+    /// Outer sanity range for the picker's own zoom, in meters. The real limits are MapKit's own (about 50 m in,
+    /// and a maximum that depends on the view size): `writePinnedCamera` learns them from the first write MapKit
+    /// clamps, so the picker keeps the existing zoom range instead of inventing a smaller one.
+    static let pickerDistanceRange: ClosedRange<Double> = 50...1_000_000_000
+
+    /// One-finger zoom (double tap, then drag): the camera distance doubles or halves per this many points.
+    static let zoomDragPointsPerDoubling: Double = 120
+
+    static func clampedPickerDistance(_ distance: Double) -> Double {
+        min(pickerDistanceRange.upperBound, max(pickerDistanceRange.lowerBound, distance))
+    }
+
+    /// `scale` is the pinch scale since the gesture began: above 1 (fingers apart) brings the camera closer.
+    /// An unusable scale leaves the distance where it is.
+    static func pinchDistance(base: Double, scale: Double) -> Double {
+        guard base.isFinite, base > 0 else { return base }
+        guard scale.isFinite, scale > 0 else { return clampedPickerDistance(base) }
+        return clampedPickerDistance(base / scale)
+    }
+
+    /// `dragUp` is how far the finger moved up the screen, in points: up zooms in, down zooms out.
+    static func dragDistance(base: Double, dragUp: Double) -> Double {
+        guard base.isFinite, base > 0 else { return base }
+        guard dragUp.isFinite else { return clampedPickerDistance(base) }
+        return clampedPickerDistance(base * pow(2, -dragUp / zoomDragPointsPerDoubling))
+    }
+
+    /// Rotation under this angle turns nothing; past it the map follows from the dead-zone edge, not from zero.
+    static let rotationDeadZone: Double = 8 * .pi / 180
+
+    /// `rotation` is the gesture's cumulative angle in radians. 7.9 degrees gives 0, 9 degrees gives 1 degree.
+    static func rotationBeyondDeadZone(_ rotation: Double) -> Double {
+        guard rotation.isFinite else { return 0 }
+        let excess = abs(rotation) - rotationDeadZone
+        return excess > 0 ? (rotation < 0 ? -excess : excess) : 0
+    }
+
+    /// `rotation` is the rotation gesture's angle in radians, clockwise positive. The map content turns with
+    /// the fingers, so the camera heading turns the other way. Result is in [0, 360).
+    static func rotatedHeading(base: Double, rotation: Double) -> Double {
+        guard base.isFinite, rotation.isFinite else { return base }
+        let degrees = (base - rotation * 180 / .pi).truncatingRemainder(dividingBy: 360)
+        return degrees < 0 ? degrees + 360 : degrees
+    }
+
+    /// The picker heading for a rotation gesture: the dead zone, then the turn. `base` is the heading when the
+    /// baseline was taken and `applied` the beyond-dead-zone angle (radians) already turned into it.
+    static func pickerHeading(base: Double, rotation: Double, applied: Double = 0) -> Double {
+        rotatedHeading(base: base, rotation: rotationBeyondDeadZone(rotation) - applied)
+    }
+
+    /// The camera center that puts `pin` under a screen point. The picker camera is flat, so screen to map is a
+    /// similarity: a screen offset from the camera center (points, y down) is turned by the heading and scaled
+    /// to map points. MapKit keeps meters per screen point fixed for a given distance, so map points per screen
+    /// point grow with `MKMapPointsPerMeterAtLatitude` at the center. The center's latitude is the answer being
+    /// solved for, so this repeats the arithmetic on plain numbers until the latitude stops changing (a few
+    /// rounds). It touches no camera or map: the caller writes the camera once with the result.
+    /// `mapPointsPerPoint` was measured at `referenceLatitude`; `distanceRatio` is new distance over measured distance.
+    static func pinnedCenter(pin: CLLocationCoordinate2D, offset: CGPoint, heading: Double,
+                             mapPointsPerPoint: Double, referenceLatitude: Double,
+                             distanceRatio: Double) -> CLLocationCoordinate2D? {
+        guard mapPointsPerPoint.isFinite, mapPointsPerPoint > 0, distanceRatio.isFinite, distanceRatio > 0,
+              heading.isFinite, offset.x.isFinite, offset.y.isFinite else { return nil }
+        let world = MKMapRect.world
+        let target = MKMapPoint(pin)
+        let h = heading * .pi / 180
+        let east = Double(offset.x) * cos(h) - Double(offset.y) * sin(h)
+        let south = Double(offset.x) * sin(h) + Double(offset.y) * cos(h)
+        let reference = MKMapPointsPerMeterAtLatitude(referenceLatitude)
+        var latitude = pin.latitude
+        var center = target
+        for _ in 0..<12 {
+            let scale = mapPointsPerPoint * distanceRatio * MKMapPointsPerMeterAtLatitude(latitude) / reference
+            var x = (target.x - east * scale).truncatingRemainder(dividingBy: world.width)
+            if x < 0 { x += world.width }
+            center = MKMapPoint(x: x, y: target.y - south * scale)
+            guard (0...world.height).contains(center.y) else { return nil }
+            let next = center.coordinate.latitude
+            if abs(next - latitude) < 1e-11 { break }
+            latitude = next
+        }
+        return center.coordinate
+    }
+
+    /// Reads the map's current screen geometry and returns the camera that has `distance` and `heading`
+    /// (current ones when nil) and `pin` under `point`. Nothing is written: the caller sets it once.
+    @MainActor
+    static func pinnedCamera(on map: MKMapView, pin: CLLocationCoordinate2D, at point: CGPoint,
+                             distance: Double?, heading: Double?) -> MKMapCamera? {
+        let camera = map.camera
+        guard camera.pitch < 0.5, camera.centerCoordinateDistance > 0 else { return nil }
+        let middle = map.convert(camera.centerCoordinate, toPointTo: map)
+        let side = map.convert(CGPoint(x: middle.x + 100, y: middle.y), toCoordinateFrom: map)
+        guard CLLocationCoordinate2DIsValid(side) else { return nil }
+        let perPoint = hypot(MKMapPoint(side).x - MKMapPoint(camera.centerCoordinate).x,
+                             MKMapPoint(side).y - MKMapPoint(camera.centerCoordinate).y) / 100
+        let newHeading = heading ?? camera.heading
+        let newDistance = distance ?? camera.centerCoordinateDistance
+        guard let center = pinnedCenter(pin: pin, offset: CGPoint(x: point.x - middle.x, y: point.y - middle.y),
+                                        heading: newHeading, mapPointsPerPoint: perPoint,
+                                        referenceLatitude: camera.centerCoordinate.latitude,
+                                        distanceRatio: newDistance / camera.centerCoordinateDistance)
+        else { return nil }
+        let result = camera.copy() as! MKMapCamera
+        result.centerCoordinate = center
+        result.centerCoordinateDistance = newDistance
+        result.heading = newHeading
+        return result
+    }
+
+    /// Writes the camera that has `pin` under `point`, once. If MapKit clamped the distance to its own limit the
+    /// pin would have drifted, so the limit is remembered in `limits` and the same frame is solved again at the
+    /// distance MapKit actually kept (still before anything is drawn). Later frames are clamped up front.
+    @MainActor
+    @discardableResult
+    static func writePinnedCamera(on map: MKMapView, pin: CLLocationCoordinate2D, at point: CGPoint,
+                                  distance: Double?, heading: Double?, limits: inout ClosedRange<Double>) -> Bool {
+        let wanted = distance.map { min(limits.upperBound, max(limits.lowerBound, $0)) }
+        guard let camera = pinnedCamera(on: map, pin: pin, at: point, distance: wanted, heading: heading) else { return false }
+        map.setCamera(camera, animated: false)
+        guard let wanted else { return true }
+        let actual = map.camera.centerCoordinateDistance
+        guard actual.isFinite, actual > 0, abs(actual - wanted) > max(0.5, wanted * 1e-4) else { return true }
+        if actual < wanted {
+            limits = min(limits.lowerBound, actual)...actual
+        } else {
+            limits = actual...max(limits.upperBound, actual)
+        }
+        guard let fixed = pinnedCamera(on: map, pin: pin, at: point, distance: nil, heading: nil) else { return false }
+        map.setCamera(fixed, animated: false)
+        return true
+    }
+
+    /// Release glide after a pinch or rotation: at most this long, slowing to a stop.
+    static let glideDuration: TimeInterval = 0.4
+
+    /// Rates (zoom: change of ln(scale) per second, rotation: radians per second) below these stop at once.
+    static let glideMinZoomRate = 0.25
+    static let glideMinRotationRate = 0.15
+    static let glideMaxZoomRate = 4.0
+    static let glideMaxRotationRate = 6.0
+
+    /// The glide to run after a release, or nil when both rates are too slow to see.
+    static func glide(zoomRate: Double, rotationRate: Double) -> (zoomRate: Double, rotationRate: Double)? {
+        let zoom = zoomRate.isFinite && abs(zoomRate) >= glideMinZoomRate
+            ? max(-glideMaxZoomRate, min(glideMaxZoomRate, zoomRate)) : 0
+        let rotation = rotationRate.isFinite && abs(rotationRate) >= glideMinRotationRate
+            ? max(-glideMaxRotationRate, min(glideMaxRotationRate, rotationRate)) : 0
+        return zoom == 0 && rotation == 0 ? nil : (zoom, rotation)
+    }
+
+    /// How far a glide that starts at `rate` and slows linearly to zero has gone at `progress` (0...1 of `glideDuration`).
+    static func glideTravel(rate: Double, progress: Double) -> Double {
+        let u = min(1, max(0, progress))
+        return rate * glideDuration * (u - u * u / 2)
+    }
+
+    /// 0...1 easing: `easeOut` is the double-tap zoom out, `easeInOut` the compass turn.
+    static func easeOut(_ t: Double) -> Double { 1 - pow(1 - min(1, max(0, t)), 3) }
+    static func easeInOut(_ t: Double) -> Double {
+        let t = min(1, max(0, t))
+        return t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+    }
+
+    /// The signed turn that takes `heading` (degrees) to north by the short way.
+    static func turnToNorth(from heading: Double) -> Double {
+        let h = heading.isFinite ? heading.truncatingRemainder(dividingBy: 360) : 0
+        let positive = h < 0 ? h + 360 : h
+        return positive > 180 ? 360 - positive : -positive
+    }
+
+    /// How long the picker waits after the last camera write before it reads the place under the pin, so a
+    /// flick's glide produces one address lookup, not one per frame or one at the finger lift.
+    static let pickerIdleDelay: TimeInterval = 0.3
+
+    /// Release inertia after a one-finger pan, at UIScrollView's normal deceleration rate (0.998 per ms).
+    /// `velocity` is in points per second; nil once it is too slow to see.
+    static func inertia(velocity: CGPoint, dt: Double) -> (velocity: CGPoint, offset: CGPoint)? {
+        guard dt > 0, dt.isFinite, velocity.x.isFinite, velocity.y.isFinite else { return nil }
+        let rate = -1000 * log(0.998)
+        let factor = exp(-rate * dt)
+        let travel = (1 - factor) / rate
+        let next = CGPoint(x: velocity.x * factor, y: velocity.y * factor)
+        guard hypot(next.x, next.y) >= 30 else { return nil }
+        return (next, CGPoint(x: velocity.x * travel, y: velocity.y * travel))
+    }
+}
+
+/// Which input moves the picker camera. It is recomputed on every recognizer event, so when one finger of a
+/// pinch lifts the zoom stops at once and the remaining finger becomes a pan from where the map is now.
+enum PickerGestureMode: Equatable {
+    case idle
+    case pan
+    case twoFinger
+    case zoomDrag
+
+    /// `panTouches` counts the fingers on the pan recognizer. Two fingers that have not yet become a pinch or
+    /// rotation move nothing, so the coordinate under the pin never shifts with their midpoint.
+    static func resolve(zoomDragActive: Bool, pinchOrRotationActive: Bool, panActive: Bool, panTouches: Int) -> PickerGestureMode {
+        if zoomDragActive { return .zoomDrag }
+        if pinchOrRotationActive { return .twoFinger }
+        if panActive, panTouches == 1 { return .pan }
+        return .idle
+    }
+
+    /// A pan re-grabs the coordinate under the finger whenever it starts or resumes (after a pinch loses a
+    /// finger, or a double-tap drag ends), so the map never jumps to where the old gesture's anchor was.
+    static func regrabsPan(from previous: PickerGestureMode, to next: PickerGestureMode) -> Bool {
+        next == .pan && previous != .pan
+    }
 }
 
 /// The conditions that may change a preview camera. Live sheet occlusion is only padding, not a fit trigger.
@@ -158,6 +370,8 @@ struct RouteMapView: UIViewRepresentable {
     let destination: Coordinate?
     let showsUserLocation: Bool
     let showsCenterPin: Bool
+    /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
+    let centerPinAccessibilityName: String?
     let centerTarget: Coordinate?
     let followsUser: Bool
     let recenterRequest: Int
@@ -235,7 +449,7 @@ struct RouteMapView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private var input: RouteMapView?
-        private var pin = UIImageView(image: Theme.centerPinImage)
+        private var pin = PickerPinView(image: Theme.centerPinImage)
         private let shadow = UIView()
         private let feedback = UIImpactFeedbackGenerator(style: .light)
         private var plannerViewport: PlannerMapViewport?
@@ -277,11 +491,46 @@ struct RouteMapView: UIViewRepresentable {
         private var needsInitialCamera = true
         private var needsPickerCenter = false
 
+        // The picker drives its own camera while the pin is shown: MapKit's pinch, rotate and scroll are off,
+        // so one writer keeps the pin's coordinate under the pin.
+        private var pickerPan: UIPanGestureRecognizer?
+        private var pickerPinch: UIPinchGestureRecognizer?
+        private var pickerRotation: UIRotationGestureRecognizer?
+        private var pickerZoomDrag: UILongPressGestureRecognizer?
+        private var pickerTwoFingerTap: PickerTwoFingerTapRecognizer?
+        private var compassTapGesture: UITapGestureRecognizer?
+        private var pickerGesturesEnabled = false
+        private var savedMapGestureOptions = (zoom: true, scroll: true, rotate: true)
+        private var pickerSessionActive = false
+        private var pickerMode = PickerGestureMode.idle
+        /// The coordinate held under the finger while panning, and where that finger is.
+        private var pickerGrab: (point: CGPoint, coordinate: CLLocationCoordinate2D)?
+        /// The coordinate that stays under the pin during a zoom or rotation.
+        private var pickerPin: CLLocationCoordinate2D?
+        private var pickerBaseDistance = 0.0
+        private var pickerBaseHeading = 0.0
+        private var pickerPinchReference: CGFloat = 1
+        private var pickerRotationReference = 0.0
+        private var pickerTwoFingerKey: (pinch: Bool, rotation: Bool)?
+        private var pickerZoomDragStartY: CGFloat = 0
+        /// Release-speed tracking for the pinch/rotation glide: raw recognizer values and when they were sampled.
+        private var pickerTwoFingerSample: (time: CFTimeInterval, scale: Double, angle: Double, pinch: Bool, rotation: Bool)?
+        private var pickerTwoFingerRates: (zoom: Double, rotation: Double)?
+        private var pickerLink: CADisplayLink?
+        private var pickerLinkTime: CFTimeInterval = 0
+        private var pickerStep: ((TimeInterval) -> Bool)?
+
         func install(on map: LayoutMap) {
             installedMap = map
             pin.isUserInteractionEnabled = false
             pin.isAccessibilityElement = true
-            pin.accessibilityLabel = "地图大头针，拖动地图调整位置"
+            pin.accessibilityTraits = .adjustable
+            pin.accessibilityLabel = "地图"
+            pin.onAdjust = { [weak self] zoomIn in
+                guard let self, let map = self.installedMap, let anchor = self.plannerViewport?.pickerAnchor,
+                      let coordinate = self.validCoordinate(at: anchor, on: map) else { return }
+                self.adjustPicker(zoomIn: zoomIn, pinning: coordinate, at: anchor, on: map)
+            }
             pin.contentMode = .center
             shadow.frame.size = CGSize(width: 6, height: 3)
             shadow.backgroundColor = UIColor.black.withAlphaComponent(0.35)
@@ -293,6 +542,7 @@ struct RouteMapView: UIViewRepresentable {
             tap.delegate = self
             tap.cancelsTouchesInView = false
             map.addGestureRecognizer(tap)
+            installPickerGestures(on: map)
             // Observe native recognizers without adding competing gestures (including double taps).
             observeCameraGestures(in: map)
             map.onLayoutChange = { [weak self, weak map] in
@@ -303,6 +553,7 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         func invalidate() {
+            stopPickerLink()
             layoutTask?.cancel()
             idleTask?.cancel()
             plannerCommandTask?.cancel()
@@ -338,6 +589,11 @@ struct RouteMapView: UIViewRepresentable {
             }
             pin.isHidden = !next.showsCenterPin
             shadow.isHidden = !next.showsCenterPin
+            let pinLabel = next.centerPinAccessibilityName
+                .flatMap { $0.isEmpty || $0 == Place.unnamedPinName ? nil : "地图，针在\($0)" } ?? "地图"
+            if pin.accessibilityLabel != pinLabel { pin.accessibilityLabel = pinLabel }
+            // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
+            setPickerGestures(next.showsCenterPin && !next.followsUser, on: map)
             let geometryChanged = render(next, on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
@@ -437,6 +693,14 @@ struct RouteMapView: UIViewRepresentable {
                 compass.addGestureRecognizer(tap)
                 map.addSubview(compass)
                 plannerCompass = compass
+                compassTapGesture = tap
+            }
+            // With the pin shown the compass turn is ours, so the tap must win over MapKit's own center pivot.
+            if let tap = compassTapGesture {
+                let takesOver = input.showsCenterPin
+                tap.cancelsTouchesInView = takesOver
+                tap.delaysTouchesBegan = takesOver
+                tap.delaysTouchesEnded = takesOver
             }
             let safeBounds = viewport.bounds.inset(by: viewport.safeArea)
             let size = compass.intrinsicContentSize
@@ -513,6 +777,7 @@ struct RouteMapView: UIViewRepresentable {
                               on map: LayoutMap, animated: Bool) -> RecenterOutcome {
             guard recenterStage == .idle, CLLocationCoordinate2DIsValid(coordinate),
                   let shown = validCoordinate(at: anchor, on: map) else { return .failed }
+            interruptPickerMotion(on: map)
             let camera = map.camera
             let metersPerPoint = MKMetersPerMapPointAtLatitude(camera.centerCoordinate.latitude)
             let widthMeters = map.visibleMapRect.width * metersPerPoint
@@ -669,6 +934,11 @@ struct RouteMapView: UIViewRepresentable {
         @objc private func compassTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended, input?.plannerMapInteractive == true else { return }
             cancelForUserGesture()
+            // The pin keeps its place: turn the map under it instead of pivoting about the camera center.
+            guard input?.showsCenterPin == true, let map = installedMap,
+                  let anchor = plannerViewport?.pickerAnchor,
+                  let coordinate = validCoordinate(at: anchor, on: map) else { return }
+            startCompassTurn(pinning: coordinate, at: anchor, on: map)
         }
 
         private func cancelForUserGesture() {
@@ -677,6 +947,364 @@ struct RouteMapView: UIViewRepresentable {
             userClaimedPickerCamera = true
             cancelledPlannerRequest = input.plannerLocationRequest.id
             input.onUserCameraGesture()
+        }
+
+        // MARK: Picker camera
+
+        private func installPickerGestures(on map: LayoutMap) {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(pickerGesture(_:)))
+            pan.minimumNumberOfTouches = 1
+            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pickerGesture(_:)))
+            let rotation = UIRotationGestureRecognizer(target: self, action: #selector(pickerGesture(_:)))
+            // Tap once, then press and drag: one-finger zoom. Without a drag it is a plain double tap.
+            let zoomDrag = UILongPressGestureRecognizer(target: self, action: #selector(pickerGesture(_:)))
+            zoomDrag.numberOfTapsRequired = 1
+            zoomDrag.minimumPressDuration = 0
+            zoomDrag.allowableMovement = .greatestFiniteMagnitude
+            let twoFingerTap = PickerTwoFingerTapRecognizer(target: self, action: #selector(pickerTwoFingerTapped(_:)))
+            for recognizer in [pan, pinch, rotation, zoomDrag] as [UIGestureRecognizer] {
+                recognizer.delegate = self
+                recognizer.cancelsTouchesInView = false
+                recognizer.isEnabled = false
+                // Same observer as MapKit's own recognizers: a user gesture cancels a running recenter.
+                recognizer.addTarget(self, action: #selector(cameraGesture(_:)))
+                observedCameraGestures.add(recognizer)
+                map.addGestureRecognizer(recognizer)
+            }
+            // The tap is handled once, when it ends: it stops a running camera move and zooms out about the pin.
+            twoFingerTap.delegate = self
+            twoFingerTap.cancelsTouchesInView = false
+            twoFingerTap.isEnabled = false
+            observedCameraGestures.add(twoFingerTap)
+            map.addGestureRecognizer(twoFingerTap)
+            pickerPan = pan
+            pickerPinch = pinch
+            pickerRotation = rotation
+            pickerZoomDrag = zoomDrag
+            pickerTwoFingerTap = twoFingerTap
+        }
+
+        private var pickerRecognizers: [UIGestureRecognizer] {
+            [pickerPan, pickerPinch, pickerRotation, pickerZoomDrag, pickerTwoFingerTap].compactMap { $0 }
+        }
+
+        private func isPickerRecognizer(_ gesture: UIGestureRecognizer) -> Bool {
+            pickerRecognizers.contains { $0 === gesture }
+        }
+
+        private func isActive(_ gesture: UIGestureRecognizer?) -> Bool {
+            gesture.map { $0.state == .began || $0.state == .changed } ?? false
+        }
+
+        private var anyPickerGestureActive: Bool {
+            isActive(pickerPan) || isActive(pickerPinch) || isActive(pickerRotation) || isActive(pickerZoomDrag)
+        }
+
+        private func setPickerGestures(_ enabled: Bool, on map: LayoutMap) {
+            guard enabled != pickerGesturesEnabled else { return }
+            pickerGesturesEnabled = enabled
+            if enabled {
+                savedMapGestureOptions = (map.isZoomEnabled, map.isScrollEnabled, map.isRotateEnabled)
+                map.isZoomEnabled = false
+                map.isScrollEnabled = false
+                map.isRotateEnabled = false
+            } else {
+                endPickerSession(on: map)
+                pickerMode = .idle
+                map.isZoomEnabled = savedMapGestureOptions.zoom
+                map.isScrollEnabled = savedMapGestureOptions.scroll
+                map.isRotateEnabled = savedMapGestureOptions.rotate
+            }
+            pickerRecognizers.forEach { $0.isEnabled = enabled }
+        }
+
+        /// One handler for every picker recognizer. The mode is recomputed from the recognizers' states on each
+        /// event, so a finger lifting out of a pinch stops the zoom right there and the remaining finger pans.
+        @objc private func pickerGesture(_ gesture: UIGestureRecognizer) {
+            guard pickerGesturesEnabled, let map = installedMap, let anchor = plannerViewport?.pickerAnchor else { return }
+            if gesture.state == .began { stopRecenter(on: map) }
+            guard recenterStage == .idle else { return }
+            let mode = PickerGestureMode.resolve(
+                zoomDragActive: isActive(pickerZoomDrag),
+                pinchOrRotationActive: isActive(pickerPinch) || isActive(pickerRotation),
+                panActive: isActive(pickerPan), panTouches: pickerPan?.numberOfTouches ?? 0)
+            let previous = pickerMode
+            pickerMode = mode
+            if mode != .idle {
+                stopPickerLink()
+                beginPickerSession(on: map)
+            }
+            switch mode {
+            case .pan:
+                guard let pan = pickerPan else { break }
+                let point = pan.location(in: map)
+                if PickerGestureMode.regrabsPan(from: previous, to: mode) {
+                    // A fresh pan holds the spot where the finger first touched; a resumed one holds where it is now.
+                    let start = pan.state == .began ? CGPoint(x: point.x - pan.translation(in: map).x,
+                                                              y: point.y - pan.translation(in: map).y) : point
+                    guard let coordinate = validCoordinate(at: start, on: map) else { break }
+                    pickerGrab = (start, coordinate)
+                }
+                if let grab = pickerGrab { applyPickerCamera(distance: nil, heading: nil, pinning: grab.coordinate, at: point, on: map) }
+            case .twoFinger:
+                updateTwoFinger(previous: previous, anchor: anchor, on: map)
+            case .zoomDrag:
+                updateZoomDrag(previous: previous, anchor: anchor, on: map)
+            case .idle:
+                // A double tap with no drag leaves the camera alone; only a lifted pan glides on.
+                if previous == .pan, gesture === pickerPan, gesture.state == .ended, let pan = pickerPan {
+                    startInertia(velocity: pan.velocity(in: map), on: map)
+                }
+                // A pinch/rotation glides only when both fingers left; one remaining finger pans instead.
+                if previous == .twoFinger, !anyPickerGestureActive, (pickerPan?.numberOfTouches ?? 0) == 0 {
+                    startGlide(on: map)
+                }
+                if !anyPickerGestureActive, pickerLink == nil { endPickerSession(on: map) }
+            }
+        }
+
+        private func updateTwoFinger(previous: PickerGestureMode, anchor: CGPoint, on map: LayoutMap) {
+            guard let pinch = pickerPinch, let rotation = pickerRotation else { return }
+            let key = (pinch: isActive(pinch), rotation: isActive(rotation))
+            if previous != .twoFinger || key != pickerTwoFingerKey ?? key {
+                // New baseline (also when the second recognizer joins late) so nothing steps by its threshold.
+                if previous != .twoFinger {
+                    pickerPin = validCoordinate(at: anchor, on: map)
+                    // A new gesture starts without the previous gesture's release speed.
+                    pickerTwoFingerRates = nil
+                }
+                pickerBaseDistance = map.camera.centerCoordinateDistance
+                pickerBaseHeading = map.camera.heading
+                pickerPinchReference = pinch.scale
+                // A rotation that is already turning the map keeps what it has applied; a fresh one starts at zero.
+                let turning = previous == .twoFinger && (pickerTwoFingerKey?.rotation ?? false)
+                pickerRotationReference = turning ? PlannerMapCamera.rotationBeyondDeadZone(rotation.rotation) : 0
+                // The applied angle jumps when the reference is rebased, so the next sample starts a new interval.
+                pickerTwoFingerSample = nil
+            }
+            pickerTwoFingerKey = key
+            recordTwoFingerRates(key: key, pinch: pinch, rotation: rotation)
+            guard let coordinate = pickerPin else { return }
+            let distance = key.pinch
+                ? PlannerMapCamera.pinchDistance(base: pickerBaseDistance, scale: pinch.scale / pickerPinchReference) : nil
+            let heading = key.rotation
+                ? PlannerMapCamera.pickerHeading(base: pickerBaseHeading, rotation: rotation.rotation, applied: pickerRotationReference) : nil
+            applyPickerCamera(distance: distance, heading: heading, pinning: coordinate, at: anchor, on: map)
+        }
+
+        private func updateZoomDrag(previous: PickerGestureMode, anchor: CGPoint, on map: LayoutMap) {
+            guard let drag = pickerZoomDrag else { return }
+            let y = drag.location(in: map).y
+            if previous != .zoomDrag {
+                pickerPin = validCoordinate(at: anchor, on: map)
+                pickerBaseDistance = map.camera.centerCoordinateDistance
+                pickerZoomDragStartY = y
+            }
+            guard let coordinate = pickerPin else { return }
+            let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: pickerZoomDragStartY - y)
+            applyPickerCamera(distance: distance, heading: nil, pinning: coordinate, at: anchor, on: map)
+        }
+
+        /// One camera write per event: `PlannerMapCamera` solves the center that keeps `coordinate` under
+        /// `point` for the new distance and heading before anything is set.
+        private func applyPickerCamera(distance: Double?, heading: Double?, pinning coordinate: CLLocationCoordinate2D,
+                                       at point: CGPoint, on map: LayoutMap) {
+            guard let camera = PlannerMapCamera.pinnedCamera(on: map, pin: coordinate, at: point,
+                                                             distance: distance, heading: heading) else { return }
+            map.setCamera(camera, animated: false)
+        }
+
+        private func beginPickerSession(on map: LayoutMap) {
+            guard !pickerSessionActive else { return }
+            pickerSessionActive = true
+            cameraRevision += 1
+            idleTask?.cancel()
+            moving = true
+            gestureMove = true
+            setPinLifted(true, animated: true)
+            let token = cameraRevision
+            Task { @MainActor [weak self] in
+                guard let self, self.cameraRevision == token, self.moving, self.input?.showsCenterPin == true else { return }
+                self.input?.onCameraMove()
+            }
+        }
+
+        /// The gesture is over: report the stop once, so the pin place is looked up once.
+        private func endPickerSession(on map: LayoutMap) {
+            stopPickerLink()
+            pickerGrab = nil
+            pickerPin = nil
+            pickerTwoFingerKey = nil
+            pickerTwoFingerSample = nil
+            pickerTwoFingerRates = nil
+            guard pickerSessionActive else { return }
+            pickerSessionActive = false
+            guard input?.showsCenterPin == true else { return }
+            moving = false
+            gestureMove = false
+            setPinLifted(false, animated: true)
+            reportIdle(on: map)
+        }
+
+        private func interruptPickerMotion(on map: LayoutMap) {
+            guard pickerLink != nil else { return }
+            stopPickerLink()
+            if !anyPickerGestureActive { endPickerSession(on: map) }
+        }
+
+        private func startPickerLink(_ step: @escaping (TimeInterval) -> Bool) {
+            stopPickerLink()
+            pickerStep = step
+            pickerLinkTime = CACurrentMediaTime()
+            let link = CADisplayLink(target: self, selector: #selector(stepPickerLink))
+            link.add(to: .main, forMode: .common)
+            pickerLink = link
+        }
+
+        private func stopPickerLink() {
+            pickerLink?.invalidate()
+            pickerLink = nil
+            pickerStep = nil
+        }
+
+        @objc private func stepPickerLink() {
+            let now = CACurrentMediaTime()
+            let dt = min(0.1, now - pickerLinkTime)
+            pickerLinkTime = now
+            guard let map = installedMap, let step = pickerStep else { stopPickerLink(); return }
+            if !step(dt) {
+                stopPickerLink()
+                if !anyPickerGestureActive { endPickerSession(on: map) }
+            }
+        }
+
+        /// The map keeps gliding after a one-finger pan lifts, holding the same coordinate under the sliding point.
+        private func startInertia(velocity: CGPoint, on map: LayoutMap) {
+            guard let grab = pickerGrab, PlannerMapCamera.inertia(velocity: velocity, dt: 1 / 60) != nil else { return }
+            var speed = velocity
+            var point = pickerPan?.location(in: map) ?? grab.point
+            startPickerLink { [weak self, weak map] dt in
+                guard let self, let map, let step = PlannerMapCamera.inertia(velocity: speed, dt: dt) else { return false }
+                speed = step.velocity
+                point = CGPoint(x: point.x + step.offset.x, y: point.y + step.offset.y)
+                self.applyPickerCamera(distance: nil, heading: nil, pinning: grab.coordinate, at: point, on: map)
+                return true
+            }
+        }
+
+        /// Speed of the pinch and rotation recognizers between two events: zoom in ln(scale)/s, rotation in rad/s.
+        /// Rotation is measured past the dead zone, so a release inside it never glides the map into turning.
+        private func recordTwoFingerRates(key: (pinch: Bool, rotation: Bool),
+                                          pinch: UIPinchGestureRecognizer, rotation: UIRotationGestureRecognizer) {
+            let now = CACurrentMediaTime()
+            let scale = key.pinch ? Double(pinch.scale) : 0
+            let angle = key.rotation
+                ? PlannerMapCamera.rotationBeyondDeadZone(rotation.rotation) - pickerRotationReference : 0
+            if let last = pickerTwoFingerSample, now > last.time {
+                let dt = now - last.time
+                let zoom = key.pinch && last.pinch && scale > 0 && last.scale > 0
+                    ? (log(scale) - log(last.scale)) / dt : 0
+                let turn = key.rotation && last.rotation ? (angle - last.angle) / dt : 0
+                pickerTwoFingerRates = (zoom, turn)
+            }
+            pickerTwoFingerSample = (now, scale, angle, key.pinch, key.rotation)
+        }
+
+        /// Both fingers of a pinch/rotation left: keep zooming and turning for up to 0.4 s, slowing to a stop,
+        /// still about the pin. The finger was already still, so nothing happens.
+        private func startGlide(on map: LayoutMap) {
+            guard let rates = pickerTwoFingerRates, let sample = pickerTwoFingerSample,
+                  CACurrentMediaTime() - sample.time <= 0.1,
+                  let pin = pickerPin, let anchor = plannerViewport?.pickerAnchor,
+                  let glide = PlannerMapCamera.glide(zoomRate: rates.zoom, rotationRate: rates.rotation) else { return }
+            let baseDistance = map.camera.centerCoordinateDistance
+            let baseHeading = map.camera.heading
+            let start = CACurrentMediaTime()
+            startPickerLink { [weak self, weak map] _ in
+                guard let self, let map else { return false }
+                let progress = (CACurrentMediaTime() - start) / PlannerMapCamera.glideDuration
+                let zoomTravel = PlannerMapCamera.glideTravel(rate: glide.zoomRate, progress: progress)
+                let rotationTravel = PlannerMapCamera.glideTravel(rate: glide.rotationRate, progress: progress)
+                let distance = glide.zoomRate == 0 ? nil
+                    : PlannerMapCamera.pinchDistance(base: baseDistance, scale: exp(zoomTravel))
+                let heading = glide.rotationRate == 0 ? nil
+                    : PlannerMapCamera.rotatedHeading(base: baseHeading, rotation: rotationTravel)
+                self.applyPickerCamera(distance: distance, heading: heading, pinning: pin, at: anchor, on: map)
+                return progress < 1
+            }
+        }
+
+        /// Two fingers tapped: zoom out one doubling about the pin, 0.25 s ease-out.
+        @objc private func pickerTwoFingerTapped(_ gesture: PickerTwoFingerTapRecognizer) {
+            guard gesture.state == .ended, pickerGesturesEnabled, let map = installedMap,
+                  let anchor = plannerViewport?.pickerAnchor else { return }
+            cancelForUserGesture()
+            guard recenterStage == .idle, let coordinate = validCoordinate(at: anchor, on: map) else { return }
+            let base = map.camera.centerCoordinateDistance
+            let target = PlannerMapCamera.pinchDistance(base: base, scale: 0.5)
+            guard target != base else { return }
+            startPickerZoom(pinning: coordinate, at: anchor, to: target, duration: 0.25, on: map)
+        }
+
+        /// VoiceOver adjust on the pin: one swipe zooms one doubling about the pin, like a two-finger tap.
+        private func adjustPicker(zoomIn: Bool, pinning coordinate: CLLocationCoordinate2D,
+                                  at anchor: CGPoint, on map: LayoutMap) {
+            guard input?.showsCenterPin == true, pickerGesturesEnabled else { return }
+            cancelForUserGesture()
+            guard recenterStage == .idle else { return }
+            let base = map.camera.centerCoordinateDistance
+            let target = PlannerMapCamera.pinchDistance(base: base, scale: zoomIn ? 2 : 0.5)
+            guard target != base else { return }
+            startPickerZoom(pinning: coordinate, at: anchor, to: target, duration: 0.25, on: map)
+        }
+
+        /// A camera zoom from the current distance to `target`, holding `coordinate` under `anchor` every frame.
+        private func startPickerZoom(pinning coordinate: CLLocationCoordinate2D, at anchor: CGPoint,
+                                     to target: Double, duration: TimeInterval, on map: LayoutMap) {
+            let base = map.camera.centerCoordinateDistance
+            guard base.isFinite, base > 0, target.isFinite, target > 0 else { return }
+            guard duration > 0, input?.reduceMotion != true else {
+                applyPickerCamera(distance: target, heading: nil, pinning: coordinate, at: anchor, on: map)
+                reportIdle(on: map)
+                return
+            }
+            beginPickerSession(on: map)
+            let start = CACurrentMediaTime()
+            startPickerLink { [weak self, weak map] _ in
+                guard let self, let map else { return false }
+                let progress = (CACurrentMediaTime() - start) / duration
+                let distance = base * pow(target / base, PlannerMapCamera.easeOut(progress))
+                self.applyPickerCamera(distance: distance, heading: nil, pinning: coordinate, at: anchor, on: map)
+                return progress < 1
+            }
+        }
+
+        /// The compass tapped with the pin shown: turn the map north the short way about the pin, 0.3 s ease-in-out.
+        private func startCompassTurn(pinning coordinate: CLLocationCoordinate2D, at anchor: CGPoint, on map: LayoutMap) {
+            let base = map.camera.heading
+            let delta = PlannerMapCamera.turnToNorth(from: base)
+            guard abs(delta) > 0.01 else { return }
+            guard input?.reduceMotion != true else {
+                applyPickerCamera(distance: nil, heading: Self.normalizedHeading(base + delta),
+                                  pinning: coordinate, at: anchor, on: map)
+                reportIdle(on: map)
+                return
+            }
+            let duration: TimeInterval = 0.3
+            beginPickerSession(on: map)
+            let start = CACurrentMediaTime()
+            startPickerLink { [weak self, weak map] _ in
+                guard let self, let map else { return false }
+                let progress = (CACurrentMediaTime() - start) / duration
+                let heading = Self.normalizedHeading(base + delta * PlannerMapCamera.easeInOut(progress))
+                self.applyPickerCamera(distance: nil, heading: heading, pinning: coordinate, at: anchor, on: map)
+                return progress < 1
+            }
+        }
+
+        private static func normalizedHeading(_ degrees: Double) -> Double {
+            let heading = degrees.truncatingRemainder(dividingBy: 360)
+            return heading < 0 ? heading + 360 : heading
         }
 
         private func setMargins(_ margins: UIEdgeInsets, usingNativeSafeArea: Bool, on map: LayoutMap) {
@@ -756,10 +1384,13 @@ struct RouteMapView: UIViewRepresentable {
             } else { changes() }
         }
 
+        /// Reads the place under the pin once motion has settled: a short wait, then only if no newer gesture
+        /// or camera change has superseded this request.
         private func reportIdle(on map: LayoutMap) {
             idleTask?.cancel()
             let token = cameraRevision
             idleTask = Task { @MainActor [weak self, weak map] in
+                try? await Task.sleep(for: .seconds(PlannerMapCamera.pickerIdleDelay))
                 guard !Task.isCancelled, let self, let map, self.cameraRevision == token,
                       self.input?.showsCenterPin == true,
                       let anchor = self.plannerViewport?.pickerAnchor,
@@ -771,6 +1402,8 @@ struct RouteMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
             guard input?.showsCenterPin == true else { return }
+            // A picker gesture writes the camera every frame: the session reports one move and one stop.
+            guard !pickerSessionActive else { return }
             cameraRevision += 1
             idleTask?.cancel()
             moving = true
@@ -789,6 +1422,7 @@ struct RouteMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             guard input?.showsCenterPin == true, let map = mapView as? LayoutMap else { return }
+            guard !pickerSessionActive else { return }
             // Between the pan and the zoom the camera is not at rest: no address lookup, pin stays lifted.
             guard recenterStage == .idle else { if gestureMove { feedback.impactOccurred() }; gestureMove = false; return }
             if gestureMove { feedback.impactOccurred() }
@@ -914,6 +1548,11 @@ struct RouteMapView: UIViewRepresentable {
             // The map's route tap recognizer must not also select a route behind the compass.
             if let compass = plannerCompass, gestureRecognizer.view !== compass,
                let hit = touch.view, hit === compass || hit.isDescendant(of: compass) { return false }
+            // A new touch stops a running zoom animation or pan inertia where the camera is.
+            if isPickerRecognizer(gestureRecognizer), let map = installedMap {
+                stopRecenter(on: map)
+                interruptPickerMotion(on: map)
+            }
             return true
         }
 
@@ -946,4 +1585,187 @@ struct RouteMapView: UIViewRepresentable {
             return renderer
         }
     }
+}
+
+// MARK: - Picker gesture recognizers
+
+/// One-finger pan that starts after 3 pt of travel (UIKit's own pan waits about 10 pt). The map does not move
+/// for those first 3 pt; the caller grabs the coordinate under the finger where the pan begins.
+final class PickerPanRecognizer: UIPanGestureRecognizer {
+    static let startDistance: CGFloat = 3
+    private var origin = CGPoint.zero
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if numberOfTouches == 1 { origin = location(in: view) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard state == .possible, numberOfTouches == 1 else { return }
+        let point = location(in: view)
+        if hypot(point.x - origin.x, point.y - origin.y) > Self.startDistance { state = .began }
+    }
+}
+
+/// Tap, then press and drag vertically. First tap: up within 0.25 s and moved at most 10 pt. Second touch: down
+/// within 0.3 s and 30 pt of the first. The zoom starts once the second finger has moved more than 3 pt
+/// vertically; lifting without moving does nothing. A touch that stopped a moving map never counts as the
+/// first tap.
+final class PickerDoubleTapDragRecognizer: UIGestureRecognizer {
+    static let maxFirstTapDuration: TimeInterval = 0.25
+    static let maxFirstTapMovement: CGFloat = 10
+    static let maxGap: TimeInterval = 0.3
+    static let maxDistance: CGFloat = 30
+    static let startDistance: CGFloat = 3
+
+    /// Answers whether this touch is the one that just stopped inertia or an animation.
+    var touchStoppedMotion: ((UITouch) -> Bool)?
+
+    private enum Phase { case idle, firstDown, firstDone, secondDown, dragging }
+    private var phase = Phase.idle
+    private var firstDownTime: TimeInterval = 0
+    private var firstDownLocation = CGPoint.zero
+    private var firstUpTime: TimeInterval = 0
+    private var secondDownLocation = CGPoint.zero
+    private weak var tracked: UITouch?
+
+    /// True while the second touch is down: the pan must not move the map in this window.
+    var isArmed: Bool { phase == .secondDown || phase == .dragging }
+
+    private func fail() {
+        let wasDragging = phase == .dragging
+        phase = .idle
+        if wasDragging || state == .began || state == .changed {
+            state = .cancelled
+        } else if state == .possible {
+            state = .failed
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard numberOfTouches == 1, let touch = touches.first else { fail(); return }
+        tracked = touch
+        let location = touch.location(in: view)
+        if touchStoppedMotion?(touch) == true {
+            phase = .idle
+            return
+        }
+        if phase == .firstDone,
+           touch.timestamp - firstUpTime <= Self.maxGap,
+           hypot(location.x - firstDownLocation.x, location.y - firstDownLocation.y) <= Self.maxDistance {
+            phase = .secondDown
+            secondDownLocation = location
+        } else {
+            phase = .firstDown
+            firstDownTime = touch.timestamp
+            firstDownLocation = location
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first(where: { $0 === tracked }) else { return }
+        let location = touch.location(in: view)
+        switch phase {
+        case .firstDown:
+            if hypot(location.x - firstDownLocation.x, location.y - firstDownLocation.y) > Self.maxFirstTapMovement {
+                phase = .idle
+            }
+        case .secondDown:
+            if abs(location.y - secondDownLocation.y) > Self.startDistance {
+                phase = .dragging
+                state = .began
+            }
+        case .dragging:
+            state = .changed
+        case .idle, .firstDone:
+            break
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first(where: { $0 === tracked }) else { return }
+        switch phase {
+        case .firstDown:
+            firstUpTime = touch.timestamp
+            phase = touch.timestamp - firstDownTime <= Self.maxFirstTapDuration ? .firstDone : .idle
+        case .secondDown:
+            phase = .idle
+            state = .failed
+        case .dragging:
+            phase = .idle
+            state = .ended
+        case .idle, .firstDone:
+            break
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        fail()
+    }
+
+    override func reset() {
+        // `firstDone` must survive: the second touch of a double tap arrives after this reset.
+        if phase != .firstDone { phase = .idle }
+        tracked = nil
+    }
+}
+
+/// Two fingers land together, lift together, each moving at most 10 pt, all within 0.25 s. A third finger
+/// makes it fail.
+final class PickerTwoFingerTapRecognizer: UIGestureRecognizer {
+    static let maxDuration: TimeInterval = 0.25
+    static let maxMovement: CGFloat = 10
+    static let maxLandingGap: TimeInterval = 0.15
+
+    private var starts: [ObjectIdentifier: CGPoint] = [:]
+    private var ended = Set<ObjectIdentifier>()
+    private var firstDown: TimeInterval = 0
+    private var failedSequence = false
+
+    private func fail() {
+        failedSequence = true
+        if state == .possible { state = .failed }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if starts.isEmpty, let first = touches.map(\.timestamp).min() { firstDown = first }
+        for touch in touches { starts[ObjectIdentifier(touch)] = touch.location(in: view) }
+        if starts.count > 2 { fail(); return }
+        if starts.count == 2, let last = touches.map(\.timestamp).max(), last - firstDown > Self.maxLandingGap { fail() }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard !failedSequence else { return }
+        for touch in touches {
+            guard let start = starts[ObjectIdentifier(touch)] else { continue }
+            let point = touch.location(in: view)
+            if hypot(point.x - start.x, point.y - start.y) > Self.maxMovement { fail(); return }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard !failedSequence else { return }
+        for touch in touches { ended.insert(ObjectIdentifier(touch)) }
+        if let last = touches.map(\.timestamp).max(), last - firstDown > Self.maxDuration { fail(); return }
+        if starts.count < 2 { fail(); return }
+        if ended.count == 2 { state = .ended }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        fail()
+    }
+
+    override func reset() {
+        starts.removeAll()
+        ended.removeAll()
+        failedSequence = false
+    }
+}
+
+/// The center pin as one VoiceOver element: adjustable, so swiping up or down zooms about the pin.
+final class PickerPinView: UIImageView {
+    var onAdjust: ((_ zoomIn: Bool) -> Void)?
+    override func accessibilityIncrement() { onAdjust?(true) }
+    override func accessibilityDecrement() { onAdjust?(false) }
 }
