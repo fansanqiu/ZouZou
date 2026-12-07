@@ -908,98 +908,6 @@ struct PlannerModelTests {
         #expect(model.planning == nil)
     }
 
-    // MARK: - R1 首页重做：大头针出发
-
-    @Test func startLoopAtPinOpensSettingsAndDepartsFromPinPoint() {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        let far = Coordinate(latitude: 0.02, longitude: 0)
-        model.mapDidStop(at: far)
-
-        model.startLoop()
-
-        #expect(model.page == .settings)
-        #expect(model.origin == far)
-        #expect(model.isLoop)
-        #expect(model.selectedPlace?.coordinate == far)
-    }
-
-    @Test func startLoopNearUserKeepsLiveLocationAsOrigin() {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        model.mapDidStop(at: Coordinate(latitude: 0.0004, longitude: 0))
-
-        model.startLoop()
-
-        #expect(model.origin == origin)
-        #expect(model.manualOrigin == nil)
-        #expect(model.selectedPlace?.coordinate == origin)
-    }
-
-    @Test(arguments: [LocationState.notDetermined, .denied, .precise(nil)])
-    func startLoopWorksBeforeLocationIsKnown(state: LocationState) {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
-        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
-        model.mapDidStop(at: center)
-
-        model.startLoop()
-
-        #expect(model.page == .settings)
-        #expect(model.origin == center)
-        #expect(model.locationBanner != .locating || state == .precise(nil))
-    }
-
-    @Test func startLoopWithoutAnyMapCenterDoesNothing() {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        model.startLoop()
-        #expect(model.page == .home)
-    }
-
-    @Test func loopFromPinNearUserPlansLoopAndKeepsNavigationContext() async {
-        let routes = StubRouteProvider(
-            direct: .failure(StubError()),
-            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
-        )
-        let model = makeHomeModel(routes: routes)
-        model.mapDidStop(at: Coordinate(latitude: 0.0004, longitude: 0))
-        model.startLoop()
-        model.confirmSettings()
-        await model.planning?.value
-
-        #expect(model.page == .home)
-        #expect(routes.detourRequestCount == 3)
-        #expect(model.navigationContext?.isLoop == true)
-        #expect(model.navigationContext?.destination.coordinate == origin)
-    }
-
-    @Test func loopFromPinFarFromUserFailsWithoutAlertAndExplainsDistance() async {
-        let routes = StubRouteProvider(
-            direct: .failure(StubError()),
-            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
-        )
-        let model = makeHomeModel(routes: routes)
-        model.mapDidStop(at: Coordinate(latitude: 0.02, longitude: 0))
-        model.startLoop()
-        model.confirmSettings()
-        await model.planning?.value
-
-        #expect(model.page == .failed)
-        #expect(model.errorMessage == "离路线起点超过 200 米")
-    }
-
-    @Test func deniedLocationLoopFromPinFailsWithPermissionReason() async {
-        let routes = StubRouteProvider(
-            direct: .failure(StubError()),
-            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
-        )
-        let model = makeHomeModel(routes: routes, locationState: .denied)
-        model.mapDidStop(at: origin)
-        model.startLoop()
-        model.confirmSettings()
-        await model.planning?.value
-
-        #expect(model.page == .failed)
-        #expect(model.errorMessage == "实时导航需要精确位置")
-    }
-
     // MARK: - R1 首页重做：大头针下的地址
 
     @Test func pinAddressResolvesToTheReverseGeocodedName() async {
@@ -1068,6 +976,90 @@ struct PlannerModelTests {
         let model = makeBareModel(preferences: isolatedPreferences())
         model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 5, longitude: 5)))
         #expect(model.homeRecents.isEmpty)
+    }
+
+    // MARK: - 1.3 首页与搜索：一处入口一个动作
+
+    @Test func recentsSkipPinWithoutSpecificName() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        model.mapDidStop(at: Coordinate(latitude: 1, longitude: 1))
+
+        model.recordRecent(model.pinPlace)
+        #expect(model.recentPlaces.isEmpty)
+
+        model.recordRecent(Place.pin(at: Coordinate(latitude: 1, longitude: 1), name: "人民路 1 号"))
+        #expect(model.recentPlaces.map(\.name) == ["人民路 1 号"])
+    }
+
+    @Test func homeRecentsHideStoredEntriesWithoutSpecificName() {
+        let preferences = isolatedPreferences()
+        RecentPlaces.save([
+            Place(id: "recent-1.0,1.0", name: Place.unnamedPinName, subtitle: "", coordinate: Coordinate(latitude: 1, longitude: 1)),
+            Place(id: "park", name: "人民公园", subtitle: "南京西路", coordinate: Coordinate(latitude: 2, longitude: 1)),
+        ], to: preferences)
+
+        let model = makeBareModel(preferences: preferences)
+
+        #expect(model.homeRecents.map(\.id) == ["park"])
+    }
+
+    @Test func choosingSearchResultMovesPinAndStaysOnPicker() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        let park = Place(id: "park", name: "人民公园", subtitle: "南京西路", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
+        model.mapDidStop(at: origin)
+        model.destinationQuery = "公园"
+        model.searchResults = [park]
+
+        model.focus(park)
+
+        #expect(model.page == .home)
+        #expect(model.selectedPlace == nil)
+        #expect(model.pinPlace == park)
+        #expect(model.pinAddress == .resolved("人民公园"))
+        #expect(model.destinationQuery.isEmpty)
+        #expect(model.searchResults.isEmpty)
+    }
+
+    @Test func pinKeepsSearchResultWhenMapSettlesOnIt() async {
+        // 反向地理编码给不出名字：若被它覆盖，地址行会退成坐标。
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
+        model.mapDidStop(at: origin)
+        model.focus(park)
+
+        model.mapWillMove()
+        // 地图坐标往返换算后落点有亚米级误差。
+        model.mapDidStop(at: Coordinate(latitude: 0.020_005, longitude: 0.01))
+        await model.updatePinName()
+
+        #expect(model.pinPlace == park)
+        #expect(model.pinAddress == .resolved("人民公园"))
+        #expect(model.canChoosePin)
+    }
+
+    @Test func draggingAwayFromSearchResultGoesBackToPlainPin() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
+        model.focus(park)
+
+        model.mapWillMove()
+        let elsewhere = Coordinate(latitude: 0.03, longitude: 0.01)
+        model.mapDidStop(at: elsewhere)
+
+        #expect(model.pinPlace.isPin)
+        #expect(model.pinPlace.coordinate == elsewhere)
+        #expect(model.pinAddress == .resolving)
+    }
+
+    @Test func goHereAfterSearchOpensSettingsForSearchResult() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
+        model.focus(park)
+
+        model.choose(model.pinPlace)
+
+        #expect(model.page == .settings)
+        #expect(model.selectedPlace == park)
     }
 
     @Test func estimatedDistanceUsesTheDefaultPaceOfTheSport() {

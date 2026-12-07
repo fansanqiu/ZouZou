@@ -52,7 +52,25 @@ final class PlannerModel {
     private(set) var pinAddress: PinAddress = .resolving
 
     var pinPlace: Place {
-        Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
+        if let focusedPlace { return focusedPlace }
+        return Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
+    }
+
+    /// 选中的搜索结果：大头针停在它上面时，地址行和「去这里」都用它；地图被拖走就清掉。
+    private var focusedPlace: Place?
+    /// 地图停稳的位置离搜索结果这么近（米）仍算停在它上面：坐标往返换算有亚米级误差。
+    private static let focusTolerance: Double = 5
+
+    /// 点搜索结果：退出搜索，把大头针和地址行换成这个地点，页面停在选点页。由视图把地图移过去。
+    func focus(_ place: Place) {
+        guard isMapServiceAllowed, page == .home else { return }
+        exitSearch()
+        focusedPlace = place
+        pinMoveGeneration += 1
+        lastMapCenter = place.coordinate
+        pinName = place.name
+        pinAddress = .resolved(place.name)
+        isPinMoving = false
     }
 
     var canChoosePin: Bool { isMapServiceAllowed && !isPinMoving && lastMapCenter != nil && canChooseDestination }
@@ -70,7 +88,7 @@ final class PlannerModel {
 
     /// 地图停下后反向地理编码：成功显示名称，查不到名称或出错显示坐标；中途又动了就丢弃。
     func updatePinName() async {
-        guard isMapServiceAllowed, page == .home, !isPinMoving, let center = lastMapCenter else { return }
+        guard isMapServiceAllowed, page == .home, !isPinMoving, focusedPlace == nil, let center = lastMapCenter else { return }
         let generation = pinMoveGeneration
         func isCurrent() -> Bool {
             !Task.isCancelled && isMapServiceAllowed && page == .home && !isPinMoving
@@ -103,9 +121,9 @@ final class PlannerModel {
         }
     }
 
-    /// 首页「最近」：最多两条，最新在前，不含绕圈记录。
+    /// 首页「最近」：最多两条，最新在前，不含绕圈记录和没有具体名称的旧记录。
     var homeRecents: [Place] {
-        Array(recentPlaces.filter { !$0.isLoopRecord }.prefix(2))
+        Array(recentPlaces.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(2))
     }
 
     /// 按该运动的默认配速估算的距离（米）：配速始终取默认值，旧的存储值不会混进来。
@@ -157,38 +175,6 @@ final class PlannerModel {
         }
     }
 
-    // MARK: - 大头针出发（绕圈）
-
-    /// 从大头针处出发绕一圈：大头针离用户不到 200 米就用实时位置，否则以大头针为起点。直接弹运动设置。
-    func startLoop() {
-        guard isMapServiceAllowed, page == .home, let center = lastMapCenter else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
-        setMode(.loop)
-        if let live = preciseOrigin, RoutePlanner.isLoop(origin: live, destination: center) {
-            manualOrigin = nil
-            manualOriginFromPin = false
-        } else {
-            manualOrigin = center
-            manualOriginFromPin = true
-        }
-        selectedPlace = Place.pin(at: origin ?? center)
-        isAwaitingOrigin = false
-        isPinMoving = false
-        durationFloor = nil
-        page = .settings
-    }
-
-    /// 起点是「大头针出发」临时设的（区别于用户在地图上手动定的起点）。
-    private var manualOriginFromPin = false
-
-    private func clearPinOrigin() {
-        guard manualOriginFromPin else { return }
-        manualOrigin = nil
-        manualOriginFromPin = false
-    }
-
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
     var isLoop: Bool {
         if isAwaitingOrigin { return true }
@@ -233,6 +219,12 @@ final class PlannerModel {
     /// 地图停下：立即结束定位状态；中心没变时不用动。
     func mapDidStop(at center: Coordinate) {
         guard isMapServiceAllowed, page == .home else { return }
+        if let focusedPlace, center.distance(to: focusedPlace.coordinate) < Self.focusTolerance {
+            lastMapCenter = center
+            isPinMoving = false
+            return
+        }
+        focusedPlace = nil
         if lastMapCenter != center {
             pinName = Place.unnamedPinName
             pinAddress = .resolving
@@ -433,7 +425,6 @@ final class PlannerModel {
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有精确定位时不响应。
     func choose(_ place: Place) {
         guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
-        clearPinOrigin()
         cancelPlanning()
         clearPlan()
         errorMessage = nil
@@ -589,7 +580,6 @@ final class PlannerModel {
         clearPlan()
         errorMessage = nil
         durationFloor = nil
-        clearPinOrigin()
         isAwaitingOrigin = false
         page = .home
     }
@@ -602,7 +592,6 @@ final class PlannerModel {
         errorMessage = nil
         durationFloor = nil
         selectedPlace = nil
-        clearPinOrigin()
         isAwaitingOrigin = false
         page = .home
     }
@@ -617,6 +606,8 @@ final class PlannerModel {
         } else if place.canBeLoop, let origin, RoutePlanner.isLoop(origin: origin, destination: place.coordinate) {
             entry = Place.loopRecord(at: origin)
         }
+        // 反向地理编码取不到具体名称的地点不进最近使用。
+        guard entry.name != Place.unnamedPinName else { return }
         recentPlaces = RecentPlaces.inserting(entry, into: recentPlaces)
         RecentPlaces.save(recentPlaces, to: preferences)
     }
@@ -787,7 +778,6 @@ final class PlannerModel {
             page = .failed
             return
         }
-        clearPinOrigin()
         page = .home
         departureCount += 1
     }
