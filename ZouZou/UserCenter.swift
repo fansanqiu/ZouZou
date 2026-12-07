@@ -17,6 +17,42 @@ enum UserCenterRow: CaseIterable, Identifiable {
         case .about: "关于"
         }
     }
+
+    /// 点这一行以 sheet 打开的页面。
+    var page: SecondaryPage {
+        switch self {
+        case .terms: .terms
+        case .privacy: .privacy
+        case .about: .about
+        }
+    }
+}
+
+/// 二、三级页：一律下拉关闭，右上角只有一个关闭按钮，没有返回。
+enum SecondaryPage {
+    case userCenter
+    case terms
+    case privacy
+    case about
+    case search
+
+    init(_ legal: LegalPage) {
+        switch legal {
+        case .terms: self = .terms
+        case .privacy: self = .privacy
+        }
+    }
+
+    /// 关闭按钮的读屏标签：「关闭」加页名。
+    var closeLabel: String {
+        switch self {
+        case .userCenter: "关闭用户中心"
+        case .terms: "关闭用户条款"
+        case .privacy: "关闭隐私政策"
+        case .about: "关闭关于页"
+        case .search: "关闭搜索"
+        }
+    }
 }
 
 /// 条款与隐私政策网址的唯一来源：改这里一处，两行都跟着变。
