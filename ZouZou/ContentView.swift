@@ -19,6 +19,8 @@ struct ContentView: View {
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
+    /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
+    @State private var pickerFocusRequest = 0
     @State private var isWideLayout = false
     @AppStorage(MapKitConsent.key) private var hasConsent = false
     @State private var showingConsent = false
@@ -334,6 +336,7 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
@@ -457,6 +460,7 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
@@ -586,6 +590,7 @@ struct ContentView: View {
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
+            pickerFocusRequest: pickerFocusRequest,
             followsUser: navigation.isActive, recenterRequest: recenterRequest,
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
@@ -793,6 +798,19 @@ struct ContentView: View {
             return
         }
         choose(place)
+    }
+
+    /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
+    private func focusSearchResult(_ place: Place) {
+        guard hasConsent, model.page == .home else { return }
+        isDestinationFocused = false
+        if sheetDetent == .large { sheetDetent = .medium }
+        // 正在「回到原位」的那次请求让位给用户刚选的地点。
+        cancelPlannerLocation()
+        didClaimInitialCamera = true
+        centerTarget = place.coordinate
+        pickerFocusRequest += 1
+        withAnimation(motion) { model.focus(place) }
     }
 
     private func choose(_ place: Place) {
