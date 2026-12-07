@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>支持 · 走走</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="走走 App 的支持页面：常见问题与联系方式。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2323704F'/%3E%3Cpath d='M8 20c4-8 12-8 16-2' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --tint:#23704F; --soft:rgba(35,112,79,.09);
+  --bg:#FAFAF7; --ink:#1E2B24; --muted:#5C6B62; --card:#fff; --line:#E4E7E3;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --tint:#5BC08E; --soft:rgba(91,192,142,.14);
+    --bg:#101613; --ink:#E8EDEA; --muted:#9AA8A0; --card:#18201B; --line:#26302A; }
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.7 -apple-system,"SF Pro","PingFang SC","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:640px;margin:0 auto;padding:0 24px}
+a{color:var(--tint)}
+a:focus-visible{outline:2px solid var(--tint);outline-offset:3px;border-radius:4px;word-break:break-all}
+header{padding:64px 0 8px}
+h1{font-size:34px;font-weight:700;letter-spacing:-.02em}
+.tag{margin-top:10px;color:var(--muted)}
+h2{margin:44px 0 4px;font-size:19px;font-weight:650}
+.q{padding:16px 0;border-top:1px solid var(--line)}
+.q h3{font-size:17px;font-weight:600}
+.q p{margin-top:6px;color:var(--muted)}
+.contact{margin:44px 0 64px;padding:20px 22px;background:var(--soft);border-radius:16px}
+.contact p+p{margin-top:8px}
+footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:14px}
+footer nav{display:flex;gap:20px;flex-wrap:wrap;margin-top:6px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>走走 · 支持</h1>
+    <p class="tag">走走是一款个人路线规划 App：告诉它你愿意花多少时间，它给你一条走完正好回到家的散步、跑步或骑行路线。</p>
+  </header>
+
+  <h2>常见问题</h2>
+  <div class="q">
+    <h3>走走需要注册账号吗？</h3>
+    <p>不需要。走走没有账号系统，不保存你的任何历史记录。</p>
+  </div>
+  <div class="q">
+    <h3>走走会收集什么数据？</h3>
+    <p>定位：仅在你使用选点和路线规划功能时用于确定起点和到达判定，不会在后台收集，不会上传行程。地图服务：选点页提供两种地图方案（高德 / 个人版备用），选择高德方案时，高德地图 SDK 会按其自己的隐私政策处理相关数据，详见<a href="/privacy/">隐私政策页</a>。</p>
+  </div>
+  <div class="q">
+    <h3>支持哪些设备？</h3>
+    <p>运行 iOS 26 或更高版本的 iPhone。</p>
+  </div>
+
+  <div class="contact">
+    <p><strong>联系我们</strong></p>
+    <p>遇到问题或有建议，发邮件到 <a href="mailto:fansanqiu@gmail.com">fansanqiu@gmail.com</a>，我们通常在一到两个工作日内回复。</p>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>© 2026 走走开发者</p>
+    <nav>
+      <a href="/">首页</a>
+      <a href="/privacy/">隐私政策</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
