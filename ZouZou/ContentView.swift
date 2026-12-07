@@ -1,5 +1,6 @@
 import SwiftUI
 import MapKit
+import CoreLocation
 
 struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
@@ -43,6 +44,14 @@ struct ContentView: View {
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
     @State private var recenterRequest = 0
+    @State private var plannerViewport: PlannerMapViewport?
+    @State private var plannerLocation = PlannerLocationRequest()
+    @State private var plannerLocationTask: Task<Void, Never>?
+    @State private var plannerLocationError: PlannerLocationError?
+    @State private var didClaimInitialCamera = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
@@ -76,6 +85,17 @@ struct ContentView: View {
     private var isPlannerSheetPresented: Bool {
         hasConsent && !isWideLayout && !navigation.isActive && summary == nil
     }
+    private var plannerSheetOcclusion: CGFloat {
+        // The panel's layout height does not include the bottom hardware safe area.
+        isPlannerSheetPresented ? sheetHeight + (plannerViewport?.safeArea.bottom ?? 0) : 0
+    }
+
+    private var plannerLocationAvailable: Bool {
+        guard hasConsent, !navigation.isActive, summary == nil, !showingConsent, !showingInfo,
+              isWideLayout || (sheetDetent != .large && sheetHeight > 0), let plannerViewport else { return false }
+        return plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
+    }
+
     /// 路线页把规划错误显示在列表里，不弹窗。
     private var modelAlertMessage: String? { model.page == .route ? nil : model.errorMessage }
     private var hasError: Bool {
@@ -102,7 +122,7 @@ struct ContentView: View {
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
-        // 打开就是地图：同意过才请求定位；首次启动就弹地图服务说明卡（用户拍板）。
+        // 首次启动先弹地图服务说明卡；定位授权只由定位按钮触发。
         .task {
             if !hasConsent { showingConsent = true }
         }
@@ -114,9 +134,20 @@ struct ContentView: View {
             model.locationState = state
             continuePendingPlace()
         }
-        // 第一次拿到位置：镜头移到用户（约 1 公里见方），大头针跟着。
-        .onChange(of: origin, initial: true) { old, origin in
-            guard let origin, old == nil || centerTarget == nil else { return }
+        .onChange(of: location.authorizationStatus) { _, _ in continuePlannerLocation() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { cancelPlannerLocation() }
+            if phase == .active { continuePlannerLocation() }
+        }
+        .onChange(of: plannerLocationAvailable) { _, available in
+            if !available { cancelPlannerLocation() }
+        }
+        .onChange(of: isWideLayout) { _, _ in cancelPlannerLocation() }
+        .onDisappear { cancelPlannerLocation() }
+        // Keep the pre-authorized launch camera, unless the user has claimed it.
+        .onChange(of: origin, initial: true) { _, origin in
+            guard !didClaimInitialCamera, let origin, model.page == .picker else { return }
+            didClaimInitialCamera = true
             centerTarget = origin
         }
         .task(id: PinGeocodeKey(center: model.lastMapCenter, isMoving: model.isPinMoving,
@@ -124,6 +155,8 @@ struct ContentView: View {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
+            cancelPlannerLocation()
+            didClaimInitialCamera = true
             durationPreEditDetent = nil
             switch page {
             case .settings:
@@ -176,7 +209,9 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: reduceMotion ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
-        .modifier(ErrorAlert(isPresented: hasError && !isPlannerSheetPresented, message: errorText, dismiss: clearErrors))
+        .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
+                             plannerError: isPlannerSheetPresented ? nil : plannerLocationError,
+                             dismissPlannerError: clearPlannerLocationError, retry: requestPlannerLocation, settings: openAppSettings))
     }
 
     // MARK: - Layouts
@@ -297,7 +332,9 @@ struct ContentView: View {
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
-            .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors))
+            .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
+                                 plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
+                                 retry: requestPlannerLocation, settings: openAppSettings))
     }
 
     /// 同意地图服务之前的面板：搜索框、未开启地图行和最近使用。
@@ -399,6 +436,14 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if plannerLocationAvailable, scenePhase == .active {
+                plannerLocationButton
+                    .padding(.top, PlannerMapViewport.locationTop)
+                    .padding(.trailing, PlannerMapViewport.locationTrailing)
+                    .transition(.identity)
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
             mapHeight = $0
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
@@ -410,22 +455,166 @@ struct ContentView: View {
     }
 
     private var mapView: some View {
-        RouteMapView(
+        let page = model.page
+        return RouteMapView(
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
             showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination, centerTarget: centerTarget,
             followsUser: navigation.isActive, recenterRequest: recenterRequest,
             plannerPage: model.page, isWideLayout: isWideLayout,
-            plannerSheetHeight: isPlannerSheetPresented && !isPickingDestination ? sheetHeight : 0,
+            plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
+            plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
+            plannerLocationRequest: plannerLocation,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
             navigationObscuredBottom: navigation.isActive ? max(0, mapHeight - navigationControlsTop) : 0,
             reduceMotion: reduceMotion,
+            onPlannerViewport: { plannerViewport = $0 },
+            onUserCameraGesture: {
+                didClaimInitialCamera = true
+                cancelPlannerLocation()
+            },
+            claimPlannerLocation: { id, fix in
+                guard model.page == page, plannerLocationAvailable, scenePhase == .active,
+                      location.plannerUpdatesAllowed else { return false }
+                let now = Date.now
+                return plannerLocation.claim(id, fix: fix, access: location.currentPlannerAccess(at: now), at: now)
+            },
+            onPlannerLocationApplied: plannerLocationApplied,
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap, onFollowChange: { isFollowingUser = $0 }
         )
+    }
+
+    private var plannerLocationButton: some View {
+        Button(action: requestPlannerLocation) {
+            Group {
+                if plannerLocation.phase == .refreshing {
+                    ProgressView().tint(.primary)
+                } else {
+                    Image(systemName: "location")
+                        .font(.system(size: 18, weight: .semibold))
+                }
+            }
+            .foregroundStyle(.primary)
+            .frame(width: PlannerMapViewport.locationSize, height: PlannerMapViewport.locationSize)
+            .background {
+                if reduceTransparency {
+                    Circle().fill(Color(uiColor: .systemBackground))
+                } else {
+                    Circle().fill(.regularMaterial)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("回到当前位置")
+        .accessibilityHint("将地图移回你所在的位置")
+    }
+
+    private func requestPlannerLocation() {
+        guard plannerLocationAvailable, scenePhase == .active else { return }
+        let tappedAt = Date.now
+        let access = location.currentPlannerAccess(at: tappedAt)
+        guard let id = plannerLocation.begin(at: tappedAt, access: access) else { return }
+        didClaimInitialCamera = true
+        plannerLocationError = nil
+        // Do not let the first permission grant implicitly confirm a previously tapped place.
+        if access.authorization == .notDetermined { pendingPlace = nil }
+        plannerLocationTask = Task {
+            // Core Location warns that this system-wide query may block the main thread.
+            let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
+            guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
+            guard enabled else { failPlannerLocation(.servicesOff); return }
+            plannerLocation.advance(id, to: .awaitingAuthorization)
+            continuePlannerLocation()
+        }
+    }
+
+    private func continuePlannerLocation() {
+        guard scenePhase == .active, plannerLocationAvailable, let id = plannerLocation.id,
+              plannerLocation.phase == .awaitingAuthorization || plannerLocation.phase == .preciseAuthorizationResolved else { return }
+        let now = Date.now
+        let access = location.currentPlannerAccess(at: now)
+        switch access.authorization {
+        case .notDetermined:
+            // Authorization can also be checked again on return from the system prompt.
+            // Core Location will not present a second prompt while one is pending.
+            location.requestPlannerAuthorization()
+        case .authorizedAlways, .authorizedWhenInUse:
+            switch access.accuracy {
+            case .fullAccuracy:
+                refreshPlannerLocation(id, access: access, at: now)
+            case .reducedAccuracy:
+                if plannerLocation.advance(id, to: .awaitingPreciseAuthorization) {
+                    location.requestPlannerPreciseAuthorization {
+                        guard plannerLocationAvailable,
+                              plannerLocation.advance(id, to: .preciseAuthorizationResolved) else { return }
+                        // The prompt may complete before scenePhase reports active again.
+                        continuePlannerLocation()
+                    }
+                } else {
+                    failPlannerLocation(.preciseRequired)
+                }
+            @unknown default:
+                failPlannerLocation(.unavailable)
+            }
+        case .denied, .restricted:
+            failPlannerLocation(.denied)
+        @unknown default:
+            failPlannerLocation(.unavailable)
+        }
+    }
+
+    private func refreshPlannerLocation(_ id: UUID, access: PlannerLocationAccess, at now: Date) {
+        guard plannerLocation.startRefreshing(id, access: access, at: now) else { return }
+        AccessibilityNotification.Announcement("正在获取当前位置").post()
+        plannerLocationTask = Task {
+            do { try await Task.sleep(for: .seconds(9)) } catch { return }
+            let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
+            guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
+            if !enabled { failPlannerLocation(.servicesOff) }
+            else if location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
+                failPlannerLocation(.denied)
+            } else if location.plannerAccuracyAuthorization == .reducedAccuracy {
+                failPlannerLocation(.preciseRequired)
+            } else { failPlannerLocation(plannerLocation.coarseAccuracy == nil ? .unavailable : .lowAccuracy) }
+        }
+    }
+
+    private func plannerLocationApplied(_ id: UUID, _ applied: Bool) {
+        guard plannerLocation.id == id else { return }
+        if applied {
+            cancelPlannerLocation()
+            AccessibilityNotification.Announcement("已回到当前位置").post()
+        } else if plannerLocationAvailable, scenePhase == .active {
+            failPlannerLocation(location.plannerAccuracyAuthorization == .reducedAccuracy ? .preciseRequired : .unavailable)
+        } else {
+            cancelPlannerLocation()
+        }
+    }
+
+    private func cancelPlannerLocation() {
+        plannerLocationTask?.cancel()
+        plannerLocationTask = nil
+        plannerLocation.cancel()
+        plannerLocationError = nil
+    }
+
+    private func failPlannerLocation(_ error: PlannerLocationError) {
+        cancelPlannerLocation()
+        plannerLocationError = error
+    }
+
+    private func clearPlannerLocationError() { plannerLocationError = nil }
+
+    private func openAppSettings() {
+        clearPlannerLocationError()
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
     }
 
     // MARK: - Actions
@@ -451,7 +640,7 @@ struct ContentView: View {
         showingConsent = false
     }
 
-    /// 先收起同意卡，再恢复地图和选点面板，并请求系统定位授权。
+    /// 先收起同意卡，再恢复地图和选点面板。
     private func finishConsent() {
         guard acceptedConsent else {
             pendingPlace = nil
@@ -496,7 +685,7 @@ struct ContentView: View {
             return
         }
         guard model.canChooseDestination else {
-            pendingPlace = place
+            if location.authorizationStatus != .notDetermined { pendingPlace = place }
             return
         }
         choose(place)
@@ -695,17 +884,52 @@ private struct InfoSheet: View {
     }
 }
 
-/// One error alert, attachable to whichever view is currently frontmost.
+private enum PlannerLocationError: Equatable {
+    case unavailable, lowAccuracy, denied, preciseRequired, servicesOff
+
+    var title: String {
+        switch self {
+        case .unavailable: "暂时无法获取当前位置"
+        case .lowAccuracy: "当前定位不够准，请到空旷处再试"
+        case .denied: "请在设置中允许走走使用定位"
+        case .preciseRequired: "回到当前位置需要精确位置"
+        case .servicesOff: "请在设置中打开定位服务"
+        }
+    }
+}
+
+/// Present one native alert on the frontmost view, keeping recenter failures separate from business errors.
 private struct ErrorAlert: ViewModifier {
     let isPresented: Bool
     let message: String
     let dismiss: () -> Void
+    let plannerError: PlannerLocationError?
+    let dismissPlannerError: () -> Void
+    let retry: () -> Void
+    let settings: () -> Void
 
     func body(content: Content) -> some View {
-        content.alert("提示", isPresented: Binding(get: { isPresented }, set: { if !$0 { dismiss() } })) {
-            Button("好", action: dismiss)
+        let currentError = plannerError
+        let close = currentError == nil ? dismiss : dismissPlannerError
+        return content.alert(currentError?.title ?? "提示", isPresented: Binding(
+            get: { currentError != nil || isPresented }, set: { if !$0 { close() } }
+        )) {
+            switch currentError {
+            case .unavailable, .lowAccuracy:
+                Button("重试", action: retry)
+                Button("取消", role: .cancel, action: close)
+            case .denied, .preciseRequired:
+                Button("前往设置", action: settings)
+                Button("取消", role: .cancel, action: close)
+            case .servicesOff, nil:
+                Button("好", action: close)
+            }
         } message: {
-            Text(message)
+            if currentError == .preciseRequired {
+                Text("地图保持不变。你可以在设置的「位置」中开启「精确位置」。")
+            } else if currentError == nil {
+                Text(message)
+            }
         }
     }
 }
