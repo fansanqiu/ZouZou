@@ -332,6 +332,10 @@ struct ContentView: View {
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
+            // 面板本身已经是一层 sheet：说明页必须从面板里弹，不能从外层再弹一层。
+            .sheet(isPresented: $showingInfo) {
+                InfoSheet()
+            }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
                                  retry: requestPlannerLocation, settings: openAppSettings))
@@ -860,10 +864,25 @@ private struct ConsentCard: View {
 /// 完整说明：服务全文和 Apple 地图隐私政策。
 private struct InfoSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showingUserCenter = false
 
     var body: some View {
         NavigationStack {
             List {
+                // 仓库里还没有头像入口：用户中心先挂在这张现有的说明页上，头像做好后改调 UserCenterSheet。
+                Section {
+                    Button { showingUserCenter = true } label: {
+                        HStack {
+                            Text("用户中心")
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(.rect)
+                    }
+                }
                 Section("地图与地点服务") {
                     Text(MapKitConsent.message)
                         .font(.callout)
@@ -879,6 +898,9 @@ private struct InfoSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+        }
+        .sheet(isPresented: $showingUserCenter) {
+            UserCenterSheet()
         }
         .presentationDetents([.medium, .large])
     }
