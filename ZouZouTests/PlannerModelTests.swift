@@ -958,6 +958,21 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    @Test func cancelAfterTheRouteArrivedButBeforeDepartingReturnsToSettings() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+        #expect(model.page == .home)
+
+        model.cancelCalculation()
+
+        #expect(model.page == .settings)
+        #expect(model.selectedPlace == destination)
+        #expect(model.plan == nil)
+    }
+
     @Test func planTimeoutMovesToFailedAndCancelsInFlightPlan() async {
         let model = makeHomeModel(routes: HangingRouteProvider(), planTimeout: .milliseconds(40))
         model.choose(destination)
