@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import MapKit
 import Testing
@@ -71,7 +72,7 @@ struct PlannerModelTests {
 
         model.closeRoutePage()
 
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
         #expect(model.errorMessage == nil)
         #expect(model.isLoopUnavailable == false)
     }
@@ -125,7 +126,7 @@ struct PlannerModelTests {
         // 改期望总耗时后规划失败：批次清空，显示错误。
         routes.direct = .failure(StubError())
         model.chooseDuration(45)
-        await model.planning?.value
+        await replan(model)
         #expect(model.plan == nil)
         #expect(model.errorMessage != nil)
 
@@ -162,7 +163,7 @@ struct PlannerModelTests {
 
         navigation.stop()
 
-        #expect(model.page == .route)
+        #expect(model.page == .home)
         #expect(model.plan?.routes.map(\.id) == routeIDs)
         #expect(model.navigationContext != nil)
     }
@@ -259,7 +260,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: state)
 
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
         #expect(model.locationPrompt == prompt)
         #expect(model.offersLocationSettings == offersSettings)
         await model.planning?.value
@@ -269,7 +270,7 @@ struct PlannerModelTests {
     @Test func routePagePlansOnceCurrentLocationArrives() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: .precise(nil))
-        #expect(model.page == .route)
+        #expect(model.page == .calculating)
         #expect(model.locationPrompt == nil)
         #expect(model.offersLocationSettings == false)
         await model.planning?.value
@@ -317,7 +318,8 @@ struct PlannerModelTests {
         let relaunched = makeBareModel(preferences: preferences)
 
         #expect(relaunched.activity == .running)
-        #expect(relaunched.pace == Pace(activity: .running, value: 5))
+        // 配速不再跨启动记忆：始终是该运动的默认配速。
+        #expect(relaunched.pace == Pace(activity: .running, value: 6))
     }
 
     @Test func choosingPaceSnapsToNearestPreset() {
@@ -352,7 +354,7 @@ struct PlannerModelTests {
 
         let model = makeBareModel(preferences: preferences)
         #expect(model.activity == .cycling)
-        #expect(model.pace == Pace(activity: .cycling, value: 20))
+        #expect(model.pace == Pace(activity: .cycling, value: 24))
 
         model.chooseActivity(.running)
         #expect(model.pace == Pace(activity: .running, value: 6))
@@ -543,10 +545,10 @@ struct PlannerModelTests {
         #expect(model.selectedPlace?.coordinate == destination.coordinate)
         model.confirmSettings()
         await model.planning?.value
-        let candidate = model.selectedRoute
-        #expect(candidate != nil)
-        if let candidate { #expect(model.departureUnavailableReason(for: candidate) == "实时导航需要精确位置") }
-        #expect(model.planOrigin == origin)
+        // 能算出路线但不能直接出发：同一张卡片说明原因，不进导航。
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == "实时导航需要精确位置")
+        #expect(model.departureCount == 0)
     }
 
     @Test func legacyCoordinateRecordsAreNotReusedButLoopShortcutAndSettingsSurvive() throws {
@@ -603,19 +605,18 @@ struct PlannerModelTests {
 
         await model.planning?.value
 
-        #expect(model.page == .route)
+        #expect(model.page == .home)
         #expect(model.plan?.recommended.distanceMeters == 5_000)
         #expect(model.isPlanning == false)
     }
 
-    @Test func changingParametersOnRoutePageReplans() async {
+    @Test func changingParametersWhileCalculatingReplans() async {
         // 跑步 6 分/公里：5 公里直达 30 分钟，期望 20 分钟只有直达。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        await model.planning?.value
-        #expect(model.plan?.recommended.durationSeconds.rounded() == 1_800)
+        #expect(model.page == .calculating)
 
-        // 改为 7 分/公里：35 分钟。
+        // 算路中改为 7 分/公里：旧规划作废，重新算 35 分钟。
         model.choosePace(Pace(activity: .running, value: 7))
         #expect(model.plan == nil)
         #expect(model.isPlanning)
@@ -624,12 +625,12 @@ struct PlannerModelTests {
 
         // 改为骑行 24 公里/小时：5 公里 750 秒。
         model.chooseActivity(.cycling)
-        await model.planning?.value
+        await replan(model)
         #expect(model.plan?.recommended.durationSeconds.rounded() == 750)
 
         model.chooseDuration(45)
         #expect(model.plan == nil)
-        await model.planning?.value
+        await replan(model)
         #expect(model.plan != nil)
         #expect(model.errorMessage == nil)
     }
@@ -658,7 +659,7 @@ struct PlannerModelTests {
         model.closeRoutePage()
         await pending?.value
 
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
         #expect(model.plan == nil)
         #expect(model.isPlanning == false)
     }
@@ -678,7 +679,7 @@ struct PlannerModelTests {
 
     @Test func startsOnPickerPage() {
         let model = makeBareModel(preferences: isolatedPreferences())
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
     }
 
     /// 下滑关闭运动设置：回到未选中的选点页，搜索词保留。
@@ -691,7 +692,7 @@ struct PlannerModelTests {
 
         model.closeRoutePage()
 
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
         #expect(model.plan == nil)
         #expect(model.selectedPlace == nil)
         #expect(model.destinationQuery == "终点")
@@ -712,7 +713,7 @@ struct PlannerModelTests {
 
         model.choose(destination)
 
-        #expect(model.page == .picker)
+        #expect(model.page == .home)
         #expect(model.selectedPlace == nil)
     }
 
@@ -754,7 +755,7 @@ struct PlannerModelTests {
         #expect(model.preferences.integer(forKey: "duration") == 20)
 
         model.chooseDuration(50)
-        await model.planning?.value
+        await replan(model)
         #expect(model.durationMinutes == 50)
         #expect(model.preferences.integer(forKey: "duration") == 50)
         #expect(model.navigationContext?.targetDurationSeconds == 3_000.0)
@@ -781,7 +782,7 @@ struct PlannerModelTests {
 
         // 7 分/公里 = 35 分钟，下限 35。
         model.choosePace(Pace(activity: .running, value: 7))
-        await model.planning?.value
+        await replan(model)
         #expect(model.durationFloor == 35)
         #expect(model.durationMinutes == 35)
         #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 35 分钟。")
@@ -789,14 +790,371 @@ struct PlannerModelTests {
 
         // 骑行 24 公里/小时 = 12.5 分钟，下限 15，低于记忆值：不再提示。
         model.chooseActivity(.cycling)
-        await model.planning?.value
+        await replan(model)
         #expect(model.durationFloor == 15)
         #expect(model.durationMinutes == 20)
         #expect(model.durationAdjustmentNotice == nil)
         #expect(model.preferences.integer(forKey: "duration") == 20)
     }
 
+    // MARK: - R1 首页重做：页面状态
+
+    private func makeHomeModel(
+        routes: any RouteProvider,
+        locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
+        search: any PlaceSearching = StubPlaceSearch(),
+        planTimeout: Duration = .seconds(8),
+        locatingTimeout: Duration = .seconds(10)
+    ) -> PlannerModel {
+        PlannerModel(
+            planner: RoutePlanner(routing: routes), placeSearch: search,
+            preferences: isolatedPreferences(), locationState: locationState, isMapServiceAllowed: true,
+            planTimeout: planTimeout, locatingTimeout: locatingTimeout, pinNameDelay: .zero
+        )
+    }
+
+    @Test func pageWalksHomeSettingsCalculatingFailedAndRetryBackToCalculating() async {
+        let routes = StubRouteProvider(direct: .failure(StubError()))
+        let model = makeHomeModel(routes: routes)
+        #expect(model.page == .home)
+
+        model.choose(destination)
+        #expect(model.page == .settings)
+
+        model.confirmSettings()
+        #expect(model.page == .calculating)
+        #expect(model.isPlanning)
+
+        await model.planning?.value
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == "替身路线服务失败")
+        #expect(model.isPlanning == false)
+
+        routes.direct = .success(route(row: 0, meters: 5_000))
+        model.retry()
+        #expect(model.page == .calculating)
+        #expect(model.errorMessage == nil)
+        await model.planning?.value
+        #expect(model.plan != nil)
+    }
+
+    @Test func successKeepsNavigationContextAndLeavesCalculating() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+
+        #expect(model.page == .home)
+        #expect(model.errorMessage == nil)
+        #expect(model.navigationContext?.destination.id == destination.id)
+        #expect(model.navigationContext?.route.distanceMeters == 5_000)
+    }
+
+    @Test func cancelCalculationReturnsToSettingsKeepingPlaceSportAndDuration() async {
+        let routes = ActivityRouteProvider(slow: .running, meters: [.running: 5_000])
+        let model = makeHomeModel(routes: routes)
+        model.chooseActivity(.running)
+        model.chooseDuration(45)
+        model.choose(destination)
+        model.confirmSettings()
+        let pending = model.planning
+        #expect(model.page == .calculating)
+
+        model.cancelCalculation()
+
+        #expect(model.page == .settings)
+        #expect(model.selectedPlace == destination)
+        #expect(model.activity == .running)
+        #expect(model.durationMinutes == 45)
+        #expect(model.isPlanning == false)
+        #expect(model.errorMessage == nil)
+        #expect(pending?.isCancelled == true)
+        await pending?.value
+        #expect(model.page == .settings)
+        #expect(model.plan == nil)
+    }
+
+    @Test func planTimeoutMovesToFailedAndCancelsInFlightPlan() async {
+        let model = makeHomeModel(routes: HangingRouteProvider(), planTimeout: .milliseconds(40))
+        model.choose(destination)
+        model.confirmSettings()
+        let inFlight = model.planning
+        #expect(model.page == .calculating)
+
+        await model.planTimeoutTask?.value
+
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == AppError.planTimedOut.localizedDescription)
+        #expect(inFlight?.isCancelled == true)
+        #expect(model.isPlanning == false)
+        #expect(model.plan == nil)
+    }
+
+    @Test func backToHomeKeepsChosenPlaceAndDuration() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        model.chooseDuration(50)
+        model.choose(destination)
+        model.backToHome()
+        #expect(model.page == .home)
+        #expect(model.selectedPlace == destination)
+        #expect(model.durationMinutes == 50)
+    }
+
+    @Test func retryOnlyWorksFromFailed() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        model.retry()
+        #expect(model.page == .home)
+        #expect(model.planning == nil)
+    }
+
+    // MARK: - R1 首页重做：大头针出发
+
+    @Test func startLoopAtPinOpensSettingsAndDepartsFromPinPoint() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        let far = Coordinate(latitude: 0.02, longitude: 0)
+        model.mapDidStop(at: far)
+
+        model.startLoop()
+
+        #expect(model.page == .settings)
+        #expect(model.origin == far)
+        #expect(model.isLoop)
+        #expect(model.selectedPlace?.coordinate == far)
+    }
+
+    @Test func startLoopNearUserKeepsLiveLocationAsOrigin() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        model.mapDidStop(at: Coordinate(latitude: 0.0004, longitude: 0))
+
+        model.startLoop()
+
+        #expect(model.origin == origin)
+        #expect(model.manualOrigin == nil)
+        #expect(model.selectedPlace?.coordinate == origin)
+    }
+
+    @Test(arguments: [LocationState.notDetermined, .denied, .precise(nil)])
+    func startLoopWorksBeforeLocationIsKnown(state: LocationState) {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
+        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        model.mapDidStop(at: center)
+
+        model.startLoop()
+
+        #expect(model.page == .settings)
+        #expect(model.origin == center)
+        #expect(model.locationBanner != .locating || state == .precise(nil))
+    }
+
+    @Test func startLoopWithoutAnyMapCenterDoesNothing() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
+        model.startLoop()
+        #expect(model.page == .home)
+    }
+
+    @Test func loopFromPinNearUserPlansLoopAndKeepsNavigationContext() async {
+        let routes = StubRouteProvider(
+            direct: .failure(StubError()),
+            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
+        )
+        let model = makeHomeModel(routes: routes)
+        model.mapDidStop(at: Coordinate(latitude: 0.0004, longitude: 0))
+        model.startLoop()
+        model.confirmSettings()
+        await model.planning?.value
+
+        #expect(model.page == .home)
+        #expect(routes.detourRequestCount == 3)
+        #expect(model.navigationContext?.isLoop == true)
+        #expect(model.navigationContext?.destination.coordinate == origin)
+    }
+
+    @Test func loopFromPinFarFromUserFailsWithoutAlertAndExplainsDistance() async {
+        let routes = StubRouteProvider(
+            direct: .failure(StubError()),
+            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
+        )
+        let model = makeHomeModel(routes: routes)
+        model.mapDidStop(at: Coordinate(latitude: 0.02, longitude: 0))
+        model.startLoop()
+        model.confirmSettings()
+        await model.planning?.value
+
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == "离路线起点超过 200 米")
+    }
+
+    @Test func deniedLocationLoopFromPinFailsWithPermissionReason() async {
+        let routes = StubRouteProvider(
+            direct: .failure(StubError()),
+            detours: [.success(route(row: 1, meters: 5_000)), .success(route(row: 2, meters: 5_100)), .success(route(row: 3, meters: 4_900))]
+        )
+        let model = makeHomeModel(routes: routes, locationState: .denied)
+        model.mapDidStop(at: origin)
+        model.startLoop()
+        model.confirmSettings()
+        await model.planning?.value
+
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == "实时导航需要精确位置")
+    }
+
+    // MARK: - R1 首页重做：大头针下的地址
+
+    @Test func pinAddressResolvesToTheReverseGeocodedName() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  search: StubPinSearch(.success("人民路 1 号")))
+        #expect(model.pinAddress == .resolving)
+        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        model.mapDidStop(at: center)
+        #expect(model.pinAddress == .resolving)
+
+        await model.updatePinName()
+
+        #expect(model.pinAddress == .resolved("人民路 1 号"))
+        #expect(model.pinPlace.name == "人民路 1 号")
+    }
+
+    @Test func pinAddressFallsBackToCoordinateWhenGeocodingFails() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  search: StubPinSearch(.failure(StubError())))
+        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        model.mapDidStop(at: center)
+
+        await model.updatePinName()
+
+        #expect(model.pinAddress == .failed(center))
+    }
+
+    @Test func pinAddressKeepsShownTextWhileDraggingAndChangesWhenMapSettles() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  search: StubPinSearch(.success("甲路")))
+        model.mapDidStop(at: Coordinate(latitude: 31.2, longitude: 121.4))
+        await model.updatePinName()
+        #expect(model.pinAddress == .resolved("甲路"))
+
+        model.mapWillMove()
+        #expect(model.pinAddress == .resolved("甲路"))
+
+        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
+        #expect(model.pinAddress == .resolving)
+    }
+
+    @Test func coordinateTextIsFourDecimalsAndSpokenTextTwo() {
+        let point = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        #expect(Formatting.coordinate(point) == "31.2304, 121.4737")
+        #expect(Formatting.spokenCoordinate(point) == "31.23, 121.47")
+    }
+
+    // MARK: - R1 首页重做：最近与估算
+
+    @Test func homeRecentsAreAtMostTwoInOrderAndNeverLoopRecords() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+        func place(_ id: String, _ lat: Double) -> Place {
+            Place(id: id, name: id, subtitle: "\(id)路", coordinate: Coordinate(latitude: lat, longitude: 1))
+        }
+        model.recordRecent(place("a", 1))
+        model.recordRecent(place("b", 2))
+        model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 5, longitude: 5)))
+        model.recordRecent(place("c", 3))
+
+        #expect(model.homeRecents.map(\.id) == ["c", "b"])
+        #expect(model.homeRecents.allSatisfy { !$0.isLoopRecord })
+        #expect(model.recentPlaces.count == 4)
+    }
+
+    @Test func homeRecentsAreEmptyWhenOnlyLoopRecordsExist() {
+        let model = makeBareModel(preferences: isolatedPreferences())
+        model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 5, longitude: 5)))
+        #expect(model.homeRecents.isEmpty)
+    }
+
+    @Test func estimatedDistanceUsesTheDefaultPaceOfTheSport() {
+        #expect(abs(PlannerModel.estimatedDistanceMeters(activity: .walking, minutes: 60) - 5_000) < 0.001)
+        #expect(abs(PlannerModel.estimatedDistanceMeters(activity: .running, minutes: 30) - 5_000) < 0.001)
+        #expect(abs(PlannerModel.estimatedDistanceMeters(activity: .cycling, minutes: 30) - 12_000) < 0.001)
+        let model = makeBareModel(preferences: isolatedPreferences())
+        #expect(abs(model.estimatedDistanceMeters - 12_000) < 0.001)
+        model.chooseActivity(.walking)
+        model.chooseDuration(60)
+        #expect(abs(model.estimatedDistanceMeters - 5_000) < 0.001)
+    }
+
+    @Test func storedPaceNeverLeaksIntoTheEstimate() {
+        let preferences = isolatedPreferences()
+        preferences.set(30.0, forKey: "pace.cycling")
+        let model = makeBareModel(preferences: preferences)
+        #expect(model.pace == Pace.initial(for: .cycling))
+        model.chooseActivity(.running)
+        #expect(model.pace == Pace.initial(for: .running))
+    }
+
+    // MARK: - R1 首页重做：定位
+
+    @Test func locatingBannerFlipsToFailureCopyAfterTimeout() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  locationState: .precise(nil), locatingTimeout: .milliseconds(40))
+        #expect(model.locationBanner == .locating)
+        #expect(model.locationBannerText == "正在找你的位置…")
+
+        await model.locatingTask?.value
+
+        #expect(model.locationBanner == .failed)
+        #expect(model.locationBannerText == "打开定位后才能规划路线 · 去设置")
+
+        model.locationState = .precise(origin)
+        #expect(model.locationBanner == nil)
+        #expect(model.locationBannerText == nil)
+    }
+
+    @Test func locatingBannerDisappearsWhenFixArrivesBeforeTimeout() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  locationState: .precise(nil), locatingTimeout: .milliseconds(60))
+        model.locationState = .precise(origin)
+        await model.locatingTask?.value
+        #expect(model.locationBanner == nil)
+    }
+
+    @Test(arguments: [LocationState.denied, .restricted, .approximate(nil)])
+    func missingPermissionShowsFailureBannerImmediately(state: LocationState) {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
+        #expect(model.locationBanner == .failed)
+        #expect(model.locationBannerText == "打开定位后才能规划路线 · 去设置")
+    }
+
+    @Test func firstLaunchShowsNoLocationBannerAndModelAsksForNothing() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: .notDetermined)
+        #expect(model.locationBanner == nil)
+    }
+
+    @Test func locationServiceDoesNotRequestAuthorizationUntilAsked() {
+        let manager = SpyLocationManager(status: .notDetermined)
+        let service = LocationService(manager: manager)
+
+        service.setUpdatesAllowed(true)
+        #expect(manager.authorizationRequests == 0)
+
+        service.requestAuthorizationIfNeeded()
+        #expect(manager.authorizationRequests == 1)
+    }
+
+    @Test(arguments: [CLAuthorizationStatus.denied, .restricted, .authorizedWhenInUse])
+    func locationServiceAsksOnlyWhenNotDetermined(status: CLAuthorizationStatus) {
+        let manager = SpyLocationManager(status: status)
+        let service = LocationService(manager: manager)
+        service.requestAuthorizationIfNeeded()
+        #expect(manager.authorizationRequests == 0)
+    }
+
     // MARK: - Helpers
+
+    /// 回到运动设置再点一次「开始」，等规划结束（首页没有路线页，参数变化后靠重新开始来重算）。
+    private func replan(_ model: PlannerModel) async {
+        model.choose(model.selectedPlace ?? destination)
+        model.confirmSettings()
+        await model.planning?.value
+    }
 
     private func isolatedPreferences() -> UserDefaults {
         UserDefaults(suiteName: "PlannerModelTests.\(UUID().uuidString)")!
@@ -833,7 +1191,10 @@ struct PlannerModelTests {
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
             locationState: locationState ?? .precise(origin),
-            isMapServiceAllowed: true
+            isMapServiceAllowed: true,
+            // 并行测试下主线程可能被数百个用例挤占，真实 8 秒倒计时会先于假算路完成而误判超时。
+            planTimeout: .seconds(60),
+            locatingTimeout: .seconds(60)
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
@@ -903,6 +1264,38 @@ private struct ActivityRouteProvider: RouteProvider {
             navigationSteps: []
         )
     }
+}
+
+/// 永远不返回的路线提供者：只在任务被取消时抛出，用来验证超时会取消进行中的规划。
+private struct HangingRouteProvider: RouteProvider {
+    func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
+        try await Task.sleep(for: .seconds(60))
+        throw StubError()
+    }
+}
+
+/// 大头针反向地理编码的替身。
+private struct StubPinSearch: PlaceSearching {
+    let result: Result<String, Error>
+    init(_ result: Result<String, Error>) { self.result = result }
+    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] { [] }
+    func namePin(at coordinate: Coordinate) async throws -> String { try result.get() }
+}
+
+/// 只数「请求授权」次数的定位管理器替身。
+private final class SpyLocationManager: CLLocationManager {
+    private let status: CLAuthorizationStatus
+    private(set) var authorizationRequests = 0
+
+    init(status: CLAuthorizationStatus) {
+        self.status = status
+        super.init()
+    }
+
+    override var authorizationStatus: CLAuthorizationStatus { status }
+    override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
+    override func startUpdatingLocation() {}
+    override func stopUpdatingLocation() {}
 }
 
 private struct StubPlaceSearch: PlaceSearching {

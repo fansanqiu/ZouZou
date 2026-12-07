@@ -412,6 +412,8 @@ enum AppError: LocalizedError, Equatable {
     /// 地图服务正常，但附近找不到回头路可接受的绕圈路线。
     case loopUnavailable
     case locationUnavailable
+    /// 算路超过 8 秒还没有结果。
+    case planTimedOut
 
     var errorDescription: String? {
         switch self {
@@ -421,6 +423,7 @@ enum AppError: LocalizedError, Equatable {
         case .noRoute: "当前条件下没有可用路线。"
         case .loopUnavailable: "这附近不好绕圈。"
         case .locationUnavailable: "正在等待当前位置。"
+        case .planTimedOut: "算得太久了，网络可能不太好。"
         }
     }
 }

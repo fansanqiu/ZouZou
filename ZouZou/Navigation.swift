@@ -166,6 +166,109 @@ enum NavigationGeometry {
     }
 }
 
+/// 「换一条」的结果。成功：震动 + 语音；失败：震动 + 面板里一行字，从不弹 Alert。
+enum RouteRefreshOutcome: Equatable, Sendable {
+    /// 换成了另一条路线（剩余目标时长用完时，规划逻辑给的是直达路线）。
+    case replaced
+    case failed(RouteRefreshFailure)
+
+    var effects: RouteRefreshEffects {
+        switch self {
+        case .replaced:
+            RouteRefreshEffects(haptic: .success, spokenText: "已换一条路线", panelMessage: nil)
+        case .failed(let failure):
+            RouteRefreshEffects(haptic: .error, spokenText: nil, panelMessage: failure.message)
+        }
+    }
+}
+
+enum RouteRefreshFailure: Equatable, Sendable {
+    /// 当前不能换路线（没在导航、定时往返、正在换或已到达）。
+    case unavailable
+    case locationUnavailable
+    /// 5 次都没拿到可用的新路线（重复或起点离当前位置超过 200 米）。
+    case noUsableRoute
+    /// 路线服务本身出错。
+    case serviceFailed
+
+    var message: String {
+        switch self {
+        case .unavailable: "现在不能换路线"
+        case .locationUnavailable: "还没定位到你，稍后再试"
+        case .noUsableRoute: "附近暂时没有合适的新路线"
+        case .serviceFailed: "换路线失败，请稍后再试"
+        }
+    }
+}
+
+struct RouteRefreshEffects: Equatable, Sendable {
+    enum Haptic: Equatable, Sendable { case success, error }
+    let haptic: Haptic
+    /// 成功时播报的话；失败不播报。
+    let spokenText: String?
+    /// 面板里的那一行字：失败的原因；成功为 nil。
+    let panelMessage: String?
+}
+
+enum RouteRefresh {
+    /// 每次「换一条」最多向路线服务要这么多次。
+    static let maximumAttempts = 5
+    /// 要避开的路线：当前路线 + 之前用过的最近 5 条，所以记住这么多条（含当前路线）。
+    static let candidateMemory = 6
+    /// 离起点（直线）不到这么多米，按第一次规划：总耗时与最初相同。
+    static let nearStartDistance: Double = 200
+    /// 剩余目标时长的下限（秒）：10 分钟。
+    static let minimumRemainingSeconds: TimeInterval = 600
+
+    /// 当前位置离起点不到 200 米（严格小于）：按第一次规划。正好 200 米算「200 米以上」。
+    static func isNearStart(distance: Double) -> Bool {
+        distance < nearStartDistance
+    }
+
+    enum Plan: Equatable, Sendable {
+        /// 不到 200 米：和最初一样的总耗时。
+        case firstPlan(target: TimeInterval)
+        /// 200 米以上：剩余目标 = 原计划 − 已用时，最少 10 分钟；
+        /// 剩余不大于零时为 0，表示规划和重算一样只走直达路线。
+        case remaining(target: TimeInterval)
+    }
+
+    static func plan(distanceFromStart: Double, elapsed: TimeInterval, originalDuration: TimeInterval) -> Plan {
+        guard !isNearStart(distance: distanceFromStart) else { return .firstPlan(target: originalDuration) }
+        let remaining = originalDuration - elapsed
+        guard remaining > 0 else { return .remaining(target: 0) }
+        return .remaining(target: max(remaining, minimumRemainingSeconds))
+    }
+
+    /// 新路线的起点离当前位置不超过 200 米（含 200 米）才可用。
+    static func isStartUsable(distance: Double) -> Bool {
+        distance <= NavigationGeometry.maximumStartDistance
+    }
+
+    enum Verdict: Equatable, Sendable {
+        case usable
+        /// 与最近的候选路线重复。
+        case repeated
+        /// 起点离当前位置超过 200 米（或路线没有几何）。
+        case startTooFar
+    }
+
+    /// 判断一条候选路线能不能用：先看是否重复，再看起点离当前位置是否在 200 米内。
+    static func evaluate(_ candidate: RouteCandidate, from location: Coordinate, excluding signatures: Set<String>) -> Verdict {
+        guard candidate.coordinates.count > 1, let start = candidate.coordinates.first else { return .startTooFar }
+        if signatures.contains(RoutePlanner.routeSignature(for: candidate)) { return .repeated }
+        return isStartUsable(distance: location.distance(to: start)) ? .usable : .startTooFar
+    }
+}
+
+/// 导航面板：「换一条」只在展开的面板里出现；定时往返没有路线，也没有它。
+enum NavigationPanelPolicy {
+    static func showsRefresh(isExpanded: Bool, isTimedTrip: Bool, state: NavigationState) -> Bool {
+        guard isExpanded, !isTimedTrip else { return false }
+        return state == .navigating || state == .guidingBack
+    }
+}
+
 /// 重算器：按规划请求返回一条路线。期望总耗时为 0 表示剩余目标时长已用完，只要直达路线。
 typealias NavigationRerouter = @Sendable (RoutePlanRequest) async throws -> RouteCandidate
 
@@ -185,15 +288,30 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private(set) var distanceFromRoute: Double?
     /// 定时往返（v25 §6）：导航中为 true；计时卡、往回走提醒、回家判定都用它。
     private(set) var isTimedTrip = false
+    /// 隐藏地图：不画路线、不播转向，只继续计时与定位。
+    var isMapHidden = false
     /// 定时往返：已提醒「该往回走了」。只提醒一次。
     private(set) var hasRemindedReturn = false
     /// 定时往返提醒时刻已过、还没回家：计时卡文案换成「该往回走了」。
     var isReminderActive: Bool { isTimedTrip && hasRemindedReturn && isActive }
     var lastSpokenText = ""
+    /// 到达次数：同一次导航只会是 0 或 1，结束卡只出现一次。
+    private(set) var arrivalCount = 0
+    /// 「换一条」正在请求路线。
+    private(set) var isRefreshingRoute = false
+    /// 最近一次「换一条」的结果；失败时面板里显示它的那一行字。
+    private(set) var refreshOutcome: RouteRefreshOutcome?
+    /// 记住的候选路线条数（含当前路线）；导航开始、结束或到达后为 0。
+    var recentRouteCount: Int { recentRouteSignatures.count }
+    /// 每次「换一条」出结果递增，界面用它触发震动。
+    private(set) var refreshFeedbackID = 0
+    /// 面板里「换一条」失败的那一行字；成功、重新换或结束后为 nil。
+    var refreshMessage: String? { refreshOutcome?.effects.panelMessage }
     var errorMessage: String?
 
     @ObservationIgnored private let locationManager = CLLocationManager()
-    @ObservationIgnored private let speaker = AVSpeechSynthesizer()
+    /// 播报：音量档位、音频会话、打断恢复都在它里面；界面上的音量按钮直接用它。
+    @ObservationIgnored let announcer: VoiceAnnouncer
     @ObservationIgnored private let rerouter: NavigationRerouter
     @ObservationIgnored private let usesSystemServices: Bool
     @ObservationIgnored private var steps: [NavigationStep] = []
@@ -217,18 +335,25 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var guidingBackSince: Date?
     @ObservationIgnored private var lastRerouteAt: Date?
     @ObservationIgnored private var rerouteTask: Task<Void, Never>?
+    /// 最近的候选路线签名（含当前路线），最多 5 条；「换一条」要避开它们。
+    @ObservationIgnored private var recentRouteSignatures: [String] = []
+    /// 每次「换一条」开始、导航开始或结束时递增；过期的结果不再写入状态。
+    @ObservationIgnored private var refreshGeneration = 0
     /// 每次取消或发起重算递增；旧任务结束时只在代数一致时才清理引用、写入状态。
     @ObservationIgnored private var rerouteGeneration = 0
 
     init(
         usesSystemServices: Bool = true,
+        announcer: VoiceAnnouncer? = nil,
         rerouter: @escaping NavigationRerouter = { request in
             try await RoutePlanner().plan(request).recommended
         }
     ) {
         self.usesSystemServices = usesSystemServices
         self.rerouter = rerouter
+        self.announcer = announcer ?? (usesSystemServices ? .system() : .silent())
         super.init()
+        if usesSystemServices { self.announcer.observeInterruptions() }
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.distanceFilter = 5
@@ -238,6 +363,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     var isActive: Bool { state != .idle }
     var isMoving: Bool { state == .navigating || state == .guidingBack || state == .rerouting }
+    /// 当前定位（最近一次有效定位）；隐藏地图的指针用它算方位。
+    var currentLocation: Coordinate? { lastLocation }
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
@@ -254,6 +381,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         }
 
         cancelReroute()
+        resetRefresh()
+        arrivalCount = 0
         route = context.route
         origin = context.origin
         destination = context.destination
@@ -261,6 +390,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         pace = context.pace
         targetDuration = context.targetDurationSeconds
         isTimedTrip = context.isTimedTrip
+        isMapHidden = false
         hasRemindedReturn = false
         steps = context.isTimedTrip ? [] : (context.route.navigationSteps ?? [])
         startedAt = now
@@ -277,10 +407,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
         state = .navigating
         if usesSystemServices {
-            configureAudio()
             locationManager.allowsBackgroundLocationUpdates = true
             locationManager.showsBackgroundLocationIndicator = true
             locationManager.startUpdatingLocation()
+        }
+        do {
+            try announcer.prepareForAnnouncements()
+        } catch {
+            errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
         }
         if isTimedTrip {
             speak("开始定时往返，到时间会提醒你往回走")
@@ -288,21 +422,24 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             speak(steps.first?.instruction ?? "开始导航")
         }
         NavigationLog.route(context.route.coordinates)
+        rememberRoute(context.route)
     }
 
     func stop() {
         cancelReroute()
+        resetRefresh()
+        arrivalCount = 0
         if usesSystemServices {
             locationManager.stopUpdatingLocation()
-            speaker.stopSpeaking(at: .immediate)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+        announcer.finish()
         state = .idle
         startedAt = nil
         route = nil
         origin = nil
         destination = nil
         isTimedTrip = false
+        isMapHidden = false
         hasRemindedReturn = false
         lastLocation = nil
         travelledDistanceMeters = 0
@@ -313,6 +450,22 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceToNextStep = nil
         distanceRemaining = 0
         resetDeviation()
+    }
+
+    private func resetRefresh() {
+        refreshGeneration += 1
+        recentRouteSignatures = []
+        isRefreshingRoute = false
+        refreshOutcome = nil
+    }
+
+    private func rememberRoute(_ route: RouteCandidate) {
+        let signature = RoutePlanner.routeSignature(for: route)
+        recentRouteSignatures.removeAll { $0 == signature }
+        recentRouteSignatures.append(signature)
+        if recentRouteSignatures.count > RouteRefresh.candidateMemory {
+            recentRouteSignatures.removeFirst(recentRouteSignatures.count - RouteRefresh.candidateMemory)
+        }
     }
 
     private func cancelReroute() {
@@ -355,6 +508,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
         if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
         lastLocation = location
+
+        // 隐藏地图：只继续计时与定位，不做路线匹配、不播转向、不判到达。
+        if isMapHidden { return }
 
         // 定时往返（v25 §6）：无路线无转向；到一半提醒一次，距起点 50 米判回家。
         if isTimedTrip {
@@ -456,7 +612,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func updatePrompt(distance: Double?) {
-        guard !isTimedTrip else { return }
+        guard !isTimedTrip, !isMapHidden else { return }
         guard let distance, steps.indices.contains(nextStepIndex) else { return }
         let instruction = steps[nextStepIndex].instruction
         currentInstruction = instruction
@@ -475,7 +631,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func reroute(from location: Coordinate, now: Date) {
-        guard !isTimedTrip else { return }
+        guard !isTimedTrip, !isRefreshingRoute else { return }
         guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
@@ -519,6 +675,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     private func applyRerouted(_ newRoute: RouteCandidate, origin: Coordinate, activity: Activity) {
         route = newRoute
+        rememberRoute(newRoute)
         self.origin = origin
         steps = newRoute.navigationSteps ?? []
         progressShapeIndex = 0
@@ -534,6 +691,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     private func arrive() {
         state = .arrived
+        arrivalCount += 1
+        // 到达后候选记录清空（下一次导航重新开始计数）。
+        recentRouteSignatures = []
         distanceRemaining = 0
         distanceToNextStep = nil
         currentInstruction = isTimedTrip ? "到家了" : "已到达目的地"
@@ -547,27 +707,104 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         return max(0, now.timeIntervalSince(startedAt))
     }
 
-    private func configureAudio() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
-            try session.setActive(true)
-        } catch {
-            errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
-        }
-    }
-
     private func speak(_ text: String) {
         lastSpokenText = text
-        guard usesSystemServices else { return }
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = 0.48
-        speaker.speak(utterance)
+        announcer.announce(text)
     }
 
     func clearError() {
         errorMessage = nil
+    }
+
+    /// 「换一条」（只在导航面板展开时可用）：
+    /// 向路线服务要一条避开当前路线和最近 5 条旧路线的新路线，最多试 5 次，起点必须在当前位置 200 米内。
+    /// 离起点（直线）不到 200 米按第一次规划，总耗时与最初相同；
+    /// 200 米以上只规划「原计划 − 已用时」，剩余不足 10 分钟取 10 分钟；
+    /// 剩余目标时长不大于零时传 0，由规划逻辑直接给直达路线，不改成起点。
+    /// 成功：震动 + 语音；失败：震动 + 面板一行字，路线不变。已用时与已走距离都不动。
+    @discardableResult
+    func refreshRoute(now: Date = .now) async -> RouteRefreshOutcome {
+        guard state == .navigating || state == .guidingBack, !isTimedTrip, !isRefreshingRoute,
+              let route, let destination, let activity, let pace, let tripStart
+        else { return .failed(.unavailable) }
+        guard let location = lastLocation else { return finishRefresh(.failed(.locationUnavailable)) }
+
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        isRefreshingRoute = true
+        refreshOutcome = nil
+
+        let plan = RouteRefresh.plan(
+            distanceFromStart: location.distance(to: tripStart),
+            elapsed: elapsedTime(at: now),
+            originalDuration: targetDuration
+        )
+        let requestTarget: TimeInterval
+        switch plan {
+        case .firstPlan(let target), .remaining(let target):
+            requestTarget = target
+        }
+        let forcesPointToPoint = loopDistance == nil
+        let requestDestination: Coordinate = forcesPointToPoint
+            ? (route.coordinates.last ?? destination.coordinate)
+            : destination.coordinate
+        // 避开当前路线和之前用过的最近 5 条；本次已被拒绝的候选也算「重复」，不再接受。
+        var excluded = Set(recentRouteSignatures)
+
+        for _ in 0..<RouteRefresh.maximumAttempts {
+            let candidate: RouteCandidate
+            do {
+                candidate = try await rerouter(RoutePlanRequest(
+                    origin: location,
+                    destination: requestDestination,
+                    activity: activity,
+                    pace: pace,
+                    targetDuration: requestTarget,
+                    excludingSignatures: excluded,
+                    forcesPointToPoint: forcesPointToPoint
+                ))
+            } catch {
+                guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
+                return finishRefresh(.failed(.serviceFailed))
+            }
+            guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
+
+            let current = lastLocation ?? location
+            switch RouteRefresh.evaluate(candidate, from: current, excluding: excluded) {
+            case .usable:
+                applyRefreshed(candidate, at: current, activity: activity, now: now)
+                return finishRefresh(.replaced)
+            case .repeated, .startTooFar:
+                excluded.insert(RoutePlanner.routeSignature(for: candidate))
+            }
+        }
+        return finishRefresh(.failed(.noUsableRoute))
+    }
+
+    /// 等路线服务时导航已结束、已到达或重新开始：结果作废，不震动、不播报，也不留下「正在换」的状态。
+    private func abandonRefresh(_ generation: Int) -> RouteRefreshOutcome {
+        if refreshGeneration == generation { isRefreshingRoute = false }
+        return .failed(.unavailable)
+    }
+
+    private func refreshIsCurrent(_ generation: Int) -> Bool {
+        refreshGeneration == generation && (state == .navigating || state == .guidingBack)
+    }
+
+    private func applyRefreshed(
+        _ newRoute: RouteCandidate, at location: Coordinate, activity: Activity, now: Date
+    ) {
+        applyRerouted(newRoute, origin: location, activity: activity)
+        lastRerouteAt = now
+    }
+
+    /// 记录结果、递增反馈编号；成功时播报。
+    private func finishRefresh(_ outcome: RouteRefreshOutcome) -> RouteRefreshOutcome {
+        isRefreshingRoute = false
+        refreshOutcome = outcome
+        refreshFeedbackID += 1
+        if let text = outcome.effects.spokenText { speak(text) }
+        return outcome
     }
 
     func waitForReroute() async {

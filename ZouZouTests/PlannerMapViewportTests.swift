@@ -1,4 +1,5 @@
 import CoreLocation
+import SwiftUI
 import Foundation
 import MapKit
 import Testing
@@ -201,18 +202,18 @@ struct PlannerMapViewportTests {
         let refreshedSettings = PlannerMapPreviewFitKey(viewport: compact, page: .settings, geometry: endpoints)
         #expect(settings == refreshedSettings)
 
-        let route = PlannerMapPreviewFitKey(viewport: compact, page: .route, geometry: endpoints)
+        let route = PlannerMapPreviewFitKey(viewport: compact, page: .calculating, geometry: endpoints)
         #expect(settings != route)
 
         let withRoute = PlannerMapPreviewFitKey.Geometry(
             routes: [UUID()], origin: endpoints.origin, destination: endpoints.destination
         )
-        let plannedRoute = PlannerMapPreviewFitKey(viewport: compact, page: .route, geometry: withRoute)
+        let plannedRoute = PlannerMapPreviewFitKey(viewport: compact, page: .calculating, geometry: withRoute)
         #expect(route != plannedRoute)
 
         let resized = PlannerMapViewport(bounds: CGRect(x: 0, y: 0, width: 440, height: 840),
                                          safeArea: compact.safeArea, isWideLayout: false)
-        let resizedRoute = PlannerMapPreviewFitKey(viewport: resized, page: .route, geometry: endpoints)
+        let resizedRoute = PlannerMapPreviewFitKey(viewport: resized, page: .calculating, geometry: endpoints)
         #expect(route != resizedRoute)
     }
 }
@@ -383,5 +384,57 @@ struct PlannerLocationRequestTests {
         let retryCommand = request.claim(second, fix: native, access: precise, at: tap + 2)
         #expect(!staleCommand)
         #expect(retryCommand)
+    }
+}
+
+/// 首页头像配色与选点面板在最大字号下的排布（纯逻辑）。
+struct HomePanelStyleTests {
+    private func resolved(_ color: UIColor, dark: Bool) -> UIColor {
+        color.resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+    }
+
+    private func luminance(_ color: UIColor) -> Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ c: CGFloat) -> Double {
+            let v = Double(c)
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    private func contrast(_ a: UIColor, _ b: UIColor) -> Double {
+        let (hi, lo) = (max(luminance(a), luminance(b)), min(luminance(a), luminance(b)))
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    @Test func avatarGlyphIsWhiteInLightMode() {
+        let glyph = resolved(Theme.avatarGlyphUIColor, dark: false)
+        #expect(glyph == resolved(.white, dark: false))
+    }
+
+    @Test func avatarGlyphIsSystemBackgroundInDarkMode() {
+        let glyph = resolved(Theme.avatarGlyphUIColor, dark: true)
+        #expect(glyph == resolved(.systemBackground, dark: true))
+    }
+
+    @Test func avatarGlyphIsReadableInBothModes() {
+        for dark in [false, true] {
+            let fill = resolved(Theme.accent, dark: dark)
+            let glyph = resolved(Theme.avatarGlyphUIColor, dark: dark)
+            #expect(contrast(fill, glyph) >= 4.5)
+        }
+    }
+
+    @Test func headerStaysPinnedAtRegularSizes() {
+        #expect(PickerLayout.pinsHeader(for: .large))
+        #expect(PickerLayout.pinsHeader(for: .xxxLarge))
+        #expect(PickerLayout.pinsHeader(for: .accessibility1) == false)
+    }
+
+    @Test func headerScrollsWithListAtAccessibilitySizes() {
+        for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
+            #expect(PickerLayout.pinsHeader(for: size) == false)
+        }
     }
 }

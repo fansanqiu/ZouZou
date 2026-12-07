@@ -15,6 +15,16 @@ enum Formatting {
             : String(format: "%.1f 公里", meters / 1_000)
     }
 
+    /// 坐标文字：四位小数，用于大头针查不到地址时显示。
+    static func coordinate(_ point: Coordinate) -> String {
+        String(format: "%.4f, %.4f", point.latitude, point.longitude)
+    }
+
+    /// 旁白读的坐标：两位小数。
+    static func spokenCoordinate(_ point: Coordinate) -> String {
+        String(format: "%.2f, %.2f", point.latitude, point.longitude)
+    }
+
     /// 已运动时长：不到一小时为 mm:ss，否则为 h:mm:ss。
     static func elapsed(_ seconds: TimeInterval) -> String {
         let total = Int(seconds)
@@ -57,6 +67,13 @@ enum Theme {
     /// 主色上的文字：浅色为白，深色为深绿 #06281A。
     static let onAccentUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 6 / 255, green: 40 / 255, blue: 26 / 255, alpha: 1) : .white
+    }
+    /// 首页头像里的人形：浅色白（深绿底约 6:1），深色改用系统背景色（近黑，浅绿底约 9:1）。
+    /// 只给 `HomeAvatar` 用；用户中心的无图头像用 secondaryLabel 叠 tertiarySystemFill，不走这里。
+    static let avatarGlyphUIColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemBackground.resolvedColor(with: traits)
+            : .white
     }
     /// 备选路线：灰绿 #8FA79A。
     static let alternateRoute = UIColor(red: 143 / 255, green: 167 / 255, blue: 154 / 255, alpha: 1)

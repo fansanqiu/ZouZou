@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>走走 · 把运动塞进回家的路</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="走走是个人使用的路线规划 App：告诉它你愿意花多少时间，它给你一条散步、跑步或骑行的路线，正好到家。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2323704F'/%3E%3Cpath d='M8 20c4-8 12-8 16-2' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --tint:#23704F; --on-tint:#fff; --soft:rgba(35,112,79,.09);
+  --bg:#FAFAF7; --ink:#1E2B24; --muted:#5C6B62; --card:#fff; --line:#E4E7E3;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --tint:#5BC08E; --on-tint:#06281A; --soft:rgba(91,192,142,.14);
+    --bg:#101613; --ink:#E8EDEA; --muted:#9AA8A0; --card:#18201B; --line:#26302A; }
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.7 -apple-system,"SF Pro","PingFang SC","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:720px;margin:0 auto;padding:0 24px}
+a{color:var(--tint)}
+a:focus-visible{outline:2px solid var(--tint);outline-offset:3px;border-radius:4px}
+.hero{padding:72px 0 56px}
+.hero img{width:76px;height:76px;border-radius:18px;box-shadow:0 8px 24px rgba(35,112,79,.25);display:block;margin-bottom:28px}
+h1{font-size:clamp(32px,6.6vw,44px);line-height:1.18;font-weight:700;letter-spacing:-.02em;max-width:16em}
+.sub{margin-top:18px;color:var(--muted);font-size:19px;max-width:34em}
+.cta{margin-top:30px;display:inline-block;padding:14px 28px;border-radius:999px;background:var(--soft);color:var(--muted);font-weight:600}
+.route{margin:36px 0 0;max-width:540px;width:100%;height:auto;display:block}
+.route .path{stroke:var(--tint);stroke-dasharray:340;stroke-dashoffset:340}
+@media (prefers-reduced-motion: no-preference){
+  .route .path{animation:draw 1.6s .3s ease-out forwards}
+  @keyframes draw{to{stroke-dashoffset:0}}
+}
+.scenes{padding:8px 0 8px}
+.scenes h2, .how h2{font-size:24px;font-weight:700;letter-spacing:-.01em;margin-bottom:20px}
+.scene{background:var(--card);border-radius:16px;padding:22px 22px 18px;margin-bottom:14px}
+.scene h3{font-size:18px;font-weight:650}
+.scene p{margin-top:8px;color:var(--muted)}
+.scene img{margin-top:16px;width:180px;border-radius:14px;border:1px solid var(--line);display:block}
+.how{padding:44px 0 8px}
+.how p{color:var(--muted);max-width:36em}
+.privacy{padding:44px 0 64px}
+.privacy .box{background:var(--soft);border-radius:16px;padding:18px 22px;color:var(--ink)}
+.privacy a{display:inline-block;margin-top:6px}
+footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:14px}
+footer nav{display:flex;gap:20px;flex-wrap:wrap;margin-top:6px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <section class="hero">
+    <img src="assets/icon-1024.png" alt="走走应用图标" width="76" height="76">
+    <h1>把运动塞进回家的路。<br>定好时间，正好到家。</h1>
+    <p class="sub">散步、跑步、骑行——不是督促你训练，是帮你把运动塞进日常。告诉走走你愿意花多少时间回家，它给你一条合适的路线。</p>
+    <span class="cta">用 TestFlight 安装（内测即将开放）</span>
+    <svg class="route" viewBox="0 0 540 150" fill="none" aria-hidden="true">
+      <circle cx="40" cy="118" r="66" stroke="var(--tint)" stroke-width="2" stroke-dasharray="6 6" opacity=".55"/>
+      <circle cx="40" cy="118" r="8" fill="var(--tint)"/>
+      <path class="path" d="M40 118 C 130 40, 240 140, 340 70 S 470 40, 516 52" stroke-width="4" stroke-linecap="round"/>
+      <path d="M516 52 l0 -30 M516 22 l14 6 -14 6" stroke="var(--tint)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <p class="privacy-line" style="margin-top:26px;color:var(--muted);font-size:15px">无账号，无历史记录，定位只用于规划路线。 <a href="/privacy/">隐私政策</a></p>
+  </section>
+
+  <section class="scenes">
+    <h2>三个真实的时刻</h2>
+    <div class="scene">
+      <h3>下班路上，骑够这一段</h3>
+      <p>家离公司太近，直接骑根本不够量。设一个你想骑的时长，走走帮你绕一条正好够长、最后到家的路。</p>
+      <img src="assets/scene-home.png" alt="走走选点页：地图中央的大头针和底部选点面板" loading="lazy" width="180">
+    </div>
+    <div class="scene">
+      <h3>不想跑远，就家门口绕圈</h3>
+      <p>选一个经过点，走走给你画一个可达圈，在圈里挑条顺路的环线，骑完回原点。</p>
+    </div>
+    <div class="scene">
+      <h3>遛狗二十分钟，上班不迟到</h3>
+      <p>只有固定的时间。设好总时长，走走给你一条走完正好回到家的路线。</p>
+    </div>
+  </section>
+
+  <section class="how">
+    <h2>它怎么想</h2>
+    <p>普通运动 App 盯着你的配速和目标，走走盯着你的时间。你给它一段愿意花的时间，它把路线做到正好用完这段时间。</p>
+  </section>
+
+  <section class="privacy">
+    <div class="box">
+      没有账号，没有云端历史。设置和最近出发的地点只存在手机里，定位只用于规划路线。
+      <br><a href="/privacy/">查看隐私政策</a>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>© 2026 走走 · 个人使用</p>
+    <nav>
+      <a href="/support/">支持</a>
+      <a href="/privacy/">隐私政策</a>
+      <a href="/terms/">用户条款</a>
+      <a href="https://airbuild.com/made" rel="noopener">Made with AirBuild</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

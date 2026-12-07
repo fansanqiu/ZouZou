@@ -1,18 +1,35 @@
 import Foundation
 import Observation
 
-/// 页面阶段：选点页（App 打开时的页面）→ 运动设置（弹窗）→ 路线页。
+/// 页面阶段：首页（全屏地图，App 打开时的页面）→ 运动设置（半屏）→ 算路中（地图上的卡片）→ 失败（同一张卡片）。
+/// 算路成功后回到 `.home`，由界面直接进入导航。
 enum PlannerPage: Equatable {
-    case picker
+    case home
     case settings
-    case route
+    case calculating
+    case failed
+}
+
+/// 大头针下面那一行地址的三种状态。
+enum PinAddress: Equatable {
+    /// 地图停下后正在反向地理编码（地图移动期间保留上一次的文字）。
+    case resolving
+    case resolved(String)
+    /// 查不到名称：显示坐标。
+    case failed(Coordinate)
+}
+
+/// 首页的定位提示条：正在找位置，或位置拿不到。
+enum LocationBanner: Equatable {
+    case locating
+    case failed
 }
 
 @MainActor
 @Observable
 final class PlannerModel {
-    /// 视图只读取页面阶段，通过"选择终点""确定运动设置""返回运动设置""关闭"切换。导航开始或停止都不改变它。
-    private(set) var page: PlannerPage = .picker
+    /// 视图只读取页面阶段，通过"选择终点""开始""取消""重试""返回"切换。导航开始或停止都不改变它。
+    private(set) var page: PlannerPage = .home
     private(set) var activity: Activity = .cycling
     /// 记住的期望总耗时：只有在运动设置里拨动转盘才改变并写回偏好存储。
     private(set) var rememberedDuration = TargetDuration.initial
@@ -31,6 +48,8 @@ final class PlannerModel {
     private(set) var lastMapCenter: Coordinate?
     private(set) var manualOrigin: Coordinate?
     private var pinName = Place.unnamedPinName
+    /// 大头针下面那一行地址的状态（纯枚举）。
+    private(set) var pinAddress: PinAddress = .resolving
 
     var pinPlace: Place {
         Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
@@ -46,35 +65,128 @@ final class PlannerModel {
 
     func clearManualOrigin() { manualOrigin = nil }
 
-    /// 大头针停下后到名字出来之前（含失败）：大头针行显示加载中，不先回落成"地图上的位置"。
-    private(set) var isNamingPin = false
-    /// 地址等待上限：超过后用兜底名字，不让大头针行一直转圈。
+    /// 地址等待上限：超过后按查不到名称处理，不让地址行一直转圈。
     private static let pinNameTimeout = Duration.seconds(5)
 
+    /// 地图停下后反向地理编码：成功显示名称，查不到名称或出错显示坐标；中途又动了就丢弃。
     func updatePinName() async {
-        guard isMapServiceAllowed, page == .picker, !isPinMoving, let center = lastMapCenter else {
-            isNamingPin = false
-            return
-        }
+        guard isMapServiceAllowed, page == .home, !isPinMoving, let center = lastMapCenter else { return }
         let generation = pinMoveGeneration
-        // 任务被新的移动取消时由下一次任务收尾；自然结束或失败才在这里结束加载。
-        defer { if !Task.isCancelled { isNamingPin = false } }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && isMapServiceAllowed && page == .home && !isPinMoving
+                && pinMoveGeneration == generation && lastMapCenter == center
+        }
         do {
-            try await Task.sleep(for: .milliseconds(700))
+            try await Task.sleep(for: pinNameDelay)
             let service = placeSearch
+            let timeout = Self.pinNameTimeout
             let name = try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask { try await service.namePin(at: center) }
                 group.addTask {
-                    try await Task.sleep(for: Self.pinNameTimeout)
+                    try await Task.sleep(for: timeout)
                     return Place.unnamedPinName
                 }
                 defer { group.cancelAll() }
                 return try await group.next() ?? Place.unnamedPinName
             }
-            guard !Task.isCancelled, isMapServiceAllowed, page == .picker, !isPinMoving,
-                  pinMoveGeneration == generation, lastMapCenter == center else { return }
-            pinName = name
-        } catch { /* A coordinate-only pin remains available. */ }
+            guard isCurrent() else { return }
+            if name == Place.unnamedPinName {
+                pinAddress = .failed(center)
+            } else {
+                pinName = name
+                pinAddress = .resolved(name)
+            }
+        } catch is CancellationError {
+        } catch {
+            guard isCurrent() else { return }
+            pinAddress = .failed(center)
+        }
+    }
+
+    /// 首页「最近」：最多两条，最新在前，不含绕圈记录。
+    var homeRecents: [Place] {
+        Array(recentPlaces.filter { !$0.isLoopRecord }.prefix(2))
+    }
+
+    /// 按该运动的默认配速估算的距离（米）：配速始终取默认值，旧的存储值不会混进来。
+    nonisolated static func estimatedDistanceMeters(activity: Activity, minutes: Int) -> Double {
+        Pace.initial(for: activity).distance(for: TimeInterval(minutes * 60))
+    }
+
+    var estimatedDistanceMeters: Double {
+        Self.estimatedDistanceMeters(activity: activity, minutes: durationMinutes)
+    }
+
+    // MARK: - 定位提示条
+
+    /// 首页定位提示条：拿不到权限立即显示失败；有权限但还没坐标时先「正在找位置」，超时后改为失败。
+    var locationBanner: LocationBanner? {
+        switch locationState {
+        case .notDetermined: nil
+        case .denied, .restricted, .approximate: .failed
+        case .precise(let coordinate): coordinate != nil ? nil : (locatingTimedOut ? .failed : .locating)
+        }
+    }
+
+    var locationBannerText: String? {
+        switch locationBanner {
+        case .locating: "正在找你的位置…"
+        case .failed: "打开定位后才能规划路线 · 去设置"
+        case nil: nil
+        }
+    }
+
+    private(set) var locatingTimedOut = false
+    @ObservationIgnored private(set) var locatingTask: Task<Void, Never>?
+
+    /// 进入「有权限但没坐标」时开始计时；位置到了或权限变了就停。
+    private func refreshLocating(restart: Bool) {
+        guard case .precise(nil) = locationState else {
+            locatingTask?.cancel()
+            locatingTimedOut = false
+            return
+        }
+        guard restart else { return }
+        locatingTask?.cancel()
+        locatingTimedOut = false
+        let timeout = locatingTimeout
+        locatingTask = Task {
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            locatingTimedOut = true
+        }
+    }
+
+    // MARK: - 大头针出发（绕圈）
+
+    /// 从大头针处出发绕一圈：大头针离用户不到 200 米就用实时位置，否则以大头针为起点。直接弹运动设置。
+    func startLoop() {
+        guard isMapServiceAllowed, page == .home, let center = lastMapCenter else { return }
+        cancelPlanning()
+        clearPlan()
+        errorMessage = nil
+        setMode(.loop)
+        if let live = preciseOrigin, RoutePlanner.isLoop(origin: live, destination: center) {
+            manualOrigin = nil
+            manualOriginFromPin = false
+        } else {
+            manualOrigin = center
+            manualOriginFromPin = true
+        }
+        selectedPlace = Place.pin(at: origin ?? center)
+        isAwaitingOrigin = false
+        isPinMoving = false
+        durationFloor = nil
+        page = .settings
+    }
+
+    /// 起点是「大头针出发」临时设的（区别于用户在地图上手动定的起点）。
+    private var manualOriginFromPin = false
+
+    private func clearPinOrigin() {
+        guard manualOriginFromPin else { return }
+        manualOrigin = nil
+        manualOriginFromPin = false
     }
 
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
@@ -111,20 +223,20 @@ final class PlannerModel {
         return isPinMoving
     }
 
-    /// 地图开始移动。只在选点页有意义（别的页面没有大头针）。
+    /// 地图开始移动。只在首页有意义（别的页面没有大头针）。
     func mapWillMove() {
-        guard isMapServiceAllowed, page == .picker else { return }
+        guard isMapServiceAllowed, page == .home else { return }
         isPinMoving = true
         pinMoveGeneration += 1
     }
 
     /// 地图停下：立即结束定位状态；中心没变时不用动。
     func mapDidStop(at center: Coordinate) {
-        guard isMapServiceAllowed, page == .picker else { return }
+        guard isMapServiceAllowed, page == .home else { return }
         if lastMapCenter != center {
             pinName = Place.unnamedPinName
+            pinAddress = .resolving
             lastMapCenter = center
-            isNamingPin = true
         }
         isPinMoving = false
     }
@@ -136,7 +248,6 @@ final class PlannerModel {
         didSet {
             if !isMapServiceAllowed {
                 isPinMoving = false
-                isNamingPin = false
                 lastMapCenter = nil
                 manualOrigin = nil
                 cancelPlanning()
@@ -173,9 +284,10 @@ final class PlannerModel {
                 selectedPlace = Place(id: place.id, name: place.name, subtitle: place.subtitle, coordinate: origin)
                 isAwaitingOrigin = false
             }
-            if origin == nil, page == .picker { isAwaitingOrigin = false }
-            // 在路线页等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点"好"时规划。
-            if manualOrigin == nil, page == .route, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
+            if origin == nil, page == .home { isAwaitingOrigin = false }
+            // 算路中等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点「开始」时规划。
+            if manualOrigin == nil, page == .calculating, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
+            refreshLocating(restart: oldValue != .precise(nil))
         }
     }
 
@@ -188,14 +300,27 @@ final class PlannerModel {
     private var planGeneration = 0
     /// 当前（或最近一次）规划任务；新规划开始或关闭路线页时取消。测试可等待它完成。
     @ObservationIgnored private(set) var planning: Task<Void, Never>?
+    /// 算路超时任务：算路中超过 `planTimeout`（默认 8 秒）还没结果就进入失败。
+    @ObservationIgnored private(set) var planTimeoutTask: Task<Void, Never>?
+    /// 算路成功并可以直接进入导航的次数；界面观察它来开始导航。
+    private(set) var departureCount = 0
+    private let planTimeout: Duration
+    private let locatingTimeout: Duration
+    private let pinNameDelay: Duration
 
     init(
         planner: RoutePlanner = RoutePlanner(),
         placeSearch: any PlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined,
-        isMapServiceAllowed: Bool = false
+        isMapServiceAllowed: Bool = false,
+        planTimeout: Duration = .seconds(8),
+        locatingTimeout: Duration = .seconds(10),
+        pinNameDelay: Duration = .milliseconds(700)
     ) {
+        self.planTimeout = planTimeout
+        self.locatingTimeout = locatingTimeout
+        self.pinNameDelay = pinNameDelay
         self.planner = planner
         self.placeSearch = placeSearch
         self.preferences = preferences
@@ -203,14 +328,26 @@ final class PlannerModel {
         self.isMapServiceAllowed = isMapServiceAllowed
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
         activity = storedActivity ?? .cycling
-        pace = Self.rememberedPace(for: activity, in: preferences)
+        // 配速始终取该运动的默认值，旧版本存下的配速不会混进来。
+        pace = Pace.initial(for: activity)
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
         rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
         mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
+        // 定时往返已退场：旧用户存下的模式安全忽略，回到「去某地」。
+        if mode == .timedTrip {
+            mode = .destination
+            preferences.removeObject(forKey: PreferenceKey.mode)
+        }
         MapKitStoredPlaces.migrate(in: preferences)
         lastDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
             .flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
+        // 旧版「定时往返」的出发记录不再可用：丢掉它，其余偏好（运动、时长、最近使用）不动。
+        if lastDeparture?.mode == .timedTrip {
+            lastDeparture = nil
+            preferences.removeObject(forKey: PreferenceKey.lastDeparture)
+        }
         recentPlaces = RecentPlaces.load(from: preferences)
+        refreshLocating(restart: true)
     }
 
     /// 有效期望总耗时 = max(记住的期望总耗时, 时长下限)。
@@ -272,7 +409,6 @@ final class PlannerModel {
         durationFloor = nil
         pace = Pace.initial(for: value)
         preferences.set(value.rawValue, forKey: PreferenceKey.activity)
-        preferences.set(pace.value, forKey: PreferenceKey.pace(for: value))
         parametersChanged()
     }
 
@@ -282,7 +418,6 @@ final class PlannerModel {
         guard preset.activity == activity else { return }
         pace = preset
         durationFloor = nil
-        preferences.set(preset.value, forKey: PreferenceKey.pace(for: preset.activity))
         parametersChanged()
     }
 
@@ -298,6 +433,7 @@ final class PlannerModel {
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有精确定位时不响应。
     func choose(_ place: Place) {
         guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
+        clearPinOrigin()
         cancelPlanning()
         clearPlan()
         errorMessage = nil
@@ -320,21 +456,15 @@ final class PlannerModel {
         page = .settings
     }
 
-    /// 运动设置里点「好」：进入路线页并开始规划。
+    /// 运动设置里点「开始」：进入算路中并开始规划；成功后直接出发，失败停在同一张卡片上。
     func confirmSettings() {
-        // 界面上「好」在等位置时不可点（canConfirmSettings）；模型层仍允许先进路线页、位置到了再规划。
+        // 界面上「开始」在等位置时不可点（canConfirmSettings）；模型层仍允许先进算路中、位置到了再规划。
         guard page == .settings, selectedPlace != nil else { return }
         snapLoopDestination()
         durationFloor = nil
         recordLastDeparture(mode: isLoop ? .loop : .destination, place: isLoop ? nil : selectedPlace)
-        page = .route
+        page = .calculating
         startPlanning()
-    }
-
-    /// 定时往返设置里点「好」：不进路线页，调用方直接开始导航（无路线、无可达圈）。
-    func confirmTimedSettings() {
-        guard isMapServiceAllowed, page == .settings, mode == .timedTrip, selectedPlace == nil, preciseOrigin != nil else { return }
-        recordLastDeparture(mode: .timedTrip, place: nil)
     }
 
     /// 出发（或确认设置）时记下这次的完整设置，快速开始条下次直接用。
@@ -355,7 +485,20 @@ final class PlannerModel {
     /// 快速开始（v25 §1）：按上次的设置直接出发，全程不弹设置。
     /// 去某地 / 绕圈进路线页开始算路；定时往返准备好后由调用方直接开始导航。
     func quickStart() {
-        guard let last = lastDeparture, canChooseDestination else { return }
+        guard let last = lastDeparture else { return }
+        start(with: last)
+    }
+
+    /// 结束卡片「再来一次」：同样的运动方式、时长、配速和终点，直接重新规划。
+    /// 现在的位置离原出发点 500 米内（含）就从现在的位置出发；超过或拿不到位置，从原出发点出发（EndCardRetryStart）。
+    func retry(_ departure: LastDeparture, from origin: Coordinate) {
+        let resolved = EndCardRetryStart.resolve(original: origin, current: preciseOrigin)
+        manualOrigin = resolved.source == .current ? nil : resolved.origin
+        start(with: departure)
+    }
+
+    private func start(with last: LastDeparture) {
+        guard canChooseDestination else { return }
         cancelPlanning()
         clearPlan()
         errorMessage = nil
@@ -364,7 +507,7 @@ final class PlannerModel {
             activity = last.activity
             preferences.set(activity.rawValue, forKey: PreferenceKey.activity)
         }
-        pace = Pace.nearest(to: last.paceValue, for: last.activity)
+        pace = Pace.initial(for: last.activity)
         rememberedDuration = TargetDuration.sanitized(last.minutes)
         preferences.set(rememberedDuration, forKey: PreferenceKey.duration)
         switch last.mode {
@@ -374,13 +517,13 @@ final class PlannerModel {
             isAwaitingOrigin = false
             snapLoopDestination()
             durationFloor = nil
-            page = .route
+            page = .calculating
             startPlanning()
         case .loop:
             selectedPlace = Place.pin(at: origin ?? Coordinate(latitude: 0, longitude: 0))
             isAwaitingOrigin = origin == nil
             durationFloor = nil
-            page = .route
+            page = .calculating
             startPlanning()
         case .timedTrip:
             selectedPlace = nil
@@ -410,35 +553,17 @@ final class PlannerModel {
         page = .settings
     }
 
-    /// 点「定时往返」胶囊：不经过选点，直接弹定时往返设置。
-    func chooseTimedTripDirectly() {
-        guard canChooseDestination else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
-        setMode(.timedTrip)
-        selectedPlace = nil
-        isAwaitingOrigin = false
-        isPinMoving = false
-        durationFloor = nil
-        page = .settings
-    }
-
-    /// 当前运动设置是不是定时往返：模式为定时往返且没有选终点。
-    var isTimedSettings: Bool { page == .settings && mode == .timedTrip && selectedPlace == nil }
-
     /// 绕圈地点在等用户的位置：终点坐标还不能用。
     private(set) var isAwaitingOrigin = false
 
-    /// 运动设置里「好」可点：定时往返有位置即可；其余要有终点且有用户的位置。
+    /// 运动设置里「好」可点：要有终点且有用户的位置。
     var canConfirmSettings: Bool {
         guard page == .settings, origin != nil, !isAwaitingOrigin else { return false }
-        return isTimedSettings ? preciseOrigin != nil : selectedPlace != nil
+        return selectedPlace != nil
     }
 
-    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，定时往返「不选终点 · 到时间提醒往回走」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
+    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
     var settingsSubtitle: String {
-        if isTimedSettings { return preciseOrigin == nil ? "定时往返需要精确位置" : "不选终点 · 到时间提醒往回走" }
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
         if isLoop { return "家门口绕圈" }
         let name = selectedPlace?.name ?? "终点"
@@ -446,26 +571,40 @@ final class PlannerModel {
         return "去\(name) · \(Formatting.distance(distance))"
     }
 
-    /// 路线页点 ✕：取消规划、清空批次，回到运动设置；终点保留。
-    func backToSettings() {
-        guard page == .route else { return }
+    /// 算路卡片上点「取消」（或失败后返回）：取消规划，回到运动设置；地点、运动方式、时长都保留。
+    func cancelCalculation() {
+        guard page == .calculating || page == .failed else { return }
         cancelPlanning()
+        cancelPlanTimeout()
         clearPlan()
         errorMessage = nil
         durationFloor = nil
         page = .settings
     }
 
-    /// 关闭运动设置或路线页（下滑、✕、小结点完成）：取消进行中的规划，清空批次，回到选点页并取消选中的地点。
+    /// 运动设置里点返回：回到首页，已选地点和时长保留。
+    func backToHome() {
+        cancelPlanning()
+        cancelPlanTimeout()
+        clearPlan()
+        errorMessage = nil
+        durationFloor = nil
+        clearPinOrigin()
+        isAwaitingOrigin = false
+        page = .home
+    }
+
+    /// 关闭运动设置或算路卡片：取消进行中的规划，清空批次，回到首页并取消选中的地点。
     func closeRoutePage() {
         cancelPlanning()
+        cancelPlanTimeout()
         clearPlan()
-        // 路线页的失败提示只属于路线页：回到选点页时不再弹出。
         errorMessage = nil
         durationFloor = nil
         selectedPlace = nil
+        clearPinOrigin()
         isAwaitingOrigin = false
-        page = .picker
+        page = .home
     }
 
     // MARK: - 最近使用
@@ -492,14 +631,16 @@ final class PlannerModel {
         startPlanning(changingBatch: true)
     }
 
-    /// 规划失败后重试：用相同参数做一次普通规划，不避开最近的路线签名。
+    /// 算路失败后重试：回到算路中，用相同参数做一次普通规划，不避开最近的路线签名。
     func retry() {
+        guard page == .failed else { return }
+        page = .calculating
         startPlanning()
     }
 
-    /// 参数变化：清空旧批次；在路线页时取消旧规划并再次规划。
+    /// 参数变化：清空旧批次；算路中时取消旧规划并再次规划。
     private func parametersChanged() {
-        if page == .route {
+        if page == .calculating {
             startPlanning()
         } else {
             clearPlan()
@@ -511,10 +652,29 @@ final class PlannerModel {
         cancelPlanning()
         if !changingBatch { clearPlan() }
         errorMessage = nil
+        if page == .calculating { armPlanTimeout() }
         guard isMapServiceAllowed, origin != nil else { return }
         let generation = planGeneration
         isPlanning = true
         planning = Task { await runPlan(generation: generation, changingBatch: changingBatch) }
+    }
+
+    /// 开始 8 秒（可注入）倒计时：到点还在算路就取消规划，进入失败。
+    private func armPlanTimeout() {
+        planTimeoutTask?.cancel()
+        let timeout = planTimeout
+        planTimeoutTask = Task {
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, page == .calculating else { return }
+            cancelPlanning()
+            clearPlan()
+            errorMessage = AppError.planTimedOut.localizedDescription
+            page = .failed
+        }
+    }
+
+    private func cancelPlanTimeout() {
+        planTimeoutTask?.cancel()
     }
 
     /// 让进行中的规划失效：取消任务并推进代号，晚到的结果会被丢弃。
@@ -582,9 +742,11 @@ final class PlannerModel {
         } catch {
             guard generation == planGeneration else { return }
             isPlanning = false
-            // 失败时保留参数和终点，只给出提示。
+            cancelPlanTimeout()
+            // 失败时保留参数和终点，只给出原因（不弹窗）。
             errorMessage = error.localizedDescription
             if case AppError.loopUnavailable = error { isLoopUnavailable = true } else { isLoopUnavailable = false }
+            if page == .calculating { page = .failed }
         }
     }
 
@@ -616,22 +778,26 @@ final class PlannerModel {
         if recentRouteSignatures.count > 10 {
             recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
         }
+        cancelPlanTimeout()
+        guard page == .calculating else { return }
+        // 算好了但没法直接出发（离起点太远、没有精确位置）：同一张卡片说明原因。
+        if let candidate = selectedRoute, let reason = departureUnavailableReason(for: candidate) {
+            clearPlan()
+            errorMessage = reason
+            page = .failed
+            return
+        }
+        clearPinOrigin()
+        page = .home
+        departureCount += 1
     }
 
-    /// 偏好存储的键。读到的时长规整到最近的档位，配速取最近的预设。
+    /// 偏好存储的键。读到的时长规整到最近的档位；配速不再存取。
     fileprivate enum PreferenceKey {
         static let activity = "activity"
         static let duration = "duration"
         static let mode = "plannerMode"
         static let lastDeparture = "mapKitLastDeparture"
-        static func pace(for activity: Activity) -> String { "pace.\(activity.rawValue)" }
-    }
-
-    private static func rememberedPace(for activity: Activity, in preferences: UserDefaults) -> Pace {
-        guard let stored = preferences.object(forKey: PreferenceKey.pace(for: activity)) as? Double else {
-            return Pace.initial(for: activity)
-        }
-        return Pace.nearest(to: stored, for: activity)
     }
 
     func selectRoute(_ route: RouteCandidate) {
