@@ -355,7 +355,20 @@ final class PlannerModel {
     /// 快速开始（v25 §1）：按上次的设置直接出发，全程不弹设置。
     /// 去某地 / 绕圈进路线页开始算路；定时往返准备好后由调用方直接开始导航。
     func quickStart() {
-        guard let last = lastDeparture, canChooseDestination else { return }
+        guard let last = lastDeparture else { return }
+        start(with: last)
+    }
+
+    /// 结束卡片「再来一次」：同样的运动方式、时长、配速和终点，直接重新规划。
+    /// 现在的位置离原出发点 500 米内（含）就从现在的位置出发；超过或拿不到位置，从原出发点出发（EndCardRetryStart）。
+    func retry(_ departure: LastDeparture, from origin: Coordinate) {
+        let resolved = EndCardRetryStart.resolve(original: origin, current: preciseOrigin)
+        manualOrigin = resolved.source == .current ? nil : resolved.origin
+        start(with: departure)
+    }
+
+    private func start(with last: LastDeparture) {
+        guard canChooseDestination else { return }
         cancelPlanning()
         clearPlan()
         errorMessage = nil

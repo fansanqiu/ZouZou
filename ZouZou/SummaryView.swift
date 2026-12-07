@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 一次运动的小结：在结束或到达时、导航状态清空之前记下。
 struct WorkoutSummary: Identifiable, Equatable {
@@ -18,6 +19,8 @@ struct WorkoutSummary: Identifiable, Equatable {
     var targetPaceSecondsPerKilometer: Double = 0
     /// 结束时间：定时往返点评里写到家时刻。
     var endedAt: Date = .now
+    /// 出发时间（导航开始那一刻）：结束卡片的日期行按它算，不按结束时间。
+    var startedAt: Date = .now
 
     var isLoop: Bool { destinationName == nil && !isTimedTrip }
 
@@ -82,40 +85,47 @@ struct WorkoutSummary: Identifiable, Equatable {
     }
 }
 
-/// 小结（全屏）：完成标记、标题、路线缩略图、2×2 数据卡（距离 / 用时 / 平均配速 / 路线）。点「完成」回到选点页。
+/// 结束卡片（全屏）：一句文案、路线小图、距离 / 时长 / 配速。
+/// 成功（≥ 5:00）：「保存成图片」「完成」；未成功：「完成」「再来一次」。
 struct SummaryView: View {
-    let summary: WorkoutSummary
+    let session: EndCardSession
     let done: () -> Void
+    let again: () -> Void
+    /// 名字和头像：填了才显示。默认读本机设置，测试传自己的。
+    var profile: EndCardProfile = .current
+
+    /// 数据卡之后的日期行和名字行，随数据卡一起淡入。
+    @State private var showsDetails = false
+
+    @State private var saver = EndCardSaveController(library: SystemPhotoLibrary())
+    @State private var showsToast = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var summary: WorkoutSummary { session.summary }
+    private var variant: EndCardVariant { session.variant }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
-                    Image(systemName: "checkmark")
+                    Image(systemName: variant == .success ? "checkmark" : "clock")
                         .font(.system(size: 40, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(variant == .success ? Color.accentColor : Color.secondary)
                         .frame(width: 76, height: 76)
-                        .background(Color.accentSoft, in: .circle)
+                        .background(variant == .success ? Color.accentSoft : Color(.systemFill), in: .circle)
                         .padding(.top, 30)
                         .padding(.bottom, 14)
                         .accessibilityHidden(true)
 
                     VStack(spacing: 6) {
-                        Text(summary.title)
+                        Text(session.line.title)
                             .font(.largeTitle.weight(.bold))
                             .multilineTextAlignment(.center)
-                        Text(summary.subtitle)
+                        Text(session.line.subtitle)
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                        // 即时点评（v25 §5）：副标题下 10pt，13pt secondary 居中，最多一行。
-                        if let comment = summary.comment {
-                            Text(comment)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .padding(.top, 10)
-                        }
+                            .multilineTextAlignment(.center)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -130,55 +140,309 @@ struct SummaryView: View {
                         .padding(.bottom, 14)
                         .accessibilityHidden(true)
 
-                    Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                        GridRow {
-                            stat("距离", Formatting.kilometers(summary.travelledMeters), unit: "公里")
-                            stat("用时", Formatting.elapsed(summary.elapsedSeconds))
+                    VStack(spacing: 0) {
+                        VStack(spacing: 10) {
+                            ViewThatFits(in: .horizontal) {
+                                if !dynamicTypeSize.isAccessibilitySize {
+                                    HStack(spacing: 10) { distanceAndDuration }
+                                }
+                                VStack(spacing: 10) { distanceAndDuration }
+                            }
+                            stat(
+                                EndCardCopy.speedLabel,
+                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.travelledMeters),
+                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.travelledMeters)
+                            )
                         }
-                        GridRow {
-                            stat("平均配速", summary.averagePace, unit: "/公里")
-                            stat("路线", summary.isTimedTrip ? "定时往返" : (summary.destinationName ?? "绕圈"), isText: true)
-                        }
+
+                        Text(session.dateLine())
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 8)
+                            .accessibilityLabel(session.dateSpoken())
+
+                        nameRow
                     }
+                    .opacity(showsDetailsOrUnsuccessful ? 1 : 0)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
             }
             .scrollBounceBehavior(.basedOnSize)
 
-            Button("完成", action: done)
-                .buttonStyle(PrimaryButtonStyle())
-                .accessibilityHint("回到选点页")
+            if saver.showsDeniedRow { deniedRow }
+
+            buttons
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
         }
         .background(Color(.systemGroupedBackground))
+        .overlay(alignment: .bottom) { toast }
+        .sensoryFeedback(.success, trigger: saver.savedCount) { _, count in count > 0 }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { saver.refreshAuthorization() }
+        }
+        .task(id: saver.toastID) { await showToast() }
+        .task { await showDetails() }
     }
 
-    /// 标签 13 secondary；数值 26 bold 等宽（路线地名 20）；单位 15 medium secondary。
-    private func stat(_ title: String, _ value: String, unit: String? = nil, isText: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value)
-                    .font(.system(size: isText ? 20 : 26, weight: .bold))
-                    .monospacedDigit()
-                    .lineLimit(isText ? 2 : 1)
-                    .minimumScaleFactor(0.6)
-                if let unit {
-                    Text(unit)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
+    /// 未成功卡整屏一次淡入，数据卡不再单独淡入（规格 §六）。
+    private var showsDetailsOrUnsuccessful: Bool { showsDetails || variant == .unsuccessful }
+
+    /// 数据卡、日期、名字一起淡入；减少动态时直接出现。
+    private func showDetails() async {
+        guard variant == .success, !showsDetails else { return }
+        guard !reduceMotion else {
+            showsDetails = true
+            return
+        }
+        withAnimation(.easeOut(duration: 0.35).delay(0.3)) { showsDetails = true }
+    }
+
+    // MARK: - 按钮
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch variant {
+        case .success:
+            VStack(spacing: 10) {
+                Button(action: save) { Text(EndCardCopy.saveImageButton) }
+                    .buttonStyle(EndCardPrimaryButtonStyle())
+                    .disabled(saver.state == .saving)
+                    .accessibilityLabel(EndCardCopy.saveImageAccessibilityLabel)
+                Button(action: done) { Text(EndCardCopy.doneButton) }
+                    .buttonStyle(SecondaryEndCardButtonStyle())
+                    .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
+            }
+        case .unsuccessful:
+            VStack(spacing: 10) {
+                Button(action: done) { Text(EndCardCopy.doneButton) }
+                    .buttonStyle(SecondaryEndCardButtonStyle())
+                    .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
+                if session.retry != nil {
+                    Button(action: again) { Text(EndCardCopy.retryButton) }
+                        .buttonStyle(EndCardPrimaryButtonStyle())
+                        .accessibilityLabel(EndCardCopy.retryAccessibilityLabel)
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
-        .padding(14)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+    }
+
+    /// 被拒后的一整行：说明加「去设置」，不弹窗。
+    private var deniedRow: some View {
+        HStack(spacing: 8) {
+            Text(EndCardCopy.saveDeniedLine)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(EndCardCopy.settingsButton, action: openSettings)
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityLabel(EndCardCopy.settingsAccessibilityLabel)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(EndCardCopy.deniedRowAccessibilityLabel)
+    }
+
+    // MARK: - 提示条
+
+    @ViewBuilder
+    private var toast: some View {
+        if showsToast, let text = saver.toastText(at: .now) {
+            HStack(spacing: 6) {
+                if saver.state == .saved {
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
+                }
+                Text(text).font(.system(size: 15, weight: .medium))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(Color.black.opacity(0.82), in: .capsule)
+            .padding(.bottom, 150)
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// 出现后 2 秒收起；减弱动态效果时不做动画。
+    private func showToast() async {
+        guard saver.toastID > 0 else { return }
+        if let text = saver.toastText(at: .now) {
+            AccessibilityNotification.Announcement(text).post()
+        }
+        set(showing: true)
+        try? await Task.sleep(for: .seconds(EndCardSaveController.toastDuration))
+        guard !Task.isCancelled else { return }
+        set(showing: false)
+    }
+
+    private func set(showing: Bool) {
+        if reduceMotion {
+            showsToast = showing
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) { showsToast = showing }
+        }
+    }
+
+    // MARK: - 动作
+
+    private func save() {
+        let content = EndCardImageContent(
+            title: session.line.title,
+            subtitle: session.line.subtitle,
+            distance: EndCardFormatting.distance(meters: summary.travelledMeters),
+            duration: EndCardFormatting.duration(seconds: summary.elapsedSeconds, variant: variant),
+            speed: EndCardFormatting.speed(seconds: summary.elapsedSeconds, meters: summary.travelledMeters),
+            dateLine: session.dateLine(),
+            coordinates: summary.coordinates,
+            isLoop: summary.isLoop,
+            profile: profile
+        )
+        guard let image = EndCardImage.render(content) else {
+            saver.renderFailed()
+            return
+        }
+        Task { await saver.save(image) }
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    /// 名字行：头像 22 圆 + 间距 8 + 名字，单行最宽 200；都没填整块不画。
+    /// 整行一个元素：名字念名字，头像念「头像」，没头像不念。
+    @ViewBuilder
+    private var nameRow: some View {
+        if profile.showsNameRow {
+            HStack(spacing: 8) {
+                if let avatar = profile.avatar {
+                    Image(uiImage: avatar)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 22, height: 22)
+                        .clipShape(Circle())
+                }
+                if let name = profile.name {
+                    CappedWidthLayout(maxWidth: 200) {
+                        Text(name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            }
+            .padding(.top, 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(profile.nameRowAccessibilityLabel)
+        }
+    }
+
+    @ViewBuilder
+    private var distanceAndDuration: some View {
+        stat(EndCardCopy.distanceLabel, EndCardFormatting.distanceStat(meters: summary.travelledMeters))
+        stat(EndCardCopy.durationLabel, EndCardFormatting.durationStat(seconds: summary.elapsedSeconds, variant: variant))
+    }
+
+    /// 标签 13 secondary；数值 34 bold 等宽，单位 15 semibold secondary。
+    /// `spoken` 给旁白读的整句（单位读法和屏幕上不同时用）。
+    @ViewBuilder
+    private func stat(_ title: String, _ stat: EndCardFormatting.Stat, spoken: String? = nil) -> some View {
+        if let spoken {
+            statBox(title, stat)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+                .accessibilityValue(spoken)
+        } else {
+            statBox(title, stat)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func statBox(_ title: String, _ stat: EndCardFormatting.Stat) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        statNumber(stat.value)
+                        statUnit(stat.unit)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    statNumber(stat.value)
+                    statUnit(stat.unit)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+    }
+
+    /// 数值用系统文字样式（常规字号下 34），随字号放大；不手写 pt。
+    private var statNumberFont: Font {
+        .largeTitle.weight(.bold)
+    }
+
+    private func statNumber(_ value: String) -> some View {
+        Text(value)
+            .font(statNumberFont)
+            .foregroundStyle(value == "—" ? Color.secondary : Color.primary)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+    }
+
+    @ViewBuilder
+    private func statUnit(_ unit: String?) -> some View {
+        if let unit {
+            Text(unit)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// 结束卡片的主按钮：字用系统文字样式随字号放大，封顶 xxxLarge（固定在底部，不能吃掉内容区）；高度不小于 54。
+struct EndCardPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(Color.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(Color.accentColor, in: .capsule)
+            .contentShape(.capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
+    }
+}
+
+/// 次要按钮：高 54 全宽，卡片底色，主色字；字号规则同主按钮。
+struct SecondaryEndCardButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(Color.cardBackground, in: .capsule)
+            .contentShape(.capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
     }
 }
 
@@ -187,12 +451,12 @@ struct RouteThumbnail: View {
     let coordinates: [Coordinate]
     let isLoop: Bool
     var lineWidth: CGFloat = 3.5
+    /// 颜色显式传入：ImageRenderer 里环境主色拿不到，`Color.accentColor` 会画成系统蓝。
+    var lineColor: Color = .accentColor
 
     var body: some View {
         Canvas { context, size in
             guard coordinates.count > 1 else { return }
-            // 起终点圆点直径 7（外圈白边）。
-            let dot: CGFloat = 3.5
             let midLatitude = coordinates.map(\.latitude).reduce(0, +) / Double(coordinates.count)
             let xScale = cos(midLatitude * .pi / 180)
             let xs = coordinates.map { $0.longitude * xScale }
@@ -208,15 +472,21 @@ struct RouteThumbnail: View {
             }
             var path = Path()
             path.addLines(points)
-            context.stroke(path, with: .color(.accentColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-            func endpoint(_ point: CGPoint, _ color: Color) {
-                let rect = CGRect(x: point.x - dot, y: point.y - dot, width: dot * 2, height: dot * 2)
-                context.fill(Path(ellipseIn: rect), with: .color(.white))
-                let inner = rect.insetBy(dx: 1.5, dy: 1.5)
-                context.fill(Path(ellipseIn: inner), with: .color(color))
+            context.stroke(path, with: .color(lineColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            // 起终点标记：半径 7。起点空心（白底、主色描边 3.5），终点实心（主色、白描边 2.5）。
+            // 绕圈时起终点是一点，只画起点样式。
+            func marker(_ point: CGPoint, fill: Color, stroke: Color, strokeWidth: CGFloat) {
+                let outer = CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14)
+                context.fill(Path(ellipseIn: outer), with: .color(fill))
+                let ring = outer.insetBy(dx: strokeWidth / 2, dy: strokeWidth / 2)
+                context.stroke(Path(ellipseIn: ring), with: .color(stroke), style: StrokeStyle(lineWidth: strokeWidth))
             }
-            if !isLoop, let last = points.last { endpoint(last, .accentColor) }
-            if let first = points.first { endpoint(first, .originBlue) }
+            if !isLoop, let last = points.last {
+                marker(last, fill: lineColor, stroke: .white, strokeWidth: 2.5)
+            }
+            if let first = points.first {
+                marker(first, fill: .white, stroke: lineColor, strokeWidth: 3.5)
+            }
         }
     }
 }

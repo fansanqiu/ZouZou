@@ -31,6 +31,8 @@
         <key>PlannerRecenter</key>
         <string>点按「回到当前位置」时，走走需要临时使用精确位置，以便将地图移到你所在的位置。</string>
     </dict>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>用来把结束卡片保存成图片存进相册，只写入，不读取你的照片。</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
