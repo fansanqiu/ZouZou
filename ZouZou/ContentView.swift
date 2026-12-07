@@ -33,7 +33,9 @@ struct ContentView: View {
     /// 从哪条路线出发；结束时用它的终点名判断是否绕圈。
     @State private var activeContext: NavigationContext?
     /// 结束或到达后的小结；显示期间不弹选点面板。
-    @State private var summary: WorkoutSummary?
+    @State private var endCard: EndCardSession?
+    /// 文案抽取的历史：只在本次运行里保存，不重复最近几条。
+    @State private var endCardPicker = EndCardPicker()
 
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
@@ -68,6 +70,7 @@ struct ContentView: View {
 
     private var origin: Coordinate? { model.origin }
     private var isPickingDestination: Bool { model.page == .home && !navigation.isActive && model.plan == nil }
+    private var summary: WorkoutSummary? { endCard?.summary }
     private var mapOrigin: Coordinate? {
         if isPickingDestination { return nil }
         return navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
@@ -206,7 +209,11 @@ struct ContentView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
-        .sensoryFeedback(.success, trigger: summary?.id) { _, _ in summary?.endedEarly == false }
+        // 未成功卡没有触感（规格 §六），哪怕不是长按结束的。
+        .sensoryFeedback(.success, trigger: summary?.id) { _, _ in
+            guard let summary else { return false }
+            return EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success
+        }
         .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
             ConsentCard(agree: agree, decline: { showingConsent = false })
                 .presentationDetents([.height(440)])
@@ -217,13 +224,13 @@ struct ContentView: View {
             InfoSheet()
         }
         .overlay {
-            if let summary {
-                SummaryView(summary: summary) { finishSummary() }
+            if let endCard {
+                SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
                     .transition(.opacity)
                     .zIndex(10)
             }
         }
-        .animation(.easeInOut(duration: reduceMotion ? 0.2 : 0.3), value: summary)
+        .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
                              plannerError: isPlannerSheetPresented ? nil : plannerLocationError,
@@ -736,7 +743,13 @@ struct ContentView: View {
 
     /// 定时往返（v25 §6）：无路线页直接进导航。地图不画路线，顶部换计时卡。
     private func startTimedNavigation() {
-        guard hasConsent, model.isMapServiceAllowed, let origin = model.preciseOrigin, model.isTimedSettings else { return }
+        guard model.isTimedSettings else { return }
+        beginTimedNavigation()
+    }
+
+    /// 定时往返直接进导航；「再来一次」不进设置页也走这里。
+    private func beginTimedNavigation() {
+        guard hasConsent, model.isMapServiceAllowed, let origin = model.preciseOrigin else { return }
         let minutes = model.durationMinutes
         let context = NavigationContext(
             route: RouteCandidate(
@@ -770,7 +783,7 @@ struct ContentView: View {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
             let travelled = navigation.travelledDistance
-            summary = WorkoutSummary(
+            let summary = WorkoutSummary(
                 activity: context.activity,
                 targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
                 elapsedSeconds: navigation.elapsedTime(),
@@ -780,15 +793,53 @@ struct ContentView: View {
                 endedEarly: !arrived,
                 isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
-                endedAt: .now
+                endedAt: .now,
+                startedAt: navigation.startedAt ?? .now
             )
+            endCard = makeEndCard(summary: summary, context: context)
         }
         navigation.stop()
     }
 
+    /// 抽文案、判断节日；未成功时保留这次的出发数据，成功时不留。
+    private func makeEndCard(summary: WorkoutSummary, context: NavigationContext) -> EndCardSession {
+        let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = .current
+        var lunar = Calendar(identifier: .chinese)
+        lunar.timeZone = .current
+        let holiday = EndCardHolidayDetector.holiday(on: summary.endedAt, gregorian: gregorian, lunar: lunar)
+        var generator = SystemRandomNumberGenerator()
+        let line = endCardPicker.draw(variant: variant, holiday: holiday, using: &generator)
+        let retry: EndCardRetry? = variant == .unsuccessful
+            ? EndCardRetry(
+                mode: context.isTimedTrip ? .timedTrip : (context.isLoop ? .loop : .destination),
+                activity: context.activity,
+                minutes: summary.targetMinutes,
+                paceValue: context.pace.value,
+                place: context.isTimedTrip || context.isLoop ? nil : context.destination,
+                origin: context.origin
+            )
+            : nil
+        return EndCardSession(summary: summary, line: line, retry: retry)
+    }
+
+    /// 未成功卡点「再来一次」：清掉保留的数据，按同样的设置和出发点重新规划。
+    private func retryFromEndCard() {
+        guard let departure = endCard?.retry else { return }
+        endCard?.finish()
+        endCard = nil
+        activeContext = nil
+        withAnimation(motion) {
+            model.retry(departure.departure, from: departure.origin)
+            if departure.mode == .timedTrip { beginTimedNavigation() }
+        }
+    }
+
     /// 小结点"完成"：收起小结，回到选点页并清空已选地点，地图停在刚才的终点。
     private func finishSummary() {
-        summary = nil
+        endCard?.finish()
+        endCard = nil
         activeContext = nil
         // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。
         withAnimation(motion) { model.closeRoutePage() }
