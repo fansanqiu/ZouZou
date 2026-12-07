@@ -234,5 +234,61 @@ struct PickerMapGestureTests {
         #expect(PickerGestureMode.regrabsPan(from: .zoomDrag, to: .pan))
         #expect(!PickerGestureMode.regrabsPan(from: .pan, to: .twoFinger))
     }
+
+    // MARK: Release glide
+
+    @Test func glideIgnoresSlowReleasesAndClampsFastOnes() {
+        #expect(PlannerMapCamera.glide(zoomRate: 0.1, rotationRate: 0.1) == nil)
+        #expect(PlannerMapCamera.glide(zoomRate: .nan, rotationRate: .nan) == nil)
+        let fast = PlannerMapCamera.glide(zoomRate: 10, rotationRate: -10)!
+        #expect(fast.zoomRate == PlannerMapCamera.glideMaxZoomRate)
+        #expect(fast.rotationRate == -PlannerMapCamera.glideMaxRotationRate)
+        let zoomOnly = PlannerMapCamera.glide(zoomRate: 1, rotationRate: 0)!
+        #expect(zoomOnly.rotationRate == 0)
+        let rotationOnly = PlannerMapCamera.glide(zoomRate: 0, rotationRate: 1)!
+        #expect(rotationOnly.zoomRate == 0)
+    }
+
+    @Test func glideTravelStopsAtTheEndAndSlowsDown() {
+        #expect(PlannerMapCamera.glideDuration <= 0.4)
+        #expect(PlannerMapCamera.glideTravel(rate: 2, progress: 0) == 0)
+        #expect(abs(PlannerMapCamera.glideTravel(rate: 2, progress: 1) - 0.4) < 1e-12)
+        // Halfway through the travel time the map has covered 3/4 of the distance: it decelerates.
+        #expect(abs(PlannerMapCamera.glideTravel(rate: 2, progress: 0.5) - 0.3) < 1e-12)
+        #expect(PlannerMapCamera.glideTravel(rate: 2, progress: 1.5)
+                == PlannerMapCamera.glideTravel(rate: 2, progress: 1))
+        #expect(PlannerMapCamera.glideTravel(rate: 2, progress: -1) == 0)
+    }
+
+    // MARK: Animation curves
+
+    @Test func easeOutStartsFastAndSettles() {
+        #expect(PlannerMapCamera.easeOut(0) == 0)
+        #expect(PlannerMapCamera.easeOut(1) == 1)
+        #expect(abs(PlannerMapCamera.easeOut(0.5) - 0.875) < 1e-12)
+        #expect(PlannerMapCamera.easeOut(-1) == 0)
+        #expect(PlannerMapCamera.easeOut(2) == 1)
+    }
+
+    @Test func easeInOutIsSymmetric() {
+        #expect(PlannerMapCamera.easeInOut(0) == 0)
+        #expect(PlannerMapCamera.easeInOut(1) == 1)
+        #expect(abs(PlannerMapCamera.easeInOut(0.25) - 0.125) < 1e-12)
+        #expect(abs(PlannerMapCamera.easeInOut(0.5) - 0.5) < 1e-12)
+        #expect(abs(PlannerMapCamera.easeInOut(0.75) - 0.875) < 1e-12)
+    }
+
+    // MARK: Compass turn
+
+    @Test func turnToNorthTakesTheShortWay() {
+        #expect(PlannerMapCamera.turnToNorth(from: 0) == 0)
+        #expect(PlannerMapCamera.turnToNorth(from: 30) == -30)
+        #expect(PlannerMapCamera.turnToNorth(from: 330) == 30)
+        #expect(PlannerMapCamera.turnToNorth(from: 90) == -90)
+        #expect(abs(PlannerMapCamera.turnToNorth(from: 270) - 90) < 1e-12)
+        #expect(abs(PlannerMapCamera.turnToNorth(from: -30) - 30) < 1e-12)
+        #expect(abs(PlannerMapCamera.turnToNorth(from: 730) + 10) < 1e-12)
+        #expect(PlannerMapCamera.turnToNorth(from: .nan) == 0)
+    }
 }
 
