@@ -102,74 +102,6 @@ struct NavigationCard: View {
     }
 }
 
-/// 定时往返计时卡（v25 §6）：转向卡位置。tint 底居中「已走 XX:XX」34pt bold；下 13pt「N 分钟定时 · 还剩 mm:ss」；提醒后换「该往回走了」。
-/// 定时往返计时卡（v25 §6）：转向卡位置。tint 底居中「已走 XX:XX」34pt bold；下 13pt「N 分钟定时 · 还剩 mm:ss」；提醒后换「该往回走了」。
-/// 下方接同款 6pt 进度条（进度 = 已走 / 总时长）。
-struct TimedNavigationCard: View {
-    let navigation: NavigationController
-    /// 定时总时长（秒）：进度与「还剩」用。
-    let totalSeconds: TimeInterval
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var motion: Animation { .standard(reduceMotion: reduceMotion) }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            VStack(spacing: 4) {
-                if navigation.isReminderActive {
-                    Text("该往回走了")
-                        .font(.system(size: 18, weight: .semibold))
-                    Text("往回走，保证按点到家")
-                        .font(.system(size: 13))
-                        .opacity(0.92)
-                } else {
-                    Text(Formatting.elapsed(navigation.elapsedTime()))
-                        .font(.system(size: 34, weight: .bold))
-                        .monospacedDigit()
-                    Text(remainingText)
-                        .font(.system(size: 13))
-                        .opacity(0.92)
-                        .monospacedDigit()
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .foregroundStyle(Color.onAccent)
-            .background(Color.accentColor, in: .rect(cornerRadius: 24))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(navigation.isReminderActive ? "该往回走了，往回走保证按点到家" : accessibilityText)
-
-            NavigationProgressBar(progress: progress)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            VoiceVolumeControl(announcer: navigation.announcer)
-                .offset(y: VoiceVolumeControl.size + VoiceVolumeControl.gapBelowCard)
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .animation(motion, value: navigation.isReminderActive)
-        .animation(motion, value: progress)
-    }
-
-    /// 进度 = 已走 / 总时长（v25 §6：顶部进度条按时长计）。
-    private var progress: Double {
-        guard totalSeconds > 0 else { return 0 }
-        return min(1, navigation.elapsedTime() / totalSeconds)
-    }
-
-    private var remainingSeconds: TimeInterval {
-        max(0, totalSeconds - navigation.elapsedTime())
-    }
-
-    private var remainingText: String {
-        "\(Int(totalSeconds / 60)) 分钟定时 · 还剩 \(Formatting.elapsed(remainingSeconds))"
-    }
-
-    private var accessibilityText: String {
-        "已走 \(Formatting.elapsed(navigation.elapsedTime()))"
-    }
-}
 struct NavigationProgressBar: View {
     let progress: Double
     @Environment(\.colorScheme) private var colorScheme
@@ -198,11 +130,12 @@ struct NavigationControls: View {
     let finish: () -> Void
     @Binding var isFollowingUser: Bool
     @Binding var recenterRequest: Int
+    /// 显示地图 / 隐藏地图：外层用它决定是否盖住地图、隐藏转向卡。
+    @Binding var mapMode: NavigationPanelMode
     /// 屏幕底部安全区：面板与 Home 指示条之间留 12。
     var bottomInset: CGFloat = 0
 
     @State private var panel: NavigationPanelState = .collapsed
-    @State private var mapMode: NavigationPanelMode = .showsMap
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var motion: Animation {
@@ -262,7 +195,8 @@ struct NavigationControls: View {
 
                 refreshRow
 
-                // shortcut: 隐藏地图画面由后续票接入，这里只保留系统分段控件与选中态。
+                // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖，
+                // 这里只保留系统分段控件与选中态。
                 HoldToEndButton(action: finish)
             }
         }
@@ -390,7 +324,7 @@ struct NavigationControls: View {
 }
 
 /// 面板分段：显示地图 / 隐藏地图。
-private enum NavigationPanelMode: String, CaseIterable, Identifiable {
+enum NavigationPanelMode: String, CaseIterable, Identifiable {
     case showsMap = "显示地图"
     case hidesMap = "隐藏地图"
 

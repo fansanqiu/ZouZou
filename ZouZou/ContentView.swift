@@ -39,6 +39,10 @@ struct ContentView: View {
     @State private var endCard: EndCardSession?
     /// 文案抽取的历史：只在本次运行里保存，不重复最近几条。
     @State private var endCardPicker = EndCardPicker()
+    /// 导航面板分段：显示地图 / 隐藏地图。隐藏地图整屏盖住地图，只继续计时。
+    @State private var navigationMapMode: NavigationPanelMode = .showsMap
+    /// 隐藏地图到点提醒：通知排定 / 取消与权限说明卡。
+    @State private var reminder: HiddenMapReminderCoordinator
 
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
@@ -71,6 +75,9 @@ struct ContentView: View {
         _navigation = State(initialValue: NavigationController(rerouter: { request in
             try await RoutePlanner().plan(request).recommended
         }))
+        _reminder = State(initialValue: HiddenMapReminderCoordinator(
+            scheduler: UserNotificationScheduler()
+        ))
     }
 
     private var origin: Coordinate? { model.origin }
@@ -194,6 +201,13 @@ struct ContentView: View {
         }
         .onChange(of: navigation.isActive) { _, isActive in
             if isActive { isFollowingUser = true }
+            // 导航结束回到显示地图；隐藏地图只存在于导航中。
+            if !isActive { navigationMapMode = .showsMap }
+            syncHiddenMap()
+        }
+        // 切到隐藏地图：停止路线匹配与转向播报，只继续计时；切回恢复导航。
+        .onChange(of: navigationMapMode) { _, _ in
+            syncHiddenMap()
         }
         // 算路成功：模型把页面切回首页并加一次出发计数，界面直接进入导航。
         .onChange(of: model.departureCount) { _, _ in
@@ -452,22 +466,27 @@ struct ContentView: View {
         .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
         .ignoresSafeArea(.container, edges: isWideLayout ? [] : .all)
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        // 隐藏地图：整屏用系统背景色盖住地图与路线，只留面板继续计时。
+        .overlay {
+            if navigation.isActive, navigationMapMode == .hidesMap {
+                HiddenMapStage(
+                    navigation: navigation,
+                    reminder: reminder,
+                    durationSeconds: activeContext?.targetDurationSeconds
+                        ?? navigation.route?.durationSeconds ?? 0,
+                    topInset: topSafeInset
+                )
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                if navigation.isActive {
-                    if navigation.isTimedTrip {
-                        TimedNavigationCard(navigation: navigation, totalSeconds: activeContext?.targetDurationSeconds ?? 0)
-                            .onGeometryChange(for: CGFloat.self) {
-                                $0.frame(in: .named(Self.mapSpace)).maxY
-                            } action: { navigationCardBottom = $0 }
-                            .transition(slide(from: .top))
-                    } else {
-                        NavigationCard(navigation: navigation)
-                            .onGeometryChange(for: CGFloat.self) {
-                                $0.frame(in: .named(Self.mapSpace)).maxY
-                            } action: { navigationCardBottom = $0 }
-                            .transition(slide(from: .top))
-                    }
+                if navigation.isActive, navigationMapMode != .hidesMap {
+                    NavigationCard(navigation: navigation)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.frame(in: .named(Self.mapSpace)).maxY
+                        } action: { navigationCardBottom = $0 }
+                        .transition(slide(from: .top))
                 }
             }
         }
@@ -478,6 +497,7 @@ struct ContentView: View {
                     finish: finishNavigation,
                     isFollowingUser: $isFollowingUser,
                     recenterRequest: $recenterRequest,
+                    mapMode: $navigationMapMode,
                     bottomInset: bottomSafeInset
                 )
                     .onGeometryChange(for: CGFloat.self) {
@@ -757,44 +777,15 @@ struct ContentView: View {
         withAnimation(motion) { model.backToHome() }
     }
 
-    /// 运动设置里点「开始」：定时往返直接进导航；其余进入算路卡片。
+    /// 运动设置里点「开始」：进入算路卡片，算好后进导航。
     private func confirmSettings() {
         if hasConsent { location.requestAuthorizationIfNeeded() }
-        if model.isTimedSettings {
-            withAnimation(motion) {
-                model.confirmTimedSettings()
-                startTimedNavigation()
-            }
-        } else {
-            withAnimation(motion) { model.confirmSettings() }
-        }
+        withAnimation(motion) { model.confirmSettings() }
     }
 
-    /// 定时往返（v25 §6）：无路线页直接进导航。地图不画路线，顶部换计时卡。
-    private func startTimedNavigation() {
-        guard model.isTimedSettings else { return }
-        beginTimedNavigation()
-    }
-
-    /// 定时往返直接进导航；「再来一次」不进设置页也走这里。
-    private func beginTimedNavigation() {
-        guard hasConsent, model.isMapServiceAllowed, let origin = model.preciseOrigin else { return }
-        let minutes = model.durationMinutes
-        let context = NavigationContext(
-            route: RouteCandidate(
-                distanceMeters: 0,
-                durationSeconds: TimeInterval(minutes * 60),
-                coordinates: [origin, origin]
-            ),
-            origin: origin,
-            destination: Place.pin(at: origin, name: "定时往返", subtitle: "不选终点 · 到时间提醒往回走"),
-            activity: model.activity,
-            pace: model.pace,
-            targetDurationSeconds: TimeInterval(minutes * 60),
-            isTimedTrip: true
-        )
-        activeContext = context
-        navigation.start(context: context, currentLocation: model.preciseOrigin)
+    /// 显示地图 / 隐藏地图：隐藏时让导航只计时、不导航；切回时恢复路线指引。
+    private func syncHiddenMap() {
+        navigation.isMapHidden = navigation.isActive && navigationMapMode == .hidesMap
     }
 
     private func selectRouteOnMap(_ id: UUID) {
@@ -843,11 +834,11 @@ struct ContentView: View {
         let line = endCardPicker.draw(variant: variant, holiday: holiday, using: &generator)
         let retry: EndCardRetry? = variant == .unsuccessful
             ? EndCardRetry(
-                mode: context.isTimedTrip ? .timedTrip : (context.isLoop ? .loop : .destination),
+                mode: context.isLoop ? .loop : .destination,
                 activity: context.activity,
                 minutes: summary.targetMinutes,
                 paceValue: context.pace.value,
-                place: context.isTimedTrip || context.isLoop ? nil : context.destination,
+                place: context.isLoop ? nil : context.destination,
                 origin: context.origin
             )
             : nil
@@ -862,7 +853,6 @@ struct ContentView: View {
         activeContext = nil
         withAnimation(motion) {
             model.retry(departure.departure, from: departure.origin)
-            if departure.mode == .timedTrip { beginTimedNavigation() }
         }
     }
 

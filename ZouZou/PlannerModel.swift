@@ -333,9 +333,19 @@ final class PlannerModel {
         let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
         rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
         mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
+        // 定时往返已退场：旧用户存下的模式安全忽略，回到「去某地」。
+        if mode == .timedTrip {
+            mode = .destination
+            preferences.removeObject(forKey: PreferenceKey.mode)
+        }
         MapKitStoredPlaces.migrate(in: preferences)
         lastDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
             .flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
+        // 旧版「定时往返」的出发记录不再可用：丢掉它，其余偏好（运动、时长、最近使用）不动。
+        if lastDeparture?.mode == .timedTrip {
+            lastDeparture = nil
+            preferences.removeObject(forKey: PreferenceKey.lastDeparture)
+        }
         recentPlaces = RecentPlaces.load(from: preferences)
         refreshLocating(restart: true)
     }
@@ -457,12 +467,6 @@ final class PlannerModel {
         startPlanning()
     }
 
-    /// 定时往返设置里点「好」：不进路线页，调用方直接开始导航（无路线、无可达圈）。
-    func confirmTimedSettings() {
-        guard isMapServiceAllowed, page == .settings, mode == .timedTrip, selectedPlace == nil, preciseOrigin != nil else { return }
-        recordLastDeparture(mode: .timedTrip, place: nil)
-    }
-
     /// 出发（或确认设置）时记下这次的完整设置，快速开始条下次直接用。
     private func recordLastDeparture(mode modeValue: PlannerMode, place: Place?) {
         let departure = LastDeparture(
@@ -549,35 +553,17 @@ final class PlannerModel {
         page = .settings
     }
 
-    /// 点「定时往返」胶囊：不经过选点，直接弹定时往返设置。
-    func chooseTimedTripDirectly() {
-        guard canChooseDestination else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
-        setMode(.timedTrip)
-        selectedPlace = nil
-        isAwaitingOrigin = false
-        isPinMoving = false
-        durationFloor = nil
-        page = .settings
-    }
-
-    /// 当前运动设置是不是定时往返：模式为定时往返且没有选终点。
-    var isTimedSettings: Bool { page == .settings && mode == .timedTrip && selectedPlace == nil }
-
     /// 绕圈地点在等用户的位置：终点坐标还不能用。
     private(set) var isAwaitingOrigin = false
 
-    /// 运动设置里「好」可点：定时往返有位置即可；其余要有终点且有用户的位置。
+    /// 运动设置里「好」可点：要有终点且有用户的位置。
     var canConfirmSettings: Bool {
         guard page == .settings, origin != nil, !isAwaitingOrigin else { return false }
-        return isTimedSettings ? preciseOrigin != nil : selectedPlace != nil
+        return selectedPlace != nil
     }
 
-    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，定时往返「不选终点 · 到时间提醒往回走」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
+    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
     var settingsSubtitle: String {
-        if isTimedSettings { return preciseOrigin == nil ? "定时往返需要精确位置" : "不选终点 · 到时间提醒往回走" }
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
         if isLoop { return "家门口绕圈" }
         let name = selectedPlace?.name ?? "终点"
