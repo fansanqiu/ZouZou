@@ -1191,7 +1191,10 @@ struct PlannerModelTests {
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
             locationState: locationState ?? .precise(origin),
-            isMapServiceAllowed: true
+            isMapServiceAllowed: true,
+            // 并行测试下主线程可能被数百个用例挤占，真实 8 秒倒计时会先于假算路完成而误判超时。
+            planTimeout: .seconds(60),
+            locatingTimeout: .seconds(60)
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
