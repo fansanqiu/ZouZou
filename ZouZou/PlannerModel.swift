@@ -697,6 +697,14 @@ final class PlannerModel {
         return false
     }
 
+    /// 退出搜索（右上关闭或下拉）：清空关键词与结果；页面停在选点页。
+    /// 还在路上的那次搜索回来时关键词已不同，`search()` 自己会丢弃它。
+    func exitSearch() {
+        destinationQuery = ""
+        searchResults = []
+        isSearching = false
+    }
+
     func search() async {
         guard isMapServiceAllowed, !Task.isCancelled else { return }
         searchGeneration += 1

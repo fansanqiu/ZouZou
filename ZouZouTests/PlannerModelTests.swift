@@ -202,6 +202,48 @@ struct PlannerModelTests {
         #expect(model.searchResults.map(\.id) == [destination.id])
     }
 
+    /// 右上关闭或下拉退出搜索：清空关键词与结果，停在选点页。
+    @Test func exitingSearchClearsQueryAndResultsAndStaysOnPicker() async {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: RecordingPlaceSearch(places: [destination]),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.isMapServiceAllowed = true
+        model.destinationQuery = "公园"
+        await model.search()
+        #expect(model.searchResults.map(\.id) == [destination.id])
+
+        model.exitSearch()
+
+        #expect(model.destinationQuery.isEmpty)
+        #expect(model.searchResults.isEmpty)
+        #expect(!model.isSearching)
+        #expect(model.page == .home)
+        #expect(model.selectedPlace == nil)
+    }
+
+    /// 退出搜索时还在路上的那次搜索，回来后不能把结果填回去。
+    @Test func searchStillInFlightWhenExitingDoesNotRefillResults() async {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: RecordingPlaceSearch(places: [destination]),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.isMapServiceAllowed = true
+        model.destinationQuery = "公园"
+        let pending = Task { await model.search() }
+        await Task.yield()
+
+        model.exitSearch()
+        await pending.value
+
+        #expect(model.searchResults.isEmpty)
+        #expect(!model.isSearching)
+    }
+
     @Test func plannerNeverRequestsRouteWithoutMapConsent() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
         let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),

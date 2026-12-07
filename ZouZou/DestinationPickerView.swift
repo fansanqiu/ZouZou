@@ -16,6 +16,8 @@ struct DestinationPickerView: View {
     var showPrivacy: (() -> Void)? = nil
     /// 点 44pt 头像：打开用户中心。
     var showAccount: (() -> Void)? = nil
+    /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
+    var closeSearch: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
@@ -56,9 +58,26 @@ struct DestinationPickerView: View {
         .padding(.bottom, 8)
     }
 
+    /// 输入框有焦点或关键词非空：头像换成关闭。
+    private var isInSearch: Bool {
+        PickerLayout.isInSearch(isFocused: isDestinationFocused.wrappedValue, query: model.destinationQuery)
+    }
+
     private var avatar: some View {
         Group {
-            if let showAccount {
+            if isInSearch, let closeSearch {
+                // 搜索页按二级页处理：右上角只有一个关闭。
+                Button(role: .close, action: closeSearch) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .background(Color(.tertiarySystemFill), in: .circle)
+                .accessibilityLabel(SecondaryPage.search.closeLabel)
+            } else if let showAccount {
                 Button(action: showAccount) {
                     HomeAvatar(size: 44)
                 }
@@ -384,6 +403,11 @@ struct DestinationPickerView: View {
 enum PickerLayout {
     static func pinsHeader(for size: DynamicTypeSize) -> Bool {
         !size.isAccessibilitySize
+    }
+
+    /// 搜索态：输入框有焦点，或关键词去掉空白后非空。
+    static func isInSearch(isFocused: Bool, query: String) -> Bool {
+        isFocused || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
