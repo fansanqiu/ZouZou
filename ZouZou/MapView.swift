@@ -368,11 +368,15 @@ struct RouteMapView: UIViewRepresentable {
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
+    /// 运动设置页终点上的针，与终点圆点并存；其余页面为 nil。
+    let destinationPin: Coordinate?
     let showsUserLocation: Bool
     let showsCenterPin: Bool
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
     let centerPinAccessibilityName: String?
     let centerTarget: Coordinate?
+    /// Bumped once per chosen search result: move `centerTarget` under the pin even after a gesture.
+    var pickerFocusRequest = 0
     let followsUser: Bool
     /// 导航镜头：跟随、总览或手动。只在 `followsUser`（导航中）时生效。
     let navigationCamera: NavigationCameraMachine.Mode
@@ -452,6 +456,8 @@ struct RouteMapView: UIViewRepresentable {
         var isOrigin = false
     }
 
+    final class DestinationPin: MKPointAnnotation {}
+
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private var input: RouteMapView?
@@ -463,6 +469,7 @@ struct RouteMapView: UIViewRepresentable {
         private var previewFitKey: PlannerMapPreviewFitKey?
         private var navigationInsets: UIEdgeInsets?
         private var appliedCenter: Coordinate?
+        private var appliedFocusRequest = 0
         private var plannerCompass: MKCompassButton?
         private var userClaimedPickerCamera = false
         private var cancelledPlannerRequest: UUID?
@@ -489,6 +496,7 @@ struct RouteMapView: UIViewRepresentable {
         private var cameraRevision = 0
         private var lines: [RouteLine] = []
         private var endpoints: [Endpoint] = []
+        private var destinationPin: DestinationPin?
         private var fitPoints: [Coordinate] = []
         private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
@@ -601,6 +609,7 @@ struct RouteMapView: UIViewRepresentable {
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             setPickerGestures(next.showsCenterPin && !next.followsUser, on: map)
             let geometryChanged = render(next, on: map)
+            updateDestinationPin(next.destinationPin, on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
@@ -668,9 +677,13 @@ struct RouteMapView: UIViewRepresentable {
                     pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
                     shadow.center = anchor
                 }
-                if needsInitialCamera || needsPickerCenter || input.centerTarget != appliedCenter {
+                let focusRequested = input.pickerFocusRequest != appliedFocusRequest
+                if needsInitialCamera || needsPickerCenter || focusRequested || input.centerTarget != appliedCenter {
                     needsPickerCenter = false
-                    if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
+                    appliedFocusRequest = input.pickerFocusRequest
+                    if focusRequested, !needsInitialCamera, let target = input.centerTarget {
+                        focusPicker(on: target, on: map)
+                    } else if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
                         applyPickerCenter(input.centerTarget, in: viewport, on: map)
                     } else {
                         // Consume a stale launch center without letting it snap back after a gesture.
@@ -1394,6 +1407,20 @@ struct RouteMapView: UIViewRepresentable {
             reportIdle(on: map)
         }
 
+        /// A chosen search result: slide the map so it lands under the pin, keeping the zoom.
+        /// It is the user's choice, so it wins over an earlier gesture and the launch center.
+        private func focusPicker(on target: Coordinate, on map: LayoutMap) {
+            appliedCenter = target
+            needsInitialCamera = false
+            stopRecenter(on: map)
+            interruptPickerMotion(on: map)
+            userClaimedPickerCamera = true
+            let animated = input?.reduceMotion == false
+            align(MapKitCoordinates.toMap(target), toPinOn: map, animated: animated)
+            // An animated move reports idle from regionDidChange; a jump has to report it here.
+            if !animated { reportIdle(on: map) }
+        }
+
         /// MKMapView has no public screen-anchor setter. Translate its visible rect so the target
         /// sits under the fixed picker pin.
         private func align(_ coordinate: CLLocationCoordinate2D, toPinOn map: LayoutMap, animated: Bool) {
@@ -1557,6 +1584,21 @@ struct RouteMapView: UIViewRepresentable {
             return changed
         }
 
+        private func updateDestinationPin(_ coordinate: Coordinate?, on map: LayoutMap) {
+            let point = coordinate.map(MapKitCoordinates.toMap)
+            if let current = destinationPin {
+                if let point, current.coordinate.latitude == point.latitude,
+                   current.coordinate.longitude == point.longitude { return }
+                map.removeAnnotation(current)
+                destinationPin = nil
+            }
+            guard let point else { return }
+            let annotation = DestinationPin()
+            annotation.coordinate = point
+            map.addAnnotation(annotation)
+            destinationPin = annotation
+        }
+
         private func fitCamera(padding: UIEdgeInsets, points: [Coordinate]? = nil, on map: LayoutMap) {
             let fitPoints = points ?? self.fitPoints
             guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
@@ -1606,6 +1648,20 @@ struct RouteMapView: UIViewRepresentable {
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
+            if annotation is DestinationPin {
+                let identifier = "destination-pin"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+                view.annotation = annotation
+                view.image = Theme.centerPinImage
+                // The stem's foot sits on the destination, above the 18pt destination dot.
+                view.centerOffset = CGPoint(x: 0, y: -Theme.centerPinImage.size.height / 2)
+                view.zPriority = .max
+                view.displayPriority = .required
+                // The destination dot already reads 「终点」 to VoiceOver.
+                view.isAccessibilityElement = false
+                return view
+            }
             guard let endpoint = annotation as? Endpoint else { return nil }
             let identifier = endpoint.isOrigin ? "origin" : "destination"
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)

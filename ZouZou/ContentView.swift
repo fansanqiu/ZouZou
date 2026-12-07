@@ -19,6 +19,8 @@ struct ContentView: View {
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
+    /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
+    @State private var pickerFocusRequest = 0
     @State private var isWideLayout = false
     @AppStorage(MapKitConsent.key) private var hasConsent = false
     @State private var showingConsent = false
@@ -343,10 +345,12 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
-                showAccount: showUserCenter
+                showAccount: showUserCenter,
+                closeSearch: closeSearch
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
@@ -396,10 +400,34 @@ struct ContentView: View {
         }
     }
 
+    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回到中等高度。
+    private func closeSearch() {
+        isDestinationFocused = false
+        model.exitSearch()
+        if sheetDetent == .large { sheetDetent = .medium }
+    }
+
+    /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
+    /// 代码里直接改 `sheetDetent`（如选中地点后回到中等高度）不经过这里，不会误退出。
+    private var plannerDetentSelection: Binding<PresentationDetent> {
+        Binding(
+            get: { sheetDetent },
+            set: { detent in
+                let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent != .large
+                    && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: model.destinationQuery)
+                sheetDetent = detent
+                if pulledDownFromSearch {
+                    isDestinationFocused = false
+                    model.exitSearch()
+                }
+            }
+        )
+    }
+
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-            .presentationDetents(Self.sheetDetents, selection: $sheetDetent)
+            .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             .presentationBackground(Color.panelBackground)
             .presentationDragIndicator(.visible)
@@ -410,6 +438,10 @@ struct ContentView: View {
             }
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
+            }
+            // 运动设置下拉到设置档以下：返回地图，与左上角返回相同。
+            .onChange(of: sheetDetent) { _, detent in
+                if model.page == .settings, detent == Self.peekDetent || detent == .medium { closeRoutePage() }
             }
             // 面板本身已经是一层 sheet：说明页、用户中心都必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingInfoFromSheet) {
@@ -437,10 +469,12 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
+                focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
-                showAccount: showUserCenter
+                showAccount: showUserCenter,
+                closeSearch: closeSearch
             )
         }
         .frame(height: 360)
@@ -559,10 +593,12 @@ struct ContentView: View {
         return RouteMapView(
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
+            destinationPin: model.destinationPinCoordinate,
             showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
+            pickerFocusRequest: pickerFocusRequest,
             followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
             navigationOverviewBox: navigation.route.flatMap {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
@@ -791,6 +827,19 @@ struct ContentView: View {
             return
         }
         choose(place)
+    }
+
+    /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
+    private func focusSearchResult(_ place: Place) {
+        guard hasConsent, model.page == .home else { return }
+        isDestinationFocused = false
+        if sheetDetent == .large { sheetDetent = .medium }
+        // 正在「回到原位」的那次请求让位给用户刚选的地点。
+        cancelPlannerLocation()
+        didClaimInitialCamera = true
+        centerTarget = place.coordinate
+        pickerFocusRequest += 1
+        withAnimation(motion) { model.focus(place) }
     }
 
     private func choose(_ place: Place) {
