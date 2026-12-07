@@ -186,17 +186,17 @@ enum RouteRefreshFailure: Equatable, Sendable {
     /// 当前不能换路线（没在导航、定时往返、正在换或已到达）。
     case unavailable
     case locationUnavailable
-    /// 5 次都没拿到可用的新路线（重复或起点离当前位置超过 200 米）。
+    /// 5 次都没拿到可用的新路线（重复或起点离当前位置超过 200 米），或 Apple 地图答这里没路。
     case noUsableRoute
-    /// 路线服务本身出错。
+    /// 网络或地图服务本身出错。
     case serviceFailed
 
     var message: String {
         switch self {
         case .unavailable: "现在不能换路线"
         case .locationUnavailable: "还没定位到你，稍后再试"
-        case .noUsableRoute: "附近暂时没有合适的新路线"
-        case .serviceFailed: "换路线失败，请稍后再试"
+        case .noUsableRoute: "没有别的路线了"
+        case .serviceFailed: "地图服务没有响应，稍后再试"
         }
     }
 }
@@ -772,7 +772,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 ))
             } catch {
                 guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
-                return finishRefresh(.failed(.serviceFailed))
+                return finishRefresh(.failed(RoutePlanner.isServiceFailure(error) ? .serviceFailed : .noUsableRoute))
             }
             guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
 
