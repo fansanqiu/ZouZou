@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 导航中的音量按钮（R4 设计稿）。所有外观都收在这一个文件里，换样式只改这里。
+/// 导航中的音量按钮（R4 设计稿）。档位图标与切换动效在这里；外框与定位按钮共用 `navigationRoundButton()`。
 ///
 /// - 轻点：大 → 中 → 小 → 无 → 大，图标当即换，不弹任何东西；新档念一遍「音量：中」，
 ///   无档只震动不出声。
@@ -12,9 +12,6 @@ struct VoiceVolumeControl: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hapticCount = 0
 
-    static let size: CGFloat = 44
-    /// 与转向卡的间距。转向卡下面还有 8 + 6 的进度条，所以从进度条底算 12（离转弯条底边 26）。
-    static let gapBelowCard: CGFloat = 12
     static let iconSwapSeconds: Double = 0.22
 
     private var volume: VoiceVolume { announcer.volume }
@@ -38,10 +35,8 @@ struct VoiceVolumeControl: View {
                 .transition(iconTransition)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: Self.iconSwapSeconds), value: volume)
-        .frame(width: Self.size, height: Self.size)
-        .background(Color(.systemBackground), in: .rect(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        .contentShape(.rect(cornerRadius: 14, style: .continuous))
+        // 外框与定位按钮同款：44 圆形毛玻璃（1.3 #66）。
+        .navigationRoundButton()
         .onTapGesture { cycle() }
         .sensoryFeedback(.selection, trigger: hapticCount)
         .accessibilityElement(children: .ignore)

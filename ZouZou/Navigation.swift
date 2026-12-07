@@ -365,6 +365,13 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     var isMoving: Bool { state == .navigating || state == .guidingBack || state == .rerouting }
     /// 当前定位（最近一次有效定位）；隐藏地图的指针用它算方位。
     var currentLocation: Coordinate? { lastLocation }
+    /// 已走到的路线点下标；总览只框还没走过的那一段。
+    var passedShapeIndex: Int { progressShapeIndex }
+    /// 下一步之后的那一步指令；转向卡下段的「然后」图标用它。
+    var upcomingInstruction: String? {
+        guard state == .navigating, steps.indices.contains(nextStepIndex + 1) else { return nil }
+        return steps[nextStepIndex + 1].instruction
+    }
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
