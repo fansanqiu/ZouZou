@@ -49,6 +49,11 @@ struct NavigationCard: View {
 
             NavigationProgressBar(progress: progress)
         }
+        .overlay(alignment: .bottomTrailing) {
+            // R4 音量按钮：转弯条下方，右边缘与转弯条对齐（外边距 12）。
+            VoiceVolumeControl(announcer: navigation.announcer)
+                .offset(y: VoiceVolumeControl.size + VoiceVolumeControl.gapBelowCard)
+        }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .animation(motion, value: navigation.distanceToNextStep)
@@ -136,6 +141,10 @@ struct TimedNavigationCard: View {
             .accessibilityLabel(navigation.isReminderActive ? "该往回走了，往回走保证按点到家" : accessibilityText)
 
             NavigationProgressBar(progress: progress)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            VoiceVolumeControl(announcer: navigation.announcer)
+                .offset(y: VoiceVolumeControl.size + VoiceVolumeControl.gapBelowCard)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

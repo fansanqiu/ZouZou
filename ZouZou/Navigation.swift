@@ -193,7 +193,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     var errorMessage: String?
 
     @ObservationIgnored private let locationManager = CLLocationManager()
-    @ObservationIgnored private let speaker = AVSpeechSynthesizer()
+    /// 播报：音量档位、音频会话、打断恢复都在它里面；界面上的音量按钮直接用它。
+    @ObservationIgnored let announcer: VoiceAnnouncer
     @ObservationIgnored private let rerouter: NavigationRerouter
     @ObservationIgnored private let usesSystemServices: Bool
     @ObservationIgnored private var steps: [NavigationStep] = []
@@ -222,13 +223,16 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     init(
         usesSystemServices: Bool = true,
+        announcer: VoiceAnnouncer? = nil,
         rerouter: @escaping NavigationRerouter = { request in
             try await RoutePlanner().plan(request).recommended
         }
     ) {
         self.usesSystemServices = usesSystemServices
         self.rerouter = rerouter
+        self.announcer = announcer ?? (usesSystemServices ? .system() : .silent())
         super.init()
+        if usesSystemServices { self.announcer.observeInterruptions() }
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.distanceFilter = 5
@@ -277,10 +281,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
         state = .navigating
         if usesSystemServices {
-            configureAudio()
             locationManager.allowsBackgroundLocationUpdates = true
             locationManager.showsBackgroundLocationIndicator = true
             locationManager.startUpdatingLocation()
+        }
+        do {
+            try announcer.prepareForAnnouncements()
+        } catch {
+            errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
         }
         if isTimedTrip {
             speak("开始定时往返，到时间会提醒你往回走")
@@ -294,9 +302,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         cancelReroute()
         if usesSystemServices {
             locationManager.stopUpdatingLocation()
-            speaker.stopSpeaking(at: .immediate)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+        announcer.finish()
         state = .idle
         startedAt = nil
         route = nil
@@ -547,23 +554,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         return max(0, now.timeIntervalSince(startedAt))
     }
 
-    private func configureAudio() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
-            try session.setActive(true)
-        } catch {
-            errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
-        }
-    }
-
     private func speak(_ text: String) {
         lastSpokenText = text
-        guard usesSystemServices else { return }
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = 0.48
-        speaker.speak(utterance)
+        announcer.announce(text)
     }
 
     func clearError() {
