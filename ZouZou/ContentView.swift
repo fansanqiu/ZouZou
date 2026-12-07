@@ -809,8 +809,8 @@ struct ContentView: View {
                 elapsedSeconds: navigation.elapsedTime(),
                 travelledMeters: travelled,
                 coordinates: route.coordinates,
-                // 「换一条」把终点改成了起点：和绕圈一样回到起点，小结不写原来的终点名。
-                destinationName: context.isLoop || navigation.isReturningToStart ? nil : context.destination.name,
+                // 绕圈回到起点：小结不写终点名。
+                destinationName: context.isLoop ? nil : context.destination.name,
                 endedEarly: !arrived,
                 isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,

@@ -89,6 +89,103 @@ enum HiddenMapScene {
             )
         }
     }
+
+    /// 一个点在某一时刻的飘移位置（0…1，相对画布宽高）与渐隐后的透明度。
+    /// 画布每帧和到点聚拢的起手都用这一个公式，交接时不跳。
+    static func drift(
+        of particle: HiddenMapParticle, elapsed: TimeInterval
+    ) -> (position: HiddenMapConvergence.Point, opacity: Double) {
+        let cycles = elapsed / cycleSeconds * particle.speedFactor
+        let progress = (cycles + particle.y).truncatingRemainder(dividingBy: 1)
+        let wobble = sin(progress * 2 * .pi + particle.phase) * 8 / canvasSide
+        // 两端各 1/6 行程线性降到 0。
+        let edge = min(progress, 1 - progress) / (1.0 / 6.0)
+        return (
+            HiddenMapConvergence.Point(x: particle.x + wobble, y: 1 - progress),
+            peakOpacity * max(0, min(1, edge))
+        )
+    }
+}
+
+/// 到点聚拢：40 个点从当前飘移位置沿一条尖朝上的箭头轮廓重排，0.6 秒 easeOut，
+/// 透明度 0.5 → 0.9，半径 2 → 3。聚完才订阅朝向、让箭头跟随旋转。
+enum HiddenMapConvergence {
+    /// 画布上的一点（0…1，y 向下）。
+    struct Point: Equatable, Sendable {
+        let x: Double
+        let y: Double
+    }
+
+    static let duration: TimeInterval = 0.6
+    static let startOpacity: Double = HiddenMapScene.peakOpacity
+    static let endOpacity: Double = 0.9
+    static let startRadius: Double = HiddenMapScene.particleDiameter / 2
+    static let endRadius: Double = 3
+    /// 箭尖的纵向位置（归一化）：全组最高的点。
+    static let tipY: Double = 0.08
+
+    /// 箭头轮廓的顶点（归一化 0…1，尖朝上，y 向下），首尾相连。
+    static let outline: [Point] = [
+        Point(x: 0.5, y: tipY),    // 箭尖
+        Point(x: 0.16, y: 0.40),   // 左翼
+        Point(x: 0.37, y: 0.40),   // 左颈
+        Point(x: 0.37, y: 0.90),   // 左杆底
+        Point(x: 0.63, y: 0.90),   // 右杆底
+        Point(x: 0.63, y: 0.40),   // 右颈
+        Point(x: 0.84, y: 0.40),   // 右翼
+    ]
+
+    /// 40 个目标点：沿轮廓周长均分，点 0 落在箭尖。
+    static var targets: [Point] {
+        let count = HiddenMapScene.pointCount
+        let edges = (0..<outline.count).map { index -> (start: Point, end: Point, length: Double) in
+            let start = outline[index]
+            let end = outline[(index + 1) % outline.count]
+            return (start, end, hypot(end.x - start.x, end.y - start.y))
+        }
+        let perimeter = edges.reduce(0) { $0 + $1.length }
+        let step = perimeter / Double(count)
+        return (0..<count).map { index in
+            var remaining = Double(index) * step
+            for edge in edges {
+                if remaining <= edge.length, edge.length > 0 {
+                    let t = remaining / edge.length
+                    return Point(
+                        x: edge.start.x + (edge.end.x - edge.start.x) * t,
+                        y: edge.start.y + (edge.end.y - edge.start.y) * t
+                    )
+                }
+                remaining -= edge.length
+            }
+            return outline[0]
+        }
+    }
+
+    /// 聚拢的起点：每个粒子在 `elapsed` 时刻的飘移位置。
+    static func starts(for particles: [HiddenMapParticle], at elapsed: TimeInterval) -> [Point] {
+        particles.map { HiddenMapScene.drift(of: $0, elapsed: elapsed).position }
+    }
+
+    /// 0…1 的三次 easeOut：起手快、收尾慢。
+    static func easeOut(_ t: Double) -> Double {
+        1 - pow(1 - min(1, max(0, t)), 3)
+    }
+
+    static func opacity(at progress: Double) -> Double {
+        startOpacity + (endOpacity - startOpacity) * easeOut(progress)
+    }
+
+    static func radius(at progress: Double) -> Double {
+        startRadius + (endRadius - startRadius) * easeOut(progress)
+    }
+
+    static func point(from start: Point, to end: Point, at progress: Double) -> Point {
+        let eased = easeOut(progress)
+        return Point(
+            x: start.x + (end.x - start.x) * eased,
+            y: start.y + (end.y - start.y) * eased
+        )
+    }
 }
 
 /// 隐藏地图的几何：从当前位置指向出发点的方位角，供静态指针使用。

@@ -53,6 +53,87 @@ struct HiddenMapTests {
         #expect(particles.allSatisfy { (0.7...1.3).contains($0.speedFactor) })
     }
 
+    // MARK: - 到点聚拢成箭头
+
+    /// 40 个点沿一条尖朝上的箭头轮廓均分：首点是箭尖，每点落在轮廓上，沿轮廓的间距相等。
+    @Test func dueTargetsSpreadEvenlyAlongAnUpwardArrow() {
+        let outline = HiddenMapConvergence.outline
+        let targets = HiddenMapConvergence.targets
+        #expect(targets.count == 40)
+        #expect(targets.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+        #expect(targets.first == HiddenMapConvergence.Point(x: 0.5, y: HiddenMapConvergence.tipY))
+        // 尖朝上：箭尖是全组最高的点。
+        #expect(targets.allSatisfy { $0.y >= HiddenMapConvergence.tipY })
+
+        // 把每个点投影回轮廓，取它沿轮廓走过的长度。
+        func arcLength(of point: HiddenMapConvergence.Point) -> (distance: Double, arc: Double) {
+            var best = (distance: Double.infinity, arc: Double.nan)
+            var walked = 0.0
+            for index in outline.indices {
+                let a = outline[index]
+                let b = outline[(index + 1) % outline.count]
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let length = hypot(dx, dy)
+                let t = max(0, min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (length * length)))
+                let projected = HiddenMapConvergence.Point(x: a.x + dx * t, y: a.y + dy * t)
+                let distance = hypot(point.x - projected.x, point.y - projected.y)
+                if distance < best.distance { best = (distance, walked + length * t) }
+                walked += length
+            }
+            return best
+        }
+        let mapped = targets.map(arcLength(of:))
+        // 每个点就在轮廓上。
+        #expect(mapped.allSatisfy { $0.distance < 1e-9 })
+        // 沿轮廓均分：相邻两点的弧长差都等于周长 / 40。
+        let total = (0..<outline.count).reduce(0.0) { sum, index in
+            let a = outline[index]
+            let b = outline[(index + 1) % outline.count]
+            return sum + hypot(b.x - a.x, b.y - a.y)
+        }
+        let step = total / Double(targets.count)
+        let arcs = mapped.map(\.arc).sorted()
+        let gaps = arcs.indices.map { index in
+            let next = index + 1 < arcs.count ? arcs[index + 1] : arcs[0] + total
+            return next - arcs[index]
+        }
+        #expect(gaps.allSatisfy { abs($0 - step) < 1e-9 })
+    }
+
+    /// 0.6 秒 easeOut：起点走四分之一时已走完大半路程；两端各回到端点。
+    @Test func convergenceEasesFromTheDriftPositionToTheArrow() {
+        let start = HiddenMapConvergence.Point(x: 0.1, y: 0.2)
+        let end = HiddenMapConvergence.Point(x: 0.9, y: 0.8)
+        #expect(HiddenMapConvergence.duration == 0.6)
+        #expect(HiddenMapConvergence.point(from: start, to: end, at: 0) == start)
+        #expect(HiddenMapConvergence.point(from: start, to: end, at: 1) == end)
+        let half = HiddenMapConvergence.point(from: start, to: end, at: 0.5)
+        #expect(abs(half.x - (0.1 + 0.8 * 0.875)) < 1e-12)
+        #expect(abs(half.y - (0.2 + 0.6 * 0.875)) < 1e-12)
+    }
+
+    /// 透明度 0.5 → 0.9，半径 2 → 3。
+    @Test func convergenceGrowsAndBrightens() {
+        #expect(HiddenMapConvergence.opacity(at: 0) == 0.5)
+        #expect(HiddenMapConvergence.opacity(at: 1) == 0.9)
+        #expect(HiddenMapConvergence.radius(at: 0) == 2)
+        #expect(HiddenMapConvergence.radius(at: 1) == 3)
+        #expect(HiddenMapConvergence.opacity(at: 0.5) > 0.5)
+        #expect(HiddenMapConvergence.opacity(at: 0.5) < 0.9)
+    }
+
+    /// 聚拢从每个点当前的飘移位置起步：用手算过的一个粒子核对，交接时不跳。
+    @Test func convergenceStartsWhereTheParticlesAreRightNow() {
+        // x = 0.5、起点在底部、速度 1、相位 0；1.5 秒正好走过一轮的四分之一。
+        let particle = HiddenMapParticle(index: 0, x: 0.5, y: 0, speedFactor: 1, phase: 0)
+        let starts = HiddenMapConvergence.starts(for: [particle], at: 1.5)
+        #expect(starts.count == 1)
+        // 纵向 1 − 0.25 = 0.75；横摆 sin(π/2) × 8 pt，在 320 宽的画布上占 0.025。
+        #expect(abs(starts[0].x - 0.525) < 1e-12)
+        #expect(abs(starts[0].y - 0.75) < 1e-12)
+    }
+
     // MARK: - 通知调度
 
     @Test @MainActor func enteringSchedulesOnceWhenAuthorized() async {

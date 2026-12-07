@@ -4,7 +4,7 @@ import CoreLocation
 @testable import ZouZou
 
 /// 「换一条」（R2）：导航中换路线，避开最近五条候选，新路线起点必须在当前位置 200 米内；
-/// 允许的时间用完则改为回起点（终点变成起点，文案「回到起点了」）。
+/// 剩余目标时长用完后按普通刷新重算，由规划逻辑给出直达路线，不把终点改成起点。
 struct RouteRefreshTests {
     private let origin = Coordinate(latitude: 0, longitude: 0)
     private let destinationPoint = Coordinate(latitude: 0, longitude: 0.01)
@@ -21,25 +21,22 @@ struct RouteRefreshTests {
     /// 规则 1：「换一条」只在展开的面板里出现；收起、定时往返、已到达都没有。
     @Test func refreshOnlyAppearsInTheExpandedPanel() {
         #expect(NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, isReturningToStart: false, state: .navigating
+            isExpanded: true, isTimedTrip: false, state: .navigating
         ))
         #expect(NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, isReturningToStart: false, state: .guidingBack
+            isExpanded: true, isTimedTrip: false, state: .guidingBack
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: false, isTimedTrip: false, isReturningToStart: false, state: .navigating
+            isExpanded: false, isTimedTrip: false, state: .navigating
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: true, isReturningToStart: false, state: .navigating
+            isExpanded: true, isTimedTrip: true, state: .navigating
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, isReturningToStart: true, state: .navigating
+            isExpanded: true, isTimedTrip: false, state: .arrived
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, isReturningToStart: false, state: .arrived
-        ))
-        #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, isReturningToStart: false, state: .idle
+            isExpanded: true, isTimedTrip: false, state: .idle
         ))
     }
 
@@ -246,71 +243,39 @@ struct RouteRefreshTests {
         #expect(await timedRouter.requests.isEmpty)
     }
 
-    // MARK: - 时间用完：回起点
+    // MARK: - 时间用完：按普通刷新重算
 
-    /// 规则 4：允许的时间用完（已用时恰好等于原计划也算）时，目的地改成起点，剩余目标取最少 10 分钟，并提示。
+    /// 剩余目标时长不大于零时按普通刷新重算：终点不变，规划逻辑拿 0 只给直达路线。
     @MainActor
-    @Test func refreshWhenTimeIsUsedUpHeadsBackToTheStart() async throws {
+    @Test func refreshAfterTimeIsUpRequestsADirectRoute() async throws {
         let router = RefreshRouter()
         let (controller, _) = makeRefreshController(router: router)
         let walked = Coordinate(latitude: 0, longitude: 0.002)
         controller.update(location: walked, now: startedAt.addingTimeInterval(300))
-        let back = RouteCandidate(
-            distanceMeters: walked.distance(to: origin),
+        let direct = RouteCandidate(
+            distanceMeters: walked.distance(to: destinationPoint),
             durationSeconds: 200,
-            coordinates: [walked, origin]
+            coordinates: [walked, destinationPoint]
         )
-        await router.script([.route(back)])
+        await router.script([.route(direct)])
 
         let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(600))
 
-        #expect(outcome == .returningToStart)
+        #expect(outcome == .replaced)
         let request = try #require(await router.requests.first)
-        #expect(request.destination == origin)
+        #expect(request.destination == destinationPoint)
         #expect(request.origin == walked)
-        #expect(request.targetDuration == RouteRefresh.minimumRemainingSeconds)
+        #expect(request.targetDuration == 0)
         #expect(request.forcesPointToPoint)
-        #expect(outcome.effects.panelMessage == "已超出计划时间，给你一条回起点的最近路线")
-        #expect(controller.refreshMessage == "已超出计划时间，给你一条回起点的最近路线")
-        #expect(controller.isReturningToStart)
-        #expect(controller.destination?.coordinate == origin)
-        #expect(controller.route?.id == back.id)
+        #expect(controller.refreshMessage == nil)
+        #expect(controller.destination?.coordinate == destinationPoint)
+        #expect(controller.route?.id == direct.id)
         #expect(controller.state == .navigating)
     }
 
-    /// 规则 4：回到起点结束导航，文案是「回到起点了」，不是「已到达目的地」。
+    /// 时间用完的刷新不把终点改成起点：等路线服务时人正好走到起点附近，也不会被当作回起点而结束。
     @MainActor
-    @Test func returningToStartEndsWithItsOwnCopy() async throws {
-        let router = RefreshRouter()
-        let (controller, _) = makeRefreshController(router: router)
-        let walked = Coordinate(latitude: 0, longitude: 0.002)
-        controller.update(location: walked, now: startedAt.addingTimeInterval(300))
-        await router.script([.route(RouteCandidate(
-            distanceMeters: walked.distance(to: origin), durationSeconds: 200, coordinates: [walked, origin]
-        ))])
-        let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(600))
-        #expect(outcome == .returningToStart)
-
-        // 走到离起点 20 米处：结束。
-        let nearStart = origin.point(bearingDegrees: 90, distanceMeters: 20)
-        controller.update(location: nearStart, now: startedAt.addingTimeInterval(660))
-
-        #expect(controller.state == .arrived)
-        #expect(controller.currentInstruction == "回到起点了")
-        #expect(controller.lastSpokenText == "回到起点了")
-        #expect(controller.arrivalCount == 1)
-        #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(660)) == 660)
-
-        // 之后的定位不再重复结束。
-        controller.update(location: origin, now: startedAt.addingTimeInterval(700))
-        #expect(controller.arrivalCount == 1)
-        #expect(controller.currentInstruction == "回到起点了")
-    }
-
-    /// 规则 5：走了 200 米以上、时间用完时再换；等路线服务的间隙人已经回到起点 30 米内，
-    /// 换完立即结束。结束卡只出现一次，用时是真实值（不清零），而且只有一句语音「回到起点了」。
-    @MainActor
-    @Test func nearImmediateArrivalAfterRefreshHappensOnceAndKeepsElapsedTime() async throws {
+    @Test func timeUpRefreshKeepsTheDestinationAndDoesNotFinishAtTheStart() async throws {
         let gate = RefreshGate()
         let (controller, _) = makeRefreshController(router: RefreshRouter(), gate: gate)
         controller.update(location: Coordinate(latitude: 0, longitude: 0.00225), now: startedAt.addingTimeInterval(500))
@@ -322,45 +287,23 @@ struct RouteRefreshTests {
         #expect(controller.state == .navigating)
         #expect(controller.arrivalCount == 0)
         await gate.release(RouteCandidate(
-            distanceMeters: nearStart.distance(to: origin), durationSeconds: 30, coordinates: [nearStart, origin]
+            distanceMeters: nearStart.distance(to: destinationPoint), durationSeconds: 30,
+            coordinates: [nearStart, destinationPoint]
         ))
         let outcome = await task.value
 
-        #expect(outcome == .returningToStart)
-        #expect(controller.state == .arrived)
-        #expect(controller.arrivalCount == 1)
-        #expect(controller.currentInstruction == "回到起点了")
-        #expect(controller.lastSpokenText == "回到起点了")
+        #expect(outcome == .replaced)
+        #expect(controller.state == .navigating)
+        #expect(controller.arrivalCount == 0)
+        #expect(controller.destination?.coordinate == destinationPoint)
         #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(600)) == 600)
         #expect(controller.travelledDistance > 200)
 
-        // 结束卡只出现一次：再来的定位不会重新结束，用时也不会清零。
+        // 之后的定位走到起点上也不结束：终点还是原来的目的地。
         controller.update(location: origin, now: startedAt.addingTimeInterval(640))
-        #expect(controller.arrivalCount == 1)
+        #expect(controller.arrivalCount == 0)
+        #expect(controller.currentInstruction != "回到起点了")
         #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(640)) == 640)
-        #expect(controller.recentRouteCount == 0)
-    }
-
-    /// 规则 5：回起点模式下，走到起点附近后连续多次定位，结束只发生一次。
-    @MainActor
-    @Test func returningToStartArrivesExactlyOnceAcrossManyUpdates() async throws {
-        let router = RefreshRouter()
-        let (controller, _) = makeRefreshController(router: router)
-        let walked = Coordinate(latitude: 0, longitude: 0.002)
-        controller.update(location: walked, now: startedAt.addingTimeInterval(300))
-        await router.script([.route(RouteCandidate(
-            distanceMeters: walked.distance(to: origin), durationSeconds: 200, coordinates: [walked, origin]
-        ))])
-        _ = await controller.refreshRoute(now: startedAt.addingTimeInterval(700))
-
-        for (offset, meters) in [(720.0, 25.0), (730, 10), (740, 5)] {
-            controller.update(location: origin.point(bearingDegrees: 90, distanceMeters: meters), now: startedAt.addingTimeInterval(offset))
-        }
-        #expect(controller.state == .arrived)
-        #expect(controller.arrivalCount == 1)
-        #expect(controller.currentInstruction == "回到起点了")
-        #expect(controller.elapsedTime(at: startedAt.addingTimeInterval(740)) == 740)
-        #expect(controller.recentRouteCount == 0)
     }
 
     /// 换路线不重置计时：已用时和实际走过的距离都保持。
@@ -383,7 +326,7 @@ struct RouteRefreshTests {
     // MARK: - 剩余目标时长（规则 3、4）
 
     /// 规则 3、4：以起点 200 米为界。不到 200 米按第一次规划；200 米及以上才用「原计划 − 已用时」；
-    /// 已用时不少于原计划则回起点；剩余不足 10 分钟取 10 分钟。
+    /// 剩余不足 10 分钟取 10 分钟；剩余用完（不大于零）传 0，由规划逻辑直接给直达路线。
     @Test func refreshPlanPicksTheBranchByDistanceAndElapsedTime() {
         let original: TimeInterval = 3_600
         // 不到 200 米：总耗时和原来一样，已用时多少都不管（包括已超时）。
@@ -400,12 +343,12 @@ struct RouteRefreshTests {
         #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 3_599, originalDuration: original) == .remaining(target: 600))
         // 剩余正好 10 分钟：不变。
         #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 3_000, originalDuration: original) == .remaining(target: 600))
-        // 已用时恰好等于原计划：回起点，目标 10 分钟。
-        #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 3_600, originalDuration: original) == .returnToStart(target: 600))
-        #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 5_000, originalDuration: original) == .returnToStart(target: 600))
+        // 剩余用完（已用时不少于原计划）：按普通刷新重算，目标 0 表示只走直达路线。
+        #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 3_600, originalDuration: original) == .remaining(target: 0))
+        #expect(RouteRefresh.plan(distanceFromStart: 800, elapsed: 5_000, originalDuration: original) == .remaining(target: 0))
     }
 
-    /// 规则 3：离起点不到 200 米，哪怕已经超时，也按第一次规划（原总耗时），不回起点，也没有超时提示。
+    /// 规则 3：离起点不到 200 米，哪怕已经超时，也按第一次规划（原总耗时），没有超时提示。
     @MainActor
     @Test func refreshNearTheStartUsesTheOriginalDurationEvenWhenOvertime() async throws {
         let router = RefreshRouter()
@@ -417,7 +360,6 @@ struct RouteRefreshTests {
         let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(4_000))
 
         #expect(outcome == .replaced)
-        #expect(!controller.isReturningToStart)
         #expect(controller.refreshMessage == nil)
         let request = try #require(await router.requests.first)
         #expect(request.targetDuration == 3_600)
@@ -438,30 +380,30 @@ struct RouteRefreshTests {
 
         #expect(first == .replaced)
         #expect(second == .replaced)
-        #expect(!controller.isReturningToStart)
         let requests = await router.requests
         #expect(requests.map(\.targetDuration) == [2_400, 600])
         #expect(requests.allSatisfy { $0.destination == destinationPoint })
     }
 
-    /// 规则 4：200 米以上、已用时恰好等于原计划：回起点，剩余目标 10 分钟，面板提示超时。
+    /// 规则 4：200 米以上、已用时恰好等于原计划：按普通刷新重算，目标 0，终点不变。
     @MainActor
-    @Test func refreshExactlyAtTheOriginalDurationHeadsBackToTheStart() async throws {
+    @Test func refreshExactlyAtTheOriginalDurationUsesADirectRoute() async throws {
         let router = RefreshRouter()
         let (controller, _) = makeRefreshController(router: router, targetDuration: 3_600)
         let walked = Coordinate(latitude: 0, longitude: 0.002)
         controller.update(location: walked, now: startedAt.addingTimeInterval(3_000))
-        await router.script([.route(candidate(variant: 1, start: walked, end: origin))])
+        await router.script([.route(candidate(variant: 1, start: walked)), .route(candidate(variant: 2, start: walked))])
 
         let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(3_600))
 
-        #expect(outcome == .returningToStart)
+        #expect(outcome == .replaced)
         let request = try #require(await router.requests.first)
-        #expect(request.destination == origin)
-        #expect(request.targetDuration == 600)
-        #expect(controller.refreshMessage == "已超出计划时间，给你一条回起点的最近路线")
-        // 回起点之后不再有「换一条」。
-        #expect(await controller.refreshRoute(now: startedAt.addingTimeInterval(3_650)) == .failed(.unavailable))
+        #expect(request.destination == destinationPoint)
+        #expect(request.targetDuration == 0)
+        #expect(controller.refreshMessage == nil)
+        #expect(controller.destination?.coordinate == destinationPoint)
+        // 时间用完不会把「换一条」关掉：紧接着还能再换。
+        #expect(await controller.refreshRoute(now: startedAt.addingTimeInterval(3_650)) == .replaced)
     }
 
     /// 规则 6：失败（离线）不改路线、不进入候选记录；紧接着的下一次成功换路线，排除集合里没有失败那次。

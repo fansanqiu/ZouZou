@@ -168,18 +168,14 @@ enum NavigationGeometry {
 
 /// 「换一条」的结果。成功：震动 + 语音；失败：震动 + 面板里一行字，从不弹 Alert。
 enum RouteRefreshOutcome: Equatable, Sendable {
-    /// 换成了另一条路线。
+    /// 换成了另一条路线（剩余目标时长用完时，规划逻辑给的是直达路线）。
     case replaced
-    /// 允许的时间已用完：目的地改为起点，回到起点即结束。
-    case returningToStart
     case failed(RouteRefreshFailure)
 
     var effects: RouteRefreshEffects {
         switch self {
         case .replaced:
             RouteRefreshEffects(haptic: .success, spokenText: "已换一条路线", panelMessage: nil)
-        case .returningToStart:
-            RouteRefreshEffects(haptic: .success, spokenText: "时间到了，带你回起点", panelMessage: RouteRefresh.overtimeHint)
         case .failed(let failure):
             RouteRefreshEffects(haptic: .error, spokenText: nil, panelMessage: failure.message)
         }
@@ -210,7 +206,7 @@ struct RouteRefreshEffects: Equatable, Sendable {
     let haptic: Haptic
     /// 成功时播报的话；失败不播报。
     let spokenText: String?
-    /// 面板里的那一行字：失败的原因，或回起点时的超时提示；普通成功为 nil。
+    /// 面板里的那一行字：失败的原因；成功为 nil。
     let panelMessage: String?
 }
 
@@ -223,10 +219,6 @@ enum RouteRefresh {
     static let nearStartDistance: Double = 200
     /// 剩余目标时长的下限（秒）：10 分钟。
     static let minimumRemainingSeconds: TimeInterval = 600
-    /// 允许的时间用完后回起点时的提示。
-    static let overtimeHint = "已超出计划时间，给你一条回起点的最近路线"
-    /// 回到起点时的到达文案（不是「已到达目的地」）。
-    static let returnedToStartText = "回到起点了"
 
     /// 当前位置离起点不到 200 米（严格小于）：按第一次规划。正好 200 米算「200 米以上」。
     static func isNearStart(distance: Double) -> Bool {
@@ -236,16 +228,15 @@ enum RouteRefresh {
     enum Plan: Equatable, Sendable {
         /// 不到 200 米：和最初一样的总耗时。
         case firstPlan(target: TimeInterval)
-        /// 200 米以上：剩余目标 = 原计划 − 已用时，最少 10 分钟。
+        /// 200 米以上：剩余目标 = 原计划 − 已用时，最少 10 分钟；
+        /// 剩余不大于零时为 0，表示规划和重算一样只走直达路线。
         case remaining(target: TimeInterval)
-        /// 200 米以上且已用时不少于原计划：终点改为起点，目标 10 分钟。
-        case returnToStart(target: TimeInterval)
     }
 
     static func plan(distanceFromStart: Double, elapsed: TimeInterval, originalDuration: TimeInterval) -> Plan {
         guard !isNearStart(distance: distanceFromStart) else { return .firstPlan(target: originalDuration) }
         let remaining = originalDuration - elapsed
-        if remaining <= 0 { return .returnToStart(target: minimumRemainingSeconds) }
+        guard remaining > 0 else { return .remaining(target: 0) }
         return .remaining(target: max(remaining, minimumRemainingSeconds))
     }
 
@@ -270,10 +261,10 @@ enum RouteRefresh {
     }
 }
 
-/// 导航面板：「换一条」只在展开的面板里出现；定时往返没有路线，也没有它；已在回起点时不再换。
+/// 导航面板：「换一条」只在展开的面板里出现；定时往返没有路线，也没有它。
 enum NavigationPanelPolicy {
-    static func showsRefresh(isExpanded: Bool, isTimedTrip: Bool, isReturningToStart: Bool, state: NavigationState) -> Bool {
-        guard isExpanded, !isTimedTrip, !isReturningToStart else { return false }
+    static func showsRefresh(isExpanded: Bool, isTimedTrip: Bool, state: NavigationState) -> Bool {
+        guard isExpanded, !isTimedTrip else { return false }
         return state == .navigating || state == .guidingBack
     }
 }
@@ -306,8 +297,6 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     var lastSpokenText = ""
     /// 到达次数：同一次导航只会是 0 或 1，结束卡只出现一次。
     private(set) var arrivalCount = 0
-    /// 允许的时间用完后「换一条」把终点改成了起点：到起点就结束，文案是「回到起点了」。
-    private(set) var isReturningToStart = false
     /// 「换一条」正在请求路线。
     private(set) var isRefreshingRoute = false
     /// 最近一次「换一条」的结果；失败时面板里显示它的那一行字。
@@ -466,7 +455,6 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private func resetRefresh() {
         refreshGeneration += 1
         recentRouteSignatures = []
-        isReturningToStart = false
         isRefreshingRoute = false
         refreshOutcome = nil
     }
@@ -538,16 +526,6 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 arrive()
             }
             return
-        }
-
-        // 回起点（「换一条」在时间用完后改的终点）：到起点 30 米内就结束，不看路线进度。
-        if isReturningToStart {
-            if elapsedTime(at: now) >= NavigationGeometry.minimumArrivalSeconds,
-               travelledDistanceMeters > 0,
-               location.distance(to: tripStart) <= NavigationGeometry.arrivalRadius {
-                arrive()
-                return
-            }
         }
 
         // 绕圈：是否离开过起点 100 米以上。
@@ -718,11 +696,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         recentRouteSignatures = []
         distanceRemaining = 0
         distanceToNextStep = nil
-        if isReturningToStart {
-            currentInstruction = RouteRefresh.returnedToStartText
-        } else {
-            currentInstruction = isTimedTrip ? "到家了" : "已到达目的地"
-        }
+        currentInstruction = isTimedTrip ? "到家了" : "已到达目的地"
         if usesSystemServices { locationManager.stopUpdatingLocation() }
         speak(currentInstruction)
     }
@@ -746,12 +720,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     /// 向路线服务要一条避开当前路线和最近 5 条旧路线的新路线，最多试 5 次，起点必须在当前位置 200 米内。
     /// 离起点（直线）不到 200 米按第一次规划，总耗时与最初相同；
     /// 200 米以上只规划「原计划 − 已用时」，剩余不足 10 分钟取 10 分钟；
-    /// 允许的时间用完则回起点：终点变成起点，目标 10 分钟。
+    /// 剩余目标时长不大于零时传 0，由规划逻辑直接给直达路线，不改成起点。
     /// 成功：震动 + 语音；失败：震动 + 面板一行字，路线不变。已用时与已走距离都不动。
     @discardableResult
     func refreshRoute(now: Date = .now) async -> RouteRefreshOutcome {
         guard state == .navigating || state == .guidingBack, !isTimedTrip, !isRefreshingRoute,
-              !isReturningToStart, let route, let destination, let activity, let pace, let tripStart
+              let route, let destination, let activity, let pace, let tripStart
         else { return .failed(.unavailable) }
         guard let location = lastLocation else { return finishRefresh(.failed(.locationUnavailable)) }
 
@@ -766,24 +740,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             originalDuration: targetDuration
         )
         let requestTarget: TimeInterval
-        let returnsToStart: Bool
         switch plan {
         case .firstPlan(let target), .remaining(let target):
             requestTarget = target
-            returnsToStart = false
-        case .returnToStart(let target):
-            requestTarget = target
-            returnsToStart = true
         }
-        let forcesPointToPoint = returnsToStart || loopDistance == nil
-        let requestDestination: Coordinate
-        if returnsToStart {
-            requestDestination = tripStart
-        } else if forcesPointToPoint {
-            requestDestination = route.coordinates.last ?? destination.coordinate
-        } else {
-            requestDestination = destination.coordinate
-        }
+        let forcesPointToPoint = loopDistance == nil
+        let requestDestination: Coordinate = forcesPointToPoint
+            ? (route.coordinates.last ?? destination.coordinate)
+            : destination.coordinate
         // 避开当前路线和之前用过的最近 5 条；本次已被拒绝的候选也算「重复」，不再接受。
         var excluded = Set(recentRouteSignatures)
 
@@ -808,8 +772,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             let current = lastLocation ?? location
             switch RouteRefresh.evaluate(candidate, from: current, excluding: excluded) {
             case .usable:
-                applyRefreshed(candidate, at: current, returnsToStart: returnsToStart, tripStart: tripStart, activity: activity, now: now)
-                return finishRefresh(returnsToStart ? .returningToStart : .replaced)
+                applyRefreshed(candidate, at: current, activity: activity, now: now)
+                return finishRefresh(.replaced)
             case .repeated, .startTooFar:
                 excluded.insert(RoutePlanner.routeSignature(for: candidate))
             }
@@ -828,28 +792,18 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func applyRefreshed(
-        _ newRoute: RouteCandidate, at location: Coordinate,
-        returnsToStart: Bool, tripStart: Coordinate, activity: Activity, now: Date
+        _ newRoute: RouteCandidate, at location: Coordinate, activity: Activity, now: Date
     ) {
         applyRerouted(newRoute, origin: location, activity: activity)
-        if returnsToStart {
-            isReturningToStart = true
-            loopDistance = nil
-            destination = Place(id: "trip-start", name: "起点", subtitle: "", coordinate: tripStart)
-        }
         lastRerouteAt = now
     }
 
-    /// 记录结果、递增反馈编号；成功时播报。回起点时若已经在起点 30 米内，立即结束。
+    /// 记录结果、递增反馈编号；成功时播报。
     private func finishRefresh(_ outcome: RouteRefreshOutcome) -> RouteRefreshOutcome {
         isRefreshingRoute = false
         refreshOutcome = outcome
         refreshFeedbackID += 1
         if let text = outcome.effects.spokenText { speak(text) }
-        if outcome == .returningToStart, let tripStart, let lastLocation,
-           lastLocation.distance(to: tripStart) <= NavigationGeometry.arrivalRadius {
-            arrive()
-        }
         return outcome
     }
 

@@ -20,6 +20,11 @@ struct HiddenMapStage: View {
     @State private var hapticTrigger = 0
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var headingProvider = HiddenMapHeadingProvider()
+    /// 到点聚拢：每个点的起点、0…1 的进度，以及聚完没有。
+    @State private var convergeStarts: [HiddenMapConvergence.Point] = []
+    @State private var convergeProgress: Double = 0
+    @State private var hasConverged = false
+    @State private var convergeTask: Task<Void, Never>?
 
     private var animates: Bool {
         HiddenMapScene.animates(reduceMotion: reduceMotion, lowPower: lowPower)
@@ -78,7 +83,6 @@ struct HiddenMapStage: View {
         .onChange(of: isDue) { _, due in
             guard due else { return }
             hapticTrigger += 1
-            headingProvider.start()
             AccessibilityNotification.Announcement("该往回走了。\(bannerBody)").post()
             withAnimation(isDueAnimation) { showsBanner = true }
             // 提示条停留 8 秒后收起；指针继续留在屏幕上。
@@ -86,6 +90,7 @@ struct HiddenMapStage: View {
                 try? await Task.sleep(for: .seconds(8))
                 withAnimation(.easeIn(duration: 0.25)) { showsBanner = false }
             }
+            beginDueVisual()
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -96,6 +101,7 @@ struct HiddenMapStage: View {
             AccessibilityNotification.Announcement("隐藏地图，自由走，到点提醒往回走").post()
         }
         .onDisappear {
+            convergeTask?.cancel()
             headingProvider.stop()
             Task { await reminder.leave() }
         }
@@ -105,10 +111,16 @@ struct HiddenMapStage: View {
         reduceMotion ? .easeIn(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.78)
     }
 
-    /// 没到点：粒子（减少动态 / 低电量时留白）；到点：静态指针指向出发点。
+    /// 没到点：粒子（减少动态 / 低电量时留白）；到点：聚拢成箭头后随朝向旋转。
     @ViewBuilder
     private var stageVisual: some View {
-        if isDue {
+        if isDue, animates {
+            HiddenMapArrowCanvas(
+                starts: convergeStarts,
+                progress: convergeProgress,
+                rotation: hasConverged ? pointerRotation : 0
+            )
+        } else if isDue {
             Image(systemName: "location.north.fill")
                 .font(.system(size: 92, weight: .semibold))
                 .foregroundStyle(Color(.secondaryLabel))
@@ -172,6 +184,34 @@ struct HiddenMapStage: View {
         }
     }
 
+    /// 到点画面：正常路径把 40 个点从当前飘移位置聚成箭头（0.6 秒一次性动画），聚完才订阅朝向；
+    /// 减少动态 / 低电量直接出静态箭头，不聚拢也不订阅朝向（保持原样）。
+    private func beginDueVisual() {
+        guard animates else {
+            headingProvider.start()
+            return
+        }
+        convergeStarts = HiddenMapConvergence.starts(
+            for: particles, at: Date().timeIntervalSinceReferenceDate
+        )
+        convergeProgress = 0
+        convergeTask?.cancel()
+        convergeTask = Task { @MainActor in
+            let start = Date()
+            while !Task.isCancelled {
+                let progress = min(
+                    1, Date().timeIntervalSince(start) / HiddenMapConvergence.duration
+                )
+                convergeProgress = progress
+                if progress >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            guard !Task.isCancelled else { return }
+            hasConverged = true
+            headingProvider.start()
+        }
+    }
+
     /// 粒子进入时随机一次并记住，不每帧重算；不画粒子时清空。
     private func generateParticles() {
         var generator = SystemRandomNumberGenerator()
@@ -206,20 +246,55 @@ struct HiddenMapParticleCanvas: View {
         let radius = HiddenMapScene.particleDiameter / 2
         let color = Color(.secondaryLabel)
         for particle in particles {
-            let cycles = elapsed / HiddenMapScene.cycleSeconds * particle.speedFactor
-            let progress = (cycles + particle.y).truncatingRemainder(dividingBy: 1)
-            let y = size.height * (1 - progress)
-            let wobble = sin(progress * 2 * .pi + particle.phase) * 8
-            let x = size.width * particle.x + wobble
-            // 两端各 1/6 行程线性降到 0。
-            let edge = min(progress, 1 - progress) / (1.0 / 6.0)
-            let opacity = HiddenMapScene.peakOpacity * max(0, min(1, edge))
+            let drift = HiddenMapScene.drift(of: particle, elapsed: elapsed)
             let rect = CGRect(
-                x: x - radius, y: y - radius,
-                width: HiddenMapScene.particleDiameter, height: HiddenMapScene.particleDiameter
+                x: size.width * drift.position.x - radius,
+                y: size.height * drift.position.y - radius,
+                width: HiddenMapScene.particleDiameter,
+                height: HiddenMapScene.particleDiameter
             )
-            context.fill(Path(ellipseIn: rect), with: .color(color.opacity(opacity)))
+            context.fill(Path(ellipseIn: rect), with: .color(color.opacity(drift.opacity)))
         }
+    }
+}
+
+/// 到点后的箭头：40 个点从飘移位置聚拢到箭头轮廓上，聚完随朝向旋转、指向出发点。
+struct HiddenMapArrowCanvas: View {
+    /// 每个点的聚拢起点（画布 0…1）；缺项时直接落在目标点。
+    let starts: [HiddenMapConvergence.Point]
+    /// 0…1 的聚拢进度。
+    let progress: Double
+    /// 指针旋转角（度）：聚完前保持 0，聚完才跟随朝向。
+    let rotation: Double
+
+    var body: some View {
+        Canvas { context, size in
+            let targets = HiddenMapConvergence.targets
+            let radius = HiddenMapConvergence.radius(at: progress)
+            let opacity = HiddenMapConvergence.opacity(at: progress)
+            let color = Color(.secondaryLabel)
+            for (index, target) in targets.enumerated() {
+                let point = starts.indices.contains(index)
+                    ? HiddenMapConvergence.point(from: starts[index], to: target, at: progress)
+                    : target
+                let rect = CGRect(
+                    x: size.width * point.x - radius,
+                    y: size.height * point.y - radius,
+                    width: radius * 2,
+                    height: radius * 2
+                )
+                context.fill(Path(ellipseIn: rect), with: .color(color.opacity(opacity)))
+            }
+        }
+        .frame(width: HiddenMapScene.canvasSide, height: HiddenMapScene.canvasSide)
+        .rotationEffect(.degrees(rotation))
+        .background(
+            // 和飘移画布同一块淡灰底；旋转只转点，不转背景。
+            Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
+                .opacity(HiddenMapScene.canvasBackgroundOpacity),
+            in: RoundedRectangle(cornerRadius: 32, style: .continuous)
+        )
+        .accessibilityHidden(true)
     }
 }
 
