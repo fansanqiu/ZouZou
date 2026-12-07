@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>走走 · 隐私政策</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="走走 App 的隐私政策：我们收集什么、如何使用、第三方服务、保存与删除。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2323704F'/%3E%3Cpath d='M8 20c4-8 12-8 16-2' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --tint:#23704F; --soft:rgba(35,112,79,.09);
+  --bg:#FAFAF7; --ink:#1E2B24; --muted:#5C6B62; --line:#E4E7E3;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --tint:#5BC08E; --soft:rgba(91,192,142,.14);
+    --bg:#101613; --ink:#E8EDEA; --muted:#9AA8A0; --line:#26302A; }
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.7 -apple-system,"SF Pro","PingFang SC","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:640px;margin:0 auto;padding:0 24px}
+a{color:var(--tint)}
+a:focus-visible{outline:2px solid var(--tint);outline-offset:3px;border-radius:4px;word-break:break-all}
+header{padding:64px 0 8px}
+h1{font-size:34px;font-weight:700;letter-spacing:-.02em}
+.updated{margin-top:10px;color:var(--muted);font-size:15px}
+h2{margin:40px 0 8px;font-size:19px;font-weight:650}
+p{margin-top:8px;color:var(--muted)}
+p strong{color:var(--ink);font-weight:600}
+footer{margin-top:56px;border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:14px}
+footer nav{display:flex;gap:20px;flex-wrap:wrap;margin-top:6px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>走走 · 隐私政策</h1>
+    <p class="updated">更新日期：2026 年 12 月 5 日</p>
+  </header>
+
+  <h2>我们收集什么</h2>
+  <p><strong>走走不设账号，不收集你的身份信息，不保存你的运动历史。</strong>你的运动设置（散步/跑步/骑行、配速、期望总时长）和最近出发的地点保存在手机本机，不上传到任何服务器。删除应用即删除这些数据。</p>
+
+  <h2>定位数据如何使用</h2>
+  <p>定位<strong>仅在你在 App 内选点或规划路线时读取</strong>，用于确定起点、计算路线和判断到达。不在后台收集，不上传行程，不做任何形式的追踪。你可以在系统设置里随时关闭定位权限，关闭后无法规划路线，其余功能不受影响。</p>
+
+  <h2>第三方地图服务</h2>
+  <p>选点页提供两种地图方案，分别取得你的同意后才启用，你可以随时切换：</p>
+  <p><strong>高德地图方案</strong>：地图展示、地点搜索和路线规划由高德 SDK（高德软件有限公司）提供。使用时，当前位置、搜索词、地图视区、起终点和中间点会发送给高德，按高德的隐私政策处理：<a href="https://lbs.amap.com/pages/privacy/" rel="noopener">https://lbs.amap.com/pages/privacy/</a>。高德使用无广告标识（无 IDFA）的基础库。</p>
+  <p><strong>个人版备用方案</strong>：地图使用 OpenFreeMap，地点搜索使用 Apple 地图，路线规划使用 Valhalla 公共服务。使用时，地图视区、搜索词、当前位置、终点及中间点会发送给相应服务。这些公共服务没有可用性保证，也没有单独的数据协议。</p>
+  <p>两种方案都不用于广告，走走没有任何广告或数据出售行为。</p>
+
+  <h2>数据保存与删除</h2>
+  <p>走走没有服务器端存储，没有需要向服务商申请删除的数据。本机数据的删除方式：删除「最近使用」里的地点，可在选点页长按该地点选「移除」；删除全部本机数据，卸载应用即可。</p>
+
+  <h2>撤回同意</h2>
+  <p>你可以在选点页随时切换或停用某个地图方案；两种方案的数据服务同意是分开的，切换不影响你对另一个方案的选择。系统定位权限可以在 iOS 设置 → 走走 → 位置里随时修改或关闭。</p>
+
+  <h2>联系我们</h2>
+  <p>对隐私问题有疑问，请发邮件到 <a href="mailto:fansanqiu@gmail.com">fansanqiu@gmail.com</a>。我们通常在一到两个工作日内回复。</p>
+</main>
+<footer>
+  <div class="wrap">
+    <p>© 2026 走走开发者</p>
+    <nav>
+      <a href="/">首页</a>
+      <a href="/support/">支持</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
