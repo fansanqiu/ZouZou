@@ -14,7 +14,7 @@ struct DestinationPickerView: View {
     let showMapConsent: () -> Void
     /// 面板底部「隐私说明」：打开完整说明。
     var showPrivacy: (() -> Void)? = nil
-    /// 点 44pt 头像：打开用户中心（当前复用「使用说明」）。
+    /// 点 44pt 头像：打开用户中心。
     var showAccount: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

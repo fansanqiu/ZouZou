@@ -29,6 +29,9 @@ struct ContentView: View {
     /// 首页在 planner sheet 里时，根视图已经呈现了 sheet，再从根视图弹「使用说明」会被系统忽略；
     /// 这种情况改由 sheet 自己呈现（和 ErrorAlert 的做法一致）。
     @State private var showingInfoFromSheet = false
+    /// 用户中心：和「使用说明」一样，面板在 sheet 里时从面板弹，否则从根视图弹。
+    @State private var showingUserCenter = false
+    @State private var showingUserCenterFromSheet = false
     @FocusState private var isDestinationFocused: Bool
     /// 从哪条路线出发；结束时用它的终点名判断是否绕圈。
     @State private var activeContext: NavigationContext?
@@ -227,6 +230,9 @@ struct ContentView: View {
         .sheet(isPresented: $showingInfo) {
             InfoSheet()
         }
+        .sheet(isPresented: $showingUserCenter) {
+            UserCenterSheet()
+        }
         .overlay {
             if let endCard {
                 SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
@@ -314,7 +320,7 @@ struct ContentView: View {
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
-                showAccount: showInfo
+                showAccount: showUserCenter
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
@@ -355,6 +361,15 @@ struct ContentView: View {
         }
     }
 
+    /// 首页 44pt 头像：打开用户中心。
+    private func showUserCenter() {
+        if isPlannerSheetPresented {
+            showingUserCenterFromSheet = true
+        } else {
+            showingUserCenter = true
+        }
+    }
+
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
@@ -370,8 +385,12 @@ struct ContentView: View {
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
+            // 面板本身已经是一层 sheet：说明页、用户中心都必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingInfoFromSheet) {
                 InfoSheet()
+            }
+            .sheet(isPresented: $showingUserCenterFromSheet) {
+                UserCenterSheet()
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
@@ -395,7 +414,7 @@ struct ContentView: View {
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
-                showAccount: showInfo
+                showAccount: showUserCenter
             )
         }
         .frame(height: 360)
