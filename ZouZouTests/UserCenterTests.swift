@@ -49,17 +49,21 @@ struct UserCenterTests {
         #expect(LegalLinks.loadTimeout == 15)
     }
 
-    @Test func spinnerAppearsOnlyAfterTheHalfSecondDelay() async throws {
-        let slow = WebPageModel(hasURL: true, spinnerDelay: 0.05)
+    @Test func spinnerAppearsOnlyAfterTheHalfSecondDelay() {
+        let clock = ManualScheduler()
+        let slow = WebPageModel(hasURL: true, spinnerDelay: 0.5, scheduler: clock)
         #expect(slow.showsSpinner == false)
-        try await Task.sleep(for: .seconds(0.2))
+        clock.advance(by: 0.4)
+        #expect(slow.showsSpinner == false)
+        clock.advance(by: 0.1)
         #expect(slow.showsSpinner == true)
     }
 
-    @Test func fastLoadNeverShowsTheSpinner() async throws {
-        let model = WebPageModel(hasURL: true, spinnerDelay: 0.05)
+    @Test func fastLoadNeverShowsTheSpinner() {
+        let clock = ManualScheduler()
+        let model = WebPageModel(hasURL: true, spinnerDelay: 0.5, scheduler: clock)
         model.didFinish()
-        try await Task.sleep(for: .seconds(0.2))
+        clock.advance(by: LegalLinks.loadTimeout)
         #expect(model.showsSpinner == false)
         #expect(model.state == .loaded)
     }
@@ -174,25 +178,30 @@ struct UserCenterTests {
         #expect(model.reloadToken == before + 1)
     }
 
-    @Test func slowLoadFailsWhenTheTimeLimitPasses() async throws {
-        let model = WebPageModel(hasURL: true, timeout: 0.05)
-        try await Task.sleep(for: .seconds(0.3))
+    @Test func slowLoadFailsWhenTheTimeLimitPasses() {
+        let clock = ManualScheduler()
+        let model = WebPageModel(hasURL: true, scheduler: clock)
+        #expect(model.state == .loading)
+        clock.advance(by: LegalLinks.loadTimeout)
         #expect(model.state == .failed)
     }
 
-    @Test func finishedLoadIsNotTurnedIntoAFailureByTheTimer() async throws {
-        let model = WebPageModel(hasURL: true, timeout: 0.05)
+    @Test func finishedLoadIsNotTurnedIntoAFailureByTheTimer() {
+        let clock = ManualScheduler()
+        let model = WebPageModel(hasURL: true, scheduler: clock)
         model.didFinish()
-        try await Task.sleep(for: .seconds(0.3))
+        clock.advance(by: LegalLinks.loadTimeout)
         #expect(model.state == .loaded)
     }
 
-    @Test func retryRestartsTheTimer() async throws {
-        let model = WebPageModel(hasURL: true, timeout: 0.05)
-        try await Task.sleep(for: .seconds(0.3))
+    @Test func retryRestartsTheTimer() {
+        let clock = ManualScheduler()
+        let model = WebPageModel(hasURL: true, scheduler: clock)
+        clock.advance(by: LegalLinks.loadTimeout)
+        #expect(model.state == .failed)
         model.retry()
         #expect(model.state == .loading)
-        try await Task.sleep(for: .seconds(0.3))
+        clock.advance(by: LegalLinks.loadTimeout)
         #expect(model.state == .failed)
     }
 
@@ -202,5 +211,40 @@ struct UserCenterTests {
         model.retry()
         #expect(model.state == .failed)
         #expect(model.reloadToken == before)
+    }
+}
+
+/// 手动时钟：计时只在测试调用 `advance(by:)` 时推进，不再依赖真实等待。
+@MainActor
+private final class ManualScheduler: DelayScheduler {
+    private final class Token: DelayToken {
+        let due: TimeInterval
+        let action: @MainActor () -> Void
+        var isCancelled = false
+
+        init(due: TimeInterval, action: @escaping @MainActor () -> Void) {
+            self.due = due
+            self.action = action
+        }
+
+        func cancel() { isCancelled = true }
+    }
+
+    private var now: TimeInterval = 0
+    private var tokens: [Token] = []
+
+    func schedule(after seconds: TimeInterval, _ action: @escaping @MainActor () -> Void) -> any DelayToken {
+        let token = Token(due: now + seconds, action: action)
+        tokens.append(token)
+        return token
+    }
+
+    /// 推进时钟，按到期先后执行到点的动作；已取消的只丢弃、不执行。
+    func advance(by seconds: TimeInterval) {
+        now += seconds
+        while let next = tokens.filter({ $0.due <= now }).min(by: { $0.due < $1.due }) {
+            tokens.removeAll { $0 === next }
+            if !next.isCancelled { next.action() }
+        }
     }
 }
