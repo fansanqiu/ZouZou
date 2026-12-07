@@ -366,10 +366,10 @@ enum NavigationPanelMode: String, CaseIterable, Identifiable {
     var title: String { rawValue }
 }
 
-/// 「结束」：长按 2.5 秒才生效（单击无效），按住时从左到右填黑 28%。
-/// 2.5 秒到给一次成功触感并结束；单击浮一句「长按 2.5 秒结束」1.4 秒。
+/// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填黑 28%。
+/// 1 秒到给一次成功触感并结束；单击浮一句「长按 1 秒结束」1.4 秒。
 struct HoldToEndButton: View {
-    /// 按住多久才结束（范三球定为 2.5 秒）。
+    /// 按住多久才结束（范三球 12-07 改回 1 秒）。
     static let holdSeconds: Double = HoldToEndMachine.holdSeconds
     let action: () -> Void
     @State private var machine = HoldToEndMachine()
@@ -390,7 +390,7 @@ struct HoldToEndButton: View {
         VStack(spacing: 1) {
             Text("结束")
                 .font(.headline)
-            Text("长按 2.5 秒")
+            Text("长按 1 秒")
                 .font(.caption2)
                 .opacity(0.85)
         }
@@ -411,7 +411,7 @@ struct HoldToEndButton: View {
         .contentShape(.capsule)
         .overlay(alignment: .top) {
             if showsHint {
-                Text("长按 2.5 秒结束")
+                Text("长按 1 秒结束")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -433,7 +433,7 @@ struct HoldToEndButton: View {
         }
         .sensoryFeedback(.success, trigger: hapticCount)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("结束，长按 2.5 秒")
+        .accessibilityLabel("结束，长按 1 秒")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { fire() }
         .accessibilityAction(named: "结束") { fire() }

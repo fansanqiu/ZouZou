@@ -1310,7 +1310,8 @@ private struct StubError: LocalizedError {
 }
 
 /// 用"是否带中间点"区分直达请求和绕行请求。绕行请求按到达顺序依次取预设结果，用完后报错。
-private final class StubRouteProvider: RouteProvider, @unchecked Sendable {
+/// RouteRefreshTests 也用它驱动真实的 RoutePlanner。
+final class StubRouteProvider: RouteProvider, @unchecked Sendable {
     private let lock = NSLock()
     var direct: Result<RawRoute, Error>
     private var detours: [Result<RawRoute, Error>]

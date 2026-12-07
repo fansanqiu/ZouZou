@@ -140,6 +140,29 @@ struct RouteRefreshTests {
         #expect(controller.state == .navigating)
     }
 
+    /// #67 复现：起终点固定、Apple 地图把每个中间点都吸回同一条路，
+    /// 真实规划器每次重新撒中间点，但五次拿回的都是当前路线，于是「换一条」失败。
+    @MainActor
+    @Test func refreshWhenTheServiceKeepsReturningTheSameGeometrySaysThereIsNoOtherRoute() async throws {
+        let geometry = (0..<10).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) }
+        let sameRoad = RawRoute(distanceMeters: 1_113, coordinates: geometry, navigationSteps: [])
+        // 每次规划：1 次直达 + 3 次绕行；五次共 15 次绕行，全部回到同一条路。
+        let routes = StubRouteProvider(
+            direct: .success(sameRoad),
+            detours: Array(repeating: .success(sameRoad), count: 15)
+        )
+        let initial = RouteCandidate(distanceMeters: 1_113, durationSeconds: 600, coordinates: geometry)
+        let controller = makePlannerController(routes: routes, route: initial)
+
+        let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(60))
+
+        #expect(outcome == .failed(.noUsableRoute))
+        #expect(routes.detourRequestCount == 15)
+        #expect(controller.route?.id == initial.id)
+        #expect(controller.refreshMessage == "没有别的路线了")
+        #expect(outcome.effects.haptic == .error)
+    }
+
     /// 规则 3：起点太远的候选跳过，接下来那条可用的直接用上。
     @MainActor
     @Test func refreshSkipsCandidatesWhoseStartIsTooFar() async throws {
@@ -203,9 +226,23 @@ struct RouteRefreshTests {
         #expect(outcome.effects.haptic == .error)
         #expect(outcome.effects.spokenText == nil)
         #expect(controller.lastSpokenText == spokenBefore)
-        #expect(controller.refreshMessage == RouteRefreshFailure.serviceFailed.message)
+        #expect(controller.refreshMessage == "地图服务没有响应，稍后再试")
         #expect(controller.errorMessage == nil)
         #expect(controller.state == .navigating)
+        #expect(controller.route?.id == initial.id)
+    }
+
+    /// #67：Apple 地图明确答「这里没路」不是服务出错，按没有别的路线说，不让人「稍后再试」。
+    @MainActor
+    @Test func refreshWhenTheServiceFindsNoPathSaysThereIsNoOtherRoute() async throws {
+        let routes = StubRouteProvider(direct: .failure(AppError.noRoute))
+        let initial = candidate(variant: 0)
+        let controller = makePlannerController(routes: routes, route: initial)
+
+        let outcome = await controller.refreshRoute(now: startedAt.addingTimeInterval(60))
+
+        #expect(outcome == .failed(.noUsableRoute))
+        #expect(controller.refreshMessage == "没有别的路线了")
         #expect(controller.route?.id == initial.id)
     }
 
@@ -511,6 +548,23 @@ struct RouteRefreshTests {
             now: startedAt
         )
         return (controller, route)
+    }
+
+    /// 换路线走真实的 RoutePlanner，由假路线服务决定 Apple 地图返回什么。
+    @MainActor
+    private func makePlannerController(routes: StubRouteProvider, route: RouteCandidate) -> NavigationController {
+        let controller = NavigationController(usesSystemServices: false) { request in
+            try await RoutePlanner(routing: routes).plan(request).recommended
+        }
+        controller.start(
+            context: NavigationContext(
+                route: route, origin: origin, destination: destination,
+                activity: .running, pace: pace, targetDurationSeconds: 600
+            ),
+            currentLocation: origin,
+            now: startedAt
+        )
+        return controller
     }
 
     /// 每条候选的几何都不同（签名不同），起点默认在当前位置。

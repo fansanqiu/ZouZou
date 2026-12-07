@@ -88,7 +88,7 @@ enum NavigationPanelState: Equatable, Sendable {
     }
 }
 
-/// 长按结束的状态机：按下 → 2.5 秒完成；不到 0.3 秒松手算单击。
+/// 长按结束的状态机：按下 → 1 秒完成；不到 0.3 秒松手算单击。
 struct HoldToEndMachine: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
         case idle
@@ -98,16 +98,16 @@ struct HoldToEndMachine: Equatable, Sendable {
 
     enum Event: Equatable, Sendable {
         case began
-        /// 按满 2.5 秒：给一次成功触感并结束。
+        /// 按满 1 秒：给一次成功触感并结束。
         case completed
-        /// 松手但没到 2.5 秒：填充回退，不结束。
+        /// 松手但没到 1 秒：填充回退，不结束。
         case cancelled
         /// 单击（不到 0.3 秒）：浮提示，不结束、不触感。
         case tap
         case ignored
     }
 
-    static let holdSeconds: TimeInterval = 2.5
+    static let holdSeconds: TimeInterval = 1
     static let tapSeconds: TimeInterval = 0.3
     static let releaseSeconds: TimeInterval = 0.15
 
