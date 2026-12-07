@@ -375,8 +375,13 @@ struct RouteMapView: UIViewRepresentable {
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
     let centerPinAccessibilityName: String?
     let centerTarget: Coordinate?
+    /// Bumped once per chosen search result: move `centerTarget` under the pin even after a gesture.
+    var pickerFocusRequest = 0
     let followsUser: Bool
-    let recenterRequest: Int
+    /// 导航镜头：跟随、总览或手动。只在 `followsUser`（导航中）时生效。
+    let navigationCamera: NavigationCameraMachine.Mode
+    /// 总览要框住的剩余路线。
+    let navigationOverviewBox: NavigationOverview.Box?
     let plannerPage: PlannerPage
     let isWideLayout: Bool
     let plannerSheetHeight: CGFloat
@@ -393,7 +398,10 @@ struct RouteMapView: UIViewRepresentable {
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
-    let onFollowChange: (Bool) -> Void
+    let onNavigationGesture: (NavigationGesture) -> Void
+
+    /// 导航中地图上的手势：按下、松手，或 MapKit 自己停了跟随。
+    enum NavigationGesture { case began, ended, trackingLost }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -461,6 +469,7 @@ struct RouteMapView: UIViewRepresentable {
         private var previewFitKey: PlannerMapPreviewFitKey?
         private var navigationInsets: UIEdgeInsets?
         private var appliedCenter: Coordinate?
+        private var appliedFocusRequest = 0
         private var plannerCompass: MKCompassButton?
         private var userClaimedPickerCamera = false
         private var cancelledPlannerRequest: UUID?
@@ -608,16 +617,25 @@ struct RouteMapView: UIViewRepresentable {
                 following = false
                 setTracking(.none, animated: false, on: map)
             }
-            if next.followsUser && (previous?.followsUser != true || previous?.recenterRequest != next.recenterRequest) {
-                following = true
-                setTracking(.followWithHeading, animated: !next.reduceMotion, on: map)
-                applyNavigationZoom(on: map)
+            let cameraChanged = next.followsUser
+                && (previous?.followsUser != true || previous?.navigationCamera != next.navigationCamera)
+            if cameraChanged {
+                switch next.navigationCamera {
+                case .following:
+                    following = true
+                    setTracking(.followWithHeading, animated: !next.reduceMotion, on: map)
+                    applyNavigationZoom(on: map)
+                case .overview, .manual:
+                    following = false
+                    setTracking(.none, animated: false, on: map)
+                }
             }
             guard !map.bounds.isEmpty else { return }
             if !next.followsUser {
                 updatePlannerViewport(next, on: map)
-            } else if !following && (geometryChanged || insetChanged) {
-                fitCamera(padding: navigationPadding, on: map)
+            } else if next.navigationCamera == .overview,
+                      (next.navigationCamera != previous?.navigationCamera || geometryChanged || insetChanged) {
+                fitNavigationOverview(next, on: map)
             }
         }
 
@@ -628,7 +646,7 @@ struct RouteMapView: UIViewRepresentable {
                 if input.followsUser {
                     _ = self.updateNavigationInsets(input, on: map)
                     if self.following { self.applyNavigationZoom(on: map) }
-                    else { self.fitCamera(padding: self.navigationPadding, on: map) }
+                    else if input.navigationCamera == .overview { self.fitNavigationOverview(input, on: map) }
                 } else {
                     self.updatePlannerViewport(input, on: map)
                 }
@@ -659,9 +677,13 @@ struct RouteMapView: UIViewRepresentable {
                     pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
                     shadow.center = anchor
                 }
-                if needsInitialCamera || needsPickerCenter || input.centerTarget != appliedCenter {
+                let focusRequested = input.pickerFocusRequest != appliedFocusRequest
+                if needsInitialCamera || needsPickerCenter || focusRequested || input.centerTarget != appliedCenter {
                     needsPickerCenter = false
-                    if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
+                    appliedFocusRequest = input.pickerFocusRequest
+                    if focusRequested, !needsInitialCamera, let target = input.centerTarget {
+                        focusPicker(on: target, on: map)
+                    } else if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
                         applyPickerCenter(input.centerTarget, in: viewport, on: map)
                     } else {
                         // Consume a stale launch center without letting it snap back after a gesture.
@@ -932,8 +954,28 @@ struct RouteMapView: UIViewRepresentable {
         }
 
         @objc private func cameraGesture(_ gesture: UIGestureRecognizer) {
+            if input?.followsUser == true {
+                reportNavigationGesture(gesture)
+                return
+            }
             if gesture.state == .began || (gesture is UITapGestureRecognizer && gesture.state == .ended) {
                 cancelForUserGesture()
+            }
+        }
+
+        /// 导航中拖动、缩放、旋转或双击缩放：按下离开跟随，松手开始数 8 秒。
+        private func reportNavigationGesture(_ gesture: UIGestureRecognizer) {
+            guard let input else { return }
+            if gesture is UITapGestureRecognizer {
+                guard gesture.state == .ended else { return }
+                input.onNavigationGesture(.began)
+                input.onNavigationGesture(.ended)
+                return
+            }
+            switch gesture.state {
+            case .began: input.onNavigationGesture(.began)
+            case .ended, .cancelled, .failed: input.onNavigationGesture(.ended)
+            default: break
             }
         }
 
@@ -1334,7 +1376,17 @@ struct RouteMapView: UIViewRepresentable {
 
         private var navigationPadding: UIEdgeInsets {
             let insets = navigationInsets ?? .zero
-            return UIEdgeInsets(top: insets.top + 30, left: 32, bottom: insets.bottom + 30, right: 32)
+            let padding = NavigationOverview.padding(obscuredTop: insets.top, obscuredBottom: insets.bottom)
+            return UIEdgeInsets(top: padding.top, left: padding.leading, bottom: padding.bottom, right: padding.trailing)
+        }
+
+        /// 总览：剩余路线包围盒加内边距；没有剩余路线时退回整条路线与起终点。
+        private func fitNavigationOverview(_ input: RouteMapView, on map: LayoutMap) {
+            let points = input.navigationOverviewBox.map {
+                [Coordinate(latitude: $0.minLatitude, longitude: $0.minLongitude),
+                 Coordinate(latitude: $0.maxLatitude, longitude: $0.maxLongitude)]
+            }
+            fitCamera(padding: navigationPadding, points: points, on: map)
         }
 
         private func applyPickerCenter(_ target: Coordinate?, in viewport: PlannerMapViewport, on map: LayoutMap) {
@@ -1353,6 +1405,20 @@ struct RouteMapView: UIViewRepresentable {
                 align(point, toPinOn: map, animated: false)
             }
             reportIdle(on: map)
+        }
+
+        /// A chosen search result: slide the map so it lands under the pin, keeping the zoom.
+        /// It is the user's choice, so it wins over an earlier gesture and the launch center.
+        private func focusPicker(on target: Coordinate, on map: LayoutMap) {
+            appliedCenter = target
+            needsInitialCamera = false
+            stopRecenter(on: map)
+            interruptPickerMotion(on: map)
+            userClaimedPickerCamera = true
+            let animated = input?.reduceMotion == false
+            align(MapKitCoordinates.toMap(target), toPinOn: map, animated: animated)
+            // An animated move reports idle from regionDidChange; a jump has to report it here.
+            if !animated { reportIdle(on: map) }
         }
 
         /// MKMapView has no public screen-anchor setter. Translate its visible rect so the target
@@ -1454,10 +1520,10 @@ struct RouteMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, didChange mode: MKUserTrackingMode, animated: Bool) {
             guard !transitioningTrackingMode, following, mode == .none else { return }
             following = false
-            let request = input?.recenterRequest
             Task { @MainActor [weak self] in
-                guard let self, self.input?.followsUser == true, !self.following, request == self.input?.recenterRequest else { return }
-                self.input?.onFollowChange(false)
+                guard let self, self.input?.followsUser == true, !self.following,
+                      self.input?.navigationCamera == .following else { return }
+                self.input?.onNavigationGesture(.trackingLost)
             }
         }
 
@@ -1533,7 +1599,8 @@ struct RouteMapView: UIViewRepresentable {
             destinationPin = annotation
         }
 
-        private func fitCamera(padding: UIEdgeInsets, on map: LayoutMap) {
+        private func fitCamera(padding: UIEdgeInsets, points: [Coordinate]? = nil, on map: LayoutMap) {
+            let fitPoints = points ?? self.fitPoints
             guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
             let rect = fitPoints.map { MKMapPoint(MapKitCoordinates.toMap($0)) }.reduce(MKMapRect.null) { result, point in
                 result.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
