@@ -16,6 +16,8 @@ struct DestinationPickerView: View {
     var showPrivacy: (() -> Void)? = nil
     /// 点 44pt 头像：打开用户中心。
     var showAccount: (() -> Void)? = nil
+    /// 头像正下方 12 的「回到原位」；nil 时不显示（地图已摆正或此刻用不了）。
+    var recenterButton: RecenterButton? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
@@ -47,10 +49,16 @@ struct DestinationPickerView: View {
     // MARK: - 顶部
 
     private var header: some View {
-        HStack(spacing: 12) {
-            searchField
-            avatar
+        VStack(alignment: .trailing, spacing: 12) {
+            HStack(spacing: 12) {
+                searchField
+                avatar
+            }
+            if let recenterButton {
+                recenterButton.transition(.opacity)
+            }
         }
+        .animation(motion, value: recenterButton != nil)
         .padding(.horizontal, 16)
         .padding(.top, isWideLayout ? 8 : 16)
         .padding(.bottom, 8)
