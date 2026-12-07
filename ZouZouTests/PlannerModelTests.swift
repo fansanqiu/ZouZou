@@ -202,6 +202,48 @@ struct PlannerModelTests {
         #expect(model.searchResults.map(\.id) == [destination.id])
     }
 
+    /// 右上关闭或下拉退出搜索：清空关键词与结果，停在选点页。
+    @Test func exitingSearchClearsQueryAndResultsAndStaysOnPicker() async {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: RecordingPlaceSearch(places: [destination]),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.isMapServiceAllowed = true
+        model.destinationQuery = "公园"
+        await model.search()
+        #expect(model.searchResults.map(\.id) == [destination.id])
+
+        model.exitSearch()
+
+        #expect(model.destinationQuery.isEmpty)
+        #expect(model.searchResults.isEmpty)
+        #expect(!model.isSearching)
+        #expect(model.page == .home)
+        #expect(model.selectedPlace == nil)
+    }
+
+    /// 退出搜索时还在路上的那次搜索，回来后不能把结果填回去。
+    @Test func searchStillInFlightWhenExitingDoesNotRefillResults() async {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
+            placeSearch: RecordingPlaceSearch(places: [destination]),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin)
+        )
+        model.isMapServiceAllowed = true
+        model.destinationQuery = "公园"
+        let pending = Task { await model.search() }
+        await Task.yield()
+
+        model.exitSearch()
+        await pending.value
+
+        #expect(model.searchResults.isEmpty)
+        #expect(!model.isSearching)
+    }
+
     @Test func plannerNeverRequestsRouteWithoutMapConsent() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
         let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
@@ -493,6 +535,47 @@ struct PlannerModelTests {
         model.mapWillMove()
         model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.7))
         #expect(!model.isPinMoving)
+    }
+
+    // MARK: - 运动设置页的终点针
+
+    @Test func settingsPageMarksDestinationWithPin() {
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(origin), isMapServiceAllowed: true)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.choose(destination)
+
+        #expect(model.page == .settings)
+        #expect(model.destinationPinCoordinate == destination.coordinate)
+    }
+
+    @Test func destinationPinLeavesWithSettingsPage() {
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(origin), isMapServiceAllowed: true)
+        model.choose(destination)
+
+        model.backToHome()
+        #expect(model.page == .home)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.choose(destination)
+        model.confirmSettings()
+        #expect(model.page == .calculating)
+        #expect(model.destinationPinCoordinate == nil)
+    }
+
+    @Test func destinationPinWaitsForLoopOrigin() {
+        // 最近使用里的绕圈记录在位置到达前没有可信坐标：不放针，与终点圆点一致。
+        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+                                 locationState: .precise(nil), isMapServiceAllowed: true)
+        let loop = Place.loopRecord(at: destination.coordinate)
+        model.choose(loop)
+        #expect(model.page == .settings)
+        #expect(model.destinationPinCoordinate == nil)
+
+        model.locationState = .precise(origin)
+        #expect(model.destinationPinCoordinate == origin)
     }
 
     @Test func navigationLogLinesAreReplayable() {

@@ -368,6 +368,8 @@ struct RouteMapView: UIViewRepresentable {
     let selectedRouteID: UUID?
     let origin: Coordinate?
     let destination: Coordinate?
+    /// 运动设置页终点上的针，与终点圆点并存；其余页面为 nil。
+    let destinationPin: Coordinate?
     let showsUserLocation: Bool
     let showsCenterPin: Bool
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
@@ -446,6 +448,8 @@ struct RouteMapView: UIViewRepresentable {
         var isOrigin = false
     }
 
+    final class DestinationPin: MKPointAnnotation {}
+
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private var input: RouteMapView?
@@ -483,6 +487,7 @@ struct RouteMapView: UIViewRepresentable {
         private var cameraRevision = 0
         private var lines: [RouteLine] = []
         private var endpoints: [Endpoint] = []
+        private var destinationPin: DestinationPin?
         private var fitPoints: [Coordinate] = []
         private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
@@ -595,6 +600,7 @@ struct RouteMapView: UIViewRepresentable {
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             setPickerGestures(next.showsCenterPin && !next.followsUser, on: map)
             let geometryChanged = render(next, on: map)
+            updateDestinationPin(next.destinationPin, on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
@@ -1512,6 +1518,21 @@ struct RouteMapView: UIViewRepresentable {
             return changed
         }
 
+        private func updateDestinationPin(_ coordinate: Coordinate?, on map: LayoutMap) {
+            let point = coordinate.map(MapKitCoordinates.toMap)
+            if let current = destinationPin {
+                if let point, current.coordinate.latitude == point.latitude,
+                   current.coordinate.longitude == point.longitude { return }
+                map.removeAnnotation(current)
+                destinationPin = nil
+            }
+            guard let point else { return }
+            let annotation = DestinationPin()
+            annotation.coordinate = point
+            map.addAnnotation(annotation)
+            destinationPin = annotation
+        }
+
         private func fitCamera(padding: UIEdgeInsets, on map: LayoutMap) {
             guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
             let rect = fitPoints.map { MKMapPoint(MapKitCoordinates.toMap($0)) }.reduce(MKMapRect.null) { result, point in
@@ -1560,6 +1581,20 @@ struct RouteMapView: UIViewRepresentable {
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
+            if annotation is DestinationPin {
+                let identifier = "destination-pin"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+                view.annotation = annotation
+                view.image = Theme.centerPinImage
+                // The stem's foot sits on the destination, above the 18pt destination dot.
+                view.centerOffset = CGPoint(x: 0, y: -Theme.centerPinImage.size.height / 2)
+                view.zPriority = .max
+                view.displayPriority = .required
+                // The destination dot already reads 「终点」 to VoiceOver.
+                view.isAccessibilityElement = false
+                return view
+            }
             guard let endpoint = annotation as? Endpoint else { return nil }
             let identifier = endpoint.isOrigin ? "origin" : "destination"
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)

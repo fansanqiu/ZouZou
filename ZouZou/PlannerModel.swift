@@ -182,6 +182,12 @@ final class PlannerModel {
         return RoutePlanner.isLoop(origin: origin, destination: place.coordinate)
     }
 
+    /// 运动设置页地图上终点那枚针：只在设置页显示；绕圈记录还在等位置时没有可信坐标，不放针。
+    var destinationPinCoordinate: Coordinate? {
+        guard page == .settings, !isAwaitingOrigin else { return nil }
+        return selectedPlace?.coordinate
+    }
+
     /// 列表项是否算绕圈：离起点不到绕圈半径（200 米）。
     func isLoopCandidate(_ place: Place) -> Bool {
         guard let origin else { return false }
@@ -680,6 +686,14 @@ final class PlannerModel {
         if manualOrigin != nil { return true }
         if case .precise = locationState { return true }
         return false
+    }
+
+    /// 退出搜索（右上关闭或下拉）：清空关键词与结果；页面停在选点页。
+    /// 还在路上的那次搜索回来时关键词已不同，`search()` 自己会丢弃它。
+    func exitSearch() {
+        destinationQuery = ""
+        searchResults = []
+        isSearching = false
     }
 
     func search() async {

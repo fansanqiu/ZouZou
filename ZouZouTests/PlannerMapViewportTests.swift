@@ -432,6 +432,14 @@ struct HomePanelStyleTests {
         #expect(PickerLayout.pinsHeader(for: .accessibility1) == false)
     }
 
+    /// 搜索态：输入框有焦点或关键词非空。搜索态下头像换成关闭，下拉即退出搜索。
+    @Test func searchStateFollowsFocusOrNonEmptyQuery() {
+        #expect(PickerLayout.isInSearch(isFocused: true, query: ""))
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "公园"))
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "  ") == false)
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "") == false)
+    }
+
     @Test func headerScrollsWithListAtAccessibilitySizes() {
         for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
             #expect(PickerLayout.pinsHeader(for: size) == false)

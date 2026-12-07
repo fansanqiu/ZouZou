@@ -25,6 +25,11 @@ struct HiddenMapStage: View {
     @State private var convergeProgress: Double = 0
     @State private var hasConverged = false
     @State private var convergeTask: Task<Void, Never>?
+    /// #68 越靠近越明确：到点后按离出发点的距离分档；聚完之后换档时从旧轮廓平滑挪到新轮廓。
+    @State private var proximityStage: HiddenMapProximity.Stage = .far
+    @State private var arrowTargets: [HiddenMapConvergence.Point] = HiddenMapConvergence.targets
+    /// 聚拢 / 换档共用的位置进度；样式（透明度、半径）只在首次聚拢时变化。
+    @State private var styleProgress: Double = 0
 
     private var animates: Bool {
         HiddenMapScene.animates(reduceMotion: reduceMotion, lowPower: lowPower)
@@ -90,6 +95,8 @@ struct HiddenMapStage: View {
                 try? await Task.sleep(for: .seconds(8))
                 withAnimation(.easeIn(duration: 0.25)) { showsBanner = false }
             }
+            // 先定档再聚拢：首次聚拢直接落到当前档位的轮廓上。
+            proximityStage = HiddenMapProximity.stage(distanceMeters: distanceToOrigin)
             beginDueVisual()
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
@@ -97,6 +104,10 @@ struct HiddenMapStage: View {
         }
         .task { await enterReminder() }
         .task { await watchForDue() }
+        .task(id: isDue) { await watchProximity() }
+        .onChange(of: proximityStage) { _, stage in
+            restage(to: stage)
+        }
         .onAppear {
             AccessibilityNotification.Announcement("隐藏地图，自由走，到点提醒往回走").post()
         }
@@ -117,15 +128,28 @@ struct HiddenMapStage: View {
         if isDue, animates {
             HiddenMapArrowCanvas(
                 starts: convergeStarts,
+                targets: arrowTargets,
                 progress: convergeProgress,
+                styleProgress: styleProgress,
                 rotation: hasConverged ? pointerRotation : 0
             )
+            // 刻度环聚完才出现，首次聚拢的画面与 1.2 一致。
+            .overlay {
+                if hasConverged {
+                    HiddenMapTickRing(stage: proximityStage)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.4), value: hasConverged)
         } else if isDue {
+            // 减少动态 / 低电量：静态箭头按同一档收窄两翼，刻度环按同一档变密；换档直接切换、不做动画。
             Image(systemName: "location.north.fill")
                 .font(.system(size: 92, weight: .semibold))
                 .foregroundStyle(Color(.secondaryLabel))
+                .scaleEffect(x: HiddenMapProximity.wingScale(for: proximityStage), y: 1)
                 .rotationEffect(.degrees(pointerRotation))
                 .frame(width: HiddenMapScene.canvasSide, height: HiddenMapScene.canvasSide)
+                .overlay { HiddenMapTickRing(stage: proximityStage) }
                 .accessibilityHidden(true)
         } else if animates {
             HiddenMapParticleCanvas(particles: particles)
@@ -145,6 +169,43 @@ struct HiddenMapStage: View {
             toLatitude: origin.latitude, toLongitude: origin.longitude
         )
         return HiddenMapGeometry.pointerRotation(bearing: bearing, heading: headingProvider.heading)
+    }
+
+    /// 离出发点的直线距离；还没定位到时为 nil。
+    private var distanceToOrigin: Double? {
+        guard let current = navigation.currentLocation, let origin = navigation.origin else { return nil }
+        return current.distance(to: origin)
+    }
+
+    /// 到点后每秒按当前定位刷新一次档位（定位本身不被观察，和到点检测一样轮询）。
+    private func watchProximity() async {
+        guard isDue else { return }
+        while !Task.isCancelled {
+            let stage = HiddenMapProximity.stage(distanceMeters: distanceToOrigin)
+            if stage != proximityStage { proximityStage = stage }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// 换档：正常路径在聚完之后，把 40 个点从当前轮廓沿 easeOut 挪到新轮廓；
+    /// 首次聚拢还没完成就先不动，聚完再补这一步，避免中途换目标让点跳一下。
+    /// 静态降级没有点，只记下目标。
+    private func restage(to stage: HiddenMapProximity.Stage) {
+        let newTargets = HiddenMapConvergence.targets(for: stage)
+        guard newTargets != arrowTargets else { return }
+        guard animates else {
+            arrowTargets = newTargets
+            return
+        }
+        guard isDue, hasConverged else { return }
+        // 从点此刻所在的位置起步：上一次换档还没走完也不会跳。
+        convergeStarts = arrowTargets.indices.map { index in
+            convergeStarts.indices.contains(index)
+                ? HiddenMapConvergence.point(from: convergeStarts[index], to: arrowTargets[index], at: convergeProgress)
+                : arrowTargets[index]
+        }
+        arrowTargets = newTargets
+        runConvergence(onFinish: nil)
     }
 
     private var reminderContent: ReminderNotificationContent {
@@ -194,7 +255,19 @@ struct HiddenMapStage: View {
         convergeStarts = HiddenMapConvergence.starts(
             for: particles, at: Date().timeIntervalSinceReferenceDate
         )
+        arrowTargets = HiddenMapConvergence.targets(for: proximityStage)
+        runConvergence {
+            hasConverged = true
+            headingProvider.start()
+            // 聚拢途中换过档：补一次平滑换档。
+            restage(to: proximityStage)
+        }
+    }
+
+    /// 0.6 秒把点从 `convergeStarts` 挪到 `arrowTargets`；首次聚拢时样式跟着走，换档时样式保持聚完的样子。
+    private func runConvergence(onFinish: (@MainActor () -> Void)?) {
         convergeProgress = 0
+        let tracksStyle = !hasConverged
         convergeTask?.cancel()
         convergeTask = Task { @MainActor in
             let start = Date()
@@ -203,12 +276,12 @@ struct HiddenMapStage: View {
                     1, Date().timeIntervalSince(start) / HiddenMapConvergence.duration
                 )
                 convergeProgress = progress
+                if tracksStyle { styleProgress = progress }
                 if progress >= 1 { break }
                 try? await Task.sleep(for: .milliseconds(33))
             }
             guard !Task.isCancelled else { return }
-            hasConverged = true
-            headingProvider.start()
+            onFinish?()
         }
     }
 
@@ -262,16 +335,19 @@ struct HiddenMapParticleCanvas: View {
 struct HiddenMapArrowCanvas: View {
     /// 每个点的聚拢起点（画布 0…1）；缺项时直接落在目标点。
     let starts: [HiddenMapConvergence.Point]
-    /// 0…1 的聚拢进度。
+    /// 当前档位的箭头轮廓目标点（40 个）。
+    let targets: [HiddenMapConvergence.Point]
+    /// 0…1 的位置进度。
     let progress: Double
+    /// 0…1 的样式进度（透明度、半径）：首次聚拢时等于位置进度，之后保持 1。
+    let styleProgress: Double
     /// 指针旋转角（度）：聚完前保持 0，聚完才跟随朝向。
     let rotation: Double
 
     var body: some View {
         Canvas { context, size in
-            let targets = HiddenMapConvergence.targets
-            let radius = HiddenMapConvergence.radius(at: progress)
-            let opacity = HiddenMapConvergence.opacity(at: progress)
+            let radius = HiddenMapConvergence.radius(at: styleProgress)
+            let opacity = HiddenMapConvergence.opacity(at: styleProgress)
             let color = Color(.secondaryLabel)
             for (index, target) in targets.enumerated() {
                 let point = starts.indices.contains(index)
@@ -294,6 +370,39 @@ struct HiddenMapArrowCanvas: View {
                 .opacity(HiddenMapScene.canvasBackgroundOpacity),
             in: RoundedRectangle(cornerRadius: 32, style: .continuous)
         )
+        .accessibilityHidden(true)
+    }
+}
+
+/// 到点后的刻度环：一圈等距短刻度，越靠近出发点越密。只用系统次要文字色，不写数字、不用绿色，
+/// 也不画同心环，和「查找」的绿底、同心环、距离读数拉开。刻度均匀分布，跟不跟随朝向看起来一样，所以不旋转。
+struct HiddenMapTickRing: View {
+    let stage: HiddenMapProximity.Stage
+
+    var body: some View {
+        Canvas { context, size in
+            let count = HiddenMapProximity.tickCount(for: stage)
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let outer = min(size.width, size.height) / 2 - 10
+            let length: CGFloat = 8
+            var path = Path()
+            for index in 0..<count {
+                let angle = Double(index) / Double(count) * 2 * .pi
+                let direction = CGPoint(x: sin(angle), y: -cos(angle))
+                path.move(to: CGPoint(x: center.x + direction.x * outer, y: center.y + direction.y * outer))
+                path.addLine(to: CGPoint(
+                    x: center.x + direction.x * (outer - length),
+                    y: center.y + direction.y * (outer - length)
+                ))
+            }
+            context.stroke(
+                path,
+                with: .color(Color(.secondaryLabel).opacity(0.5)),
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+            )
+        }
+        .frame(width: HiddenMapScene.canvasSide, height: HiddenMapScene.canvasSide)
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
