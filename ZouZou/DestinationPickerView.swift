@@ -8,6 +8,8 @@ struct DestinationPickerView: View {
     let isWideLayout: Bool
     /// 点一项地点：进运动设置（还没同意地图服务时先出同意卡，由调用方处理）。
     let choose: (Place) -> Void
+    /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
+    var focus: (Place) -> Void = { _ in }
     /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
     var submitSearch: () -> Void = {}
     /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
@@ -167,7 +169,7 @@ struct DestinationPickerView: View {
         .accessibilityHint(model.locationBanner == .failed ? "打开系统设置" : "")
     }
 
-    /// 大头针下的地址（反向地理编码的三态）+ 从这里出发 / 绕一圈。
+    /// 大头针下的地址（反向地理编码的三态）+「去这里」。
     private var pinCard: some View {
         VStack(spacing: 0) {
             if !model.isMapServiceAllowed {
@@ -191,28 +193,6 @@ struct DestinationPickerView: View {
                     choose(model.pinPlace)
                 } label: {
                     rowContent(icon: PlaceIcon.pin, title: pinTitle, detail: "去这里")
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.canChoosePin)
-                Divider()
-                    .padding(.leading, 58)
-                Button {
-                    model.startLoop()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.triangle.capsulepath")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 30, height: 30)
-                            .accessibilityHidden(true)
-                        Text("从这里绕一圈")
-                            .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .disabled(!model.canChoosePin)
@@ -289,7 +269,7 @@ struct DestinationPickerView: View {
         let distance = model.distanceDescription(to: place)
         let address = place.subtitle.isEmpty ? nil : place.subtitle
         return Button {
-            choose(place)
+            focus(place)
         } label: {
             HStack(spacing: 12) {
                 PlaceIcon(category: place.category)
@@ -311,8 +291,8 @@ struct DestinationPickerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
         .accessibilityLabel(Text(verbatim: [place.name, distance, address].compactMap { $0 }.joined(separator: "，")))
+        .accessibilityHint("在地图上查看")
     }
 
     @ViewBuilder
@@ -339,10 +319,12 @@ struct DestinationPickerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// 最近使用：只有地址的浅绿胶囊，最新在左，长按可移除；首页最多两条。
+    /// 最近使用：只有地址的浅绿胶囊，最新在左，长按可移除；首页最多两条。为空时给一句说明。
     @ViewBuilder
     private var recentSection: some View {
-        if !model.homeRecents.isEmpty {
+        if model.homeRecents.isEmpty {
+            recentEmptyState
+        } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("最近使用")
                     .font(.headline)
@@ -384,6 +366,27 @@ struct DestinationPickerView: View {
             }
             .padding(.horizontal, 16)
         }
+    }
+
+    /// 最近使用为空：居中的符号加两行说明，跟随动态字体。
+    private var recentEmptyState: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "figure.walk")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("还没有走过的路线")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text("选一个地方，开始第一次散步")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
     }
 
     private func privacyRow(_ action: @escaping () -> Void) -> some View {

@@ -375,6 +375,8 @@ struct RouteMapView: UIViewRepresentable {
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
     let centerPinAccessibilityName: String?
     let centerTarget: Coordinate?
+    /// Bumped once per chosen search result: move `centerTarget` under the pin even after a gesture.
+    var pickerFocusRequest = 0
     let followsUser: Bool
     let recenterRequest: Int
     let plannerPage: PlannerPage
@@ -461,6 +463,7 @@ struct RouteMapView: UIViewRepresentable {
         private var previewFitKey: PlannerMapPreviewFitKey?
         private var navigationInsets: UIEdgeInsets?
         private var appliedCenter: Coordinate?
+        private var appliedFocusRequest = 0
         private var plannerCompass: MKCompassButton?
         private var userClaimedPickerCamera = false
         private var cancelledPlannerRequest: UUID?
@@ -659,9 +662,13 @@ struct RouteMapView: UIViewRepresentable {
                     pin.center = CGPoint(x: anchor.x, y: anchor.y - pin.bounds.height / 2)
                     shadow.center = anchor
                 }
-                if needsInitialCamera || needsPickerCenter || input.centerTarget != appliedCenter {
+                let focusRequested = input.pickerFocusRequest != appliedFocusRequest
+                if needsInitialCamera || needsPickerCenter || focusRequested || input.centerTarget != appliedCenter {
                     needsPickerCenter = false
-                    if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
+                    appliedFocusRequest = input.pickerFocusRequest
+                    if focusRequested, !needsInitialCamera, let target = input.centerTarget {
+                        focusPicker(on: target, on: map)
+                    } else if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
                         applyPickerCenter(input.centerTarget, in: viewport, on: map)
                     } else {
                         // Consume a stale launch center without letting it snap back after a gesture.
@@ -1353,6 +1360,20 @@ struct RouteMapView: UIViewRepresentable {
                 align(point, toPinOn: map, animated: false)
             }
             reportIdle(on: map)
+        }
+
+        /// A chosen search result: slide the map so it lands under the pin, keeping the zoom.
+        /// It is the user's choice, so it wins over an earlier gesture and the launch center.
+        private func focusPicker(on target: Coordinate, on map: LayoutMap) {
+            appliedCenter = target
+            needsInitialCamera = false
+            stopRecenter(on: map)
+            interruptPickerMotion(on: map)
+            userClaimedPickerCamera = true
+            let animated = input?.reduceMotion == false
+            align(MapKitCoordinates.toMap(target), toPinOn: map, animated: animated)
+            // An animated move reports idle from regionDidChange; a jump has to report it here.
+            if !animated { reportIdle(on: map) }
         }
 
         /// MKMapView has no public screen-anchor setter. Translate its visible rect so the target
