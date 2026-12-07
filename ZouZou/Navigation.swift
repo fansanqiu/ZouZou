@@ -297,6 +297,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private(set) var distanceFromRoute: Double?
     /// 定时往返（v25 §6）：导航中为 true；计时卡、往回走提醒、回家判定都用它。
     private(set) var isTimedTrip = false
+    /// 隐藏地图：不画路线、不播转向，只继续计时与定位。
+    var isMapHidden = false
     /// 定时往返：已提醒「该往回走了」。只提醒一次。
     private(set) var hasRemindedReturn = false
     /// 定时往返提醒时刻已过、还没回家：计时卡文案换成「该往回走了」。
@@ -372,6 +374,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     var isActive: Bool { state != .idle }
     var isMoving: Bool { state == .navigating || state == .guidingBack || state == .rerouting }
+    /// 当前定位（最近一次有效定位）；隐藏地图的指针用它算方位。
+    var currentLocation: Coordinate? { lastLocation }
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
@@ -397,6 +401,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         pace = context.pace
         targetDuration = context.targetDurationSeconds
         isTimedTrip = context.isTimedTrip
+        isMapHidden = false
         hasRemindedReturn = false
         steps = context.isTimedTrip ? [] : (context.route.navigationSteps ?? [])
         startedAt = now
@@ -445,6 +450,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         origin = nil
         destination = nil
         isTimedTrip = false
+        isMapHidden = false
         hasRemindedReturn = false
         lastLocation = nil
         travelledDistanceMeters = 0
@@ -514,6 +520,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
         if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
         lastLocation = location
+
+        // 隐藏地图：只继续计时与定位，不做路线匹配、不播转向、不判到达。
+        if isMapHidden { return }
 
         // 定时往返（v25 §6）：无路线无转向；到一半提醒一次，距起点 50 米判回家。
         if isTimedTrip {
@@ -625,7 +634,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     private func updatePrompt(distance: Double?) {
-        guard !isTimedTrip else { return }
+        guard !isTimedTrip, !isMapHidden else { return }
         guard let distance, steps.indices.contains(nextStepIndex) else { return }
         let instruction = steps[nextStepIndex].instruction
         currentInstruction = instruction

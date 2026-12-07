@@ -49,9 +49,6 @@ struct SportSettingsView: View {
                     VStack(spacing: 12) {
                         sports
                         durationControl
-                        if model.isTimedSettings {
-                            reminderNote
-                        }
                     }
                     .padding(.horizontal, horizontalInset)
                     .padding(.top, 12)
@@ -166,7 +163,7 @@ struct SportSettingsView: View {
 
     private var confirmHint: LocalizedStringKey {
         guard model.canConfirmSettings else { return "正在找你的位置" }
-        return model.isTimedSettings ? "开始定时往返" : "按这些设置找路线"
+        return "按这些设置找路线"
     }
 
     private func confirmDurationSettings() {
@@ -364,14 +361,6 @@ struct SportSettingsView: View {
         selection = nil
         onDurationEditingChange(false)
         return minutes
-    }
-
-    private var reminderNote: some View {
-        Label("走到大约一半时间会提醒你往回走。", systemImage: "timer")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
 
