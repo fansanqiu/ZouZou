@@ -347,7 +347,7 @@ struct NavigationControls: View {
                             if navigation.isRefreshingRoute {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Image(systemName: "arrow.clockwise")
                             }
                             Text("换一条")
                         }
