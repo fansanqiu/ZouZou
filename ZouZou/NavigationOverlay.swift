@@ -244,9 +244,11 @@ struct NavigationControls: View {
     }
 }
 
-/// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填充白 25%；1 秒到 .impact(.medium)。
-/// 中途松手进度回退，并在上方短暂提示「按住 1 秒结束」。旁白用户可直接执行操作。
+/// 「结束」：长按 2.5 秒才生效（单击无效），按住时从左到右填充白 25%；2.5 秒到 .impact(.medium)。
+/// 中途松手进度回退，并在上方短暂提示「按住 2.5 秒结束」。旁白用户可直接执行操作。
 struct HoldToEndButton: View {
+    /// 按住多久才结束（范三球定为 2.5 秒）。
+    static let holdSeconds: Double = 2.5
     let action: () -> Void
     @State private var isPressing = false
     @State private var showsHint = false
@@ -257,7 +259,7 @@ struct HoldToEndButton: View {
         VStack(spacing: 0) {
             Text("结束")
                 .font(.system(size: 17, weight: .semibold))
-            Text("长按 1 秒")
+            Text("长按 2.5 秒")
                 .font(.system(size: 11))
                 .opacity(0.85)
         }
@@ -270,7 +272,7 @@ struct HoldToEndButton: View {
                     Color.danger
                     Color.white.opacity(0.25)
                         .frame(width: isPressing ? proxy.size.width : 0)
-                        .animation(isPressing ? .linear(duration: 1) : .easeOut(duration: 0.2), value: isPressing)
+                        .animation(isPressing ? .linear(duration: Self.holdSeconds) : .easeOut(duration: 0.2), value: isPressing)
                 }
             }
         }
@@ -278,7 +280,7 @@ struct HoldToEndButton: View {
         .contentShape(.capsule)
         .overlay(alignment: .top) {
             if showsHint {
-                Text("按住 1 秒结束")
+                Text("按住 2.5 秒结束")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -289,7 +291,7 @@ struct HoldToEndButton: View {
                     .accessibilityHidden(true)
             }
         }
-        .onLongPressGesture(minimumDuration: 1, maximumDistance: 30) {
+        .onLongPressGesture(minimumDuration: Self.holdSeconds, maximumDistance: 30) {
             isPressing = false
             finishCount += 1
             action()
@@ -305,7 +307,7 @@ struct HoldToEndButton: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: finishCount)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("结束运动")
-        .accessibilityHint("长按一秒结束")
+        .accessibilityHint("长按两秒半结束")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { action() }
         .onDisappear { hintTask?.cancel() }

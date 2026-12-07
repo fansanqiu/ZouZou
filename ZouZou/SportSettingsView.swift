@@ -9,7 +9,6 @@ struct SportSettingsView: View {
     var onDurationEditingChange: (Bool) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isDurationFocused: Bool
     @State private var isEditingDuration = false
     @State private var draft = ""
@@ -20,7 +19,9 @@ struct SportSettingsView: View {
 
     private enum ScrollTarget: Hashable { case duration }
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
-    private var useVerticalSports: Bool { typeSize.isAccessibilitySize || (panelWidth > 0 && panelWidth < 320) }
+    private var useVerticalSports: Bool { panelWidth > 0 && panelWidth < 320 }
+    /// 辅助功能字号起，胶囊内改图标在上、文字在下。
+    private var stackedCapsule: Bool { typeSize >= .accessibility1 }
 
     private var displayedMinutes: Int {
         isEditingDuration ? model.rememberedDuration : (liveMinutes ?? model.rememberedDuration)
@@ -47,8 +48,6 @@ struct SportSettingsView: View {
                         durationControl
                         if model.isTimedSettings {
                             reminderNote
-                        } else {
-                            pacePicker
                         }
                     }
                     .padding(.horizontal, horizontalInset)
@@ -81,7 +80,7 @@ struct SportSettingsView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
-                Button("好", action: confirmDurationSettings)
+                Button("开始", action: confirmDurationSettings)
                     .disabled(!model.canConfirmSettings)
                     .accessibilityHint(confirmHint)
                 Spacer()
@@ -111,21 +110,27 @@ struct SportSettingsView: View {
     private var header: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                Color.clear.frame(width: 44, height: 44)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                Button {
+                    finishDurationEditing()
+                    close()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .background(Color(.tertiarySystemFill), in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回首页")
                 Text("运动设置")
                     .font(.headline)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                Button(role: .close) {
-                    finishDurationEditing()
-                    close()
-                }
-                .controlSize(.large)
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("关闭运动设置")
+                Color.clear.frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
             Text(model.settingsSubtitle)
                 .font(.subheadline)
@@ -140,20 +145,16 @@ struct SportSettingsView: View {
 
     private var confirmButton: some View {
         Button(action: confirmDurationSettings) {
-            Group {
-                if model.canConfirmSettings && colorScheme == .dark {
-                    Text("好").foregroundStyle(Color(red: 16 / 255, green: 20 / 255, blue: 18 / 255))
-                } else {
-                    Text("好")
-                }
-            }
-            .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            Text("开始")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(Color.accentColor, in: .capsule)
+                .contentShape(.capsule)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .disabled(!model.canConfirmSettings)
+        .opacity(model.canConfirmSettings ? 1 : 0.35)
         .padding(.horizontal, horizontalInset)
         .padding(.top, 16)
         .padding(.bottom, 8)
@@ -174,47 +175,66 @@ struct SportSettingsView: View {
 
     @ViewBuilder
     private var sports: some View {
-        if useVerticalSports {
-            VStack(spacing: 6) {
-                sportButton(.walking)
-                sportButton(.running)
-                sportButton(.cycling)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("运动方式")
-        } else {
-            Picker("运动方式", selection: Binding(
-                get: { model.activity },
-                set: { activity in
-                    finishDurationEditing()
-                    model.chooseActivity(activity)
-                }
-            )) {
-                Text(Activity.walking.title).tag(Activity.walking)
-                Text(Activity.running.title).tag(Activity.running)
-                Text(Activity.cycling.title).tag(Activity.cycling)
-            }
-            .pickerStyle(.segmented)
-            .frame(minHeight: 44)
+        let layout = useVerticalSports
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            ForEach(Activity.allCases) { sportCapsule($0) }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("运动方式")
     }
 
-    private func sportButton(_ activity: Activity) -> some View {
+    /// 散步 / 跑步 / 骑行：等宽 44pt 胶囊，选中为主色底。
+    private func sportCapsule(_ activity: Activity) -> some View {
         let selected = model.activity == activity
         return Button {
             finishDurationEditing()
             model.chooseActivity(activity)
         } label: {
-            HStack {
-                Text(activity.title)
-                Spacer()
-                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            Group {
+                if stackedCapsule {
+                    VStack(spacing: 4) {
+                        glyph(activity)
+                        title(activity)
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        glyph(activity)
+                        title(activity)
+                    }
+                }
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            // 图标与文字共用同一套字体；辅助功能字号也按此比例放大。
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+            .foregroundStyle(selected ? Self.selectedPillForeground : Color(.label))
+            .background(selected ? Color.accentColor : Color(.tertiarySystemFill), in: .capsule)
+            .contentShape(.capsule)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(activity.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// 选中胶囊上的文字与图标：浅色白，深色黑（浅绿底 #5BC08E）。
+    private static let selectedPillForeground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .black : .white
+    })
+
+    private func glyph(_ activity: Activity) -> some View {
+        Image(systemName: activity.symbol)
+            .imageScale(.medium)
+            .accessibilityHidden(true)
+    }
+
+    private func title(_ activity: Activity) -> some View {
+        Text(activity.title)
+            .lineLimit(1)
+            // 辅助功能字号不缩小，只在行内布局里允许略微收缩。
+            .minimumScaleFactor(stackedCapsule ? 1 : 0.8)
     }
 
     private var durationControl: some View {
@@ -264,6 +284,8 @@ struct SportSettingsView: View {
             .focused($isDurationFocused)
             .multilineTextAlignment(.center)
             .font((accessible ? Font.largeTitle.bold() : .system(size: 48, weight: .bold)).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .frame(width: accessible ? nil : 90)
             .frame(minHeight: 54)
             .overlay {
@@ -279,6 +301,7 @@ struct SportSettingsView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Color.accentColor)
                         .alignmentGuide(.trailing) { $0[.leading] - 4 }
+                        .offset(x: accessible ? 0 : 7)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 }
@@ -293,16 +316,25 @@ struct SportSettingsView: View {
                 .allowsHitTesting(false)
                 .padding(.bottom, -2)
             if kilometers.isFinite && kilometers > 0 {
+                // Third line of the dial centre; kept small so it clears the arc and tick labels.
                 Text("约 \(kilometers, format: .number.precision(.fractionLength(1))) 公里")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(accessible ? .footnote : .caption2)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
+                    // Stay inside the inner circle, clear of the tick labels.
+                    .frame(maxWidth: accessible ? nil : 54)
+                    // Inside the dial the text must fit between tick labels; accessibility sizes stack below instead.
+                    .dynamicTypeSize(accessible ? .large ... .accessibility5 : .xSmall ... .xLarge)
                     .accessibilitySortPriority(1)
                     .allowsHitTesting(false)
             }
         }
         .frame(width: accessible ? nil : 120)
+        // Lift the centre text so the distance line clears the 「3 小时」 tick label row.
+        .offset(y: accessible ? 0 : -9)
         .id(ScrollTarget.duration)
     }
 
@@ -331,51 +363,12 @@ struct SportSettingsView: View {
         return minutes
     }
 
-    private var pacePicker: some View {
-        let presets = Pace.presets(for: model.activity)
-        return LabeledContent("配速") {
-            Picker("配速", selection: Binding(
-                get: { model.pace.value },
-                set: { value in
-                    finishDurationEditing()
-                    if let pace = presets.first(where: { $0.value == value }) { model.choosePace(pace) }
-                }
-            )) {
-                ForEach(presets, id: \.value) { pace in
-                    Text("\(pace.presetName ?? "") · \(pace.shortLabel) / 公里").tag(pace.value)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .lineLimit(nil)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .labeledContentStyle(PaceRowStyle(stack: typeSize.isAccessibilitySize || typeSize == .xxxLarge))
-        .frame(minHeight: 44)
-    }
-
     private var reminderNote: some View {
         Label("走到大约一半时间会提醒你往回走。", systemImage: "timer")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-    }
-
-    private struct PaceRowStyle: LabeledContentStyle {
-        let stack: Bool
-
-        func makeBody(configuration: Configuration) -> some View {
-            let layout = stack
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                configuration.label
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                configuration.content
-            }
-        }
     }
 }
 
