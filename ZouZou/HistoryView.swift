@@ -60,7 +60,7 @@ private struct HistoryRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RouteThumbnail(coordinates: row.record.coordinates, isLoop: false, lineWidth: 2.5, showsMarkers: false)
+            RouteThumbnail(coordinates: row.record.plannedCoordinates, isLoop: false, lineWidth: 2.5, showsMarkers: false)
                 .frame(width: 56, height: 56)
                 .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {

@@ -8,7 +8,10 @@ struct WorkoutSummary: Identifiable, Equatable {
     let targetMinutes: Int
     let elapsedSeconds: TimeInterval
     let travelledMeters: Double
+    /// 规划路线（Apple 地图返回的整条路线）。
     let coordinates: [Coordinate]
+    /// 导航中逐点累积的实际轨迹（未抽样）；写历史时才按间距抽样。
+    var travelledCoordinates: [Coordinate] = []
     /// 终点名；绕圈 / 定时往返为 nil。
     let destinationName: String?
     /// 长按「结束」提前结束（没到终点）。

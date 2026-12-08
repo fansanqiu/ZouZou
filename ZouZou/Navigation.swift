@@ -324,6 +324,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var promptLevel = 0
     @ObservationIgnored private var lastLocation: Coordinate?
     @ObservationIgnored private var travelledDistanceMeters: Double = 0
+    /// 实际走过的轨迹点（定位原样收，写历史前再按间距抽样）；隐藏地图期间也继续收。
+    @ObservationIgnored private(set) var travelledCoordinates: [Coordinate] = []
     @ObservationIgnored private var hasBeenFarFromStart = false
     /// 出发点与是否绕圈：重算会换掉 origin/route，绕圈规则仍按最初的起点和整圈长度算。
     @ObservationIgnored private var tripStart: Coordinate?
@@ -406,6 +408,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         promptLevel = 0
         lastLocation = currentLocation
         travelledDistanceMeters = 0
+        travelledCoordinates = []
         hasBeenFarFromStart = false
         tripStart = context.origin
         loopDistance = context.isLoop && !context.isTimedTrip ? context.route.distanceMeters : nil
@@ -450,6 +453,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         hasRemindedReturn = false
         lastLocation = nil
         travelledDistanceMeters = 0
+        travelledCoordinates = []
         hasBeenFarFromStart = false
         tripStart = nil
         loopDistance = nil
@@ -512,8 +516,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             )
         }
 
-        // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
+        // 实际走过的距离与轨迹：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
         if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
+        travelledCoordinates.append(location)
         lastLocation = location
 
         // 隐藏地图：只继续计时与定位，不做路线匹配、不播转向、不判到达。

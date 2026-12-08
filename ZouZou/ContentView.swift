@@ -1002,12 +1002,15 @@ struct ContentView: View {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
             let travelled = navigation.travelledDistance
+            // 实际轨迹同样在 navigation.stop() 之前取；隐藏地图期间也在累积。
+            let travelledCoordinates = navigation.travelledCoordinates
             let summary = WorkoutSummary(
                 activity: context.activity,
                 targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
                 elapsedSeconds: navigation.elapsedTime(),
                 travelledMeters: travelled,
                 coordinates: route.coordinates,
+                travelledCoordinates: travelledCoordinates,
                 // 绕圈回到起点：小结不写终点名。
                 destinationName: context.isLoop ? nil : context.destination.name,
                 endedEarly: !arrived,
