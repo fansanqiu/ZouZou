@@ -353,6 +353,59 @@ struct RecenterStepTests {
     }
 }
 
+/// 「回到原位」浮层：贴面板顶边上方 12，不参与面板布局；占不到位置就隐藏。
+struct RecenterOverlayLayoutTests {
+    private let safeTop: CGFloat = 60
+
+    @Test func compactSitsTwelveAboveThePanelTop() {
+        let top = RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: false)
+        #expect(top == 644)
+        #expect(top.map { $0 + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap } == 700)
+    }
+
+    @Test func compactHidesTheButtonWhenItWouldReachTheCompass() {
+        // 指南针占安全区顶 + 12 起的 44 点，按钮再压上去就隐藏。
+        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 128)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 183, safeTop: safeTop, wideLayout: false) == nil)
+    }
+
+    @Test func compactWithoutAPanelIsHidden() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == nil)
+    }
+
+    @Test func wideHasNoFloatingPanelSoItStacksUnderTheCompass() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: true) == 64)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: true) == 64)
+    }
+}
+
+/// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
+struct RecenterAnchorTests {
+    private let compact = PlannerMapViewport(
+        bounds: CGRect(x: 0, y: 0, width: 400, height: 800),
+        safeArea: UIEdgeInsets(top: 60, left: 0, bottom: 34, right: 0),
+        isWideLayout: false
+    )
+    private let wide = PlannerMapViewport(
+        bounds: CGRect(x: 0, y: 0, width: 390, height: 420),
+        safeArea: UIEdgeInsets(top: 20, left: 40, bottom: 10, right: 0),
+        isWideLayout: true
+    )
+
+    @Test func thePickerKeepsTheAnchorOnThePin() {
+        #expect(compact.recenterAnchor(showsCenterPin: true, sheetHeight: 400) == compact.pickerAnchor)
+    }
+
+    @Test func withoutThePinItUsesTheMiddleOfWhatTheSheetLeavesVisible() {
+        #expect(compact.recenterAnchor(showsCenterPin: false, sheetHeight: 550) == CGPoint(x: 200, y: 155))
+        #expect(compact.recenterAnchor(showsCenterPin: false, sheetHeight: 400) == CGPoint(x: 200, y: 230))
+    }
+
+    @Test func theWideMapKeepsItsOwnSafeCenter() {
+        #expect(wide.recenterAnchor(showsCenterPin: false, sheetHeight: 800) == CGPoint(x: 215, y: 215))
+    }
+}
+
 /// 首页头像配色与选点面板在最大字号下的排布（纯逻辑）。
 struct HomePanelStyleTests {
     private func resolved(_ color: UIColor, dark: Bool) -> UIColor {
