@@ -78,6 +78,27 @@ struct NavigationPanelTests {
         ) == 0)
     }
 
+    /// 偏航会让人离路线越来越远，但读数只报路线内剩下的那段：
+    /// 否则会出现「32 分钟走 12.9 公里」——分钟封在全程时长，公里还在涨。
+    @Test func readingsShareOneRouteInternalDistance() {
+        #expect(NavigationPanelMetrics.remainingDistance(
+            routeDistance: 3_700, distanceRemaining: 12_900) == 3_700)
+        #expect(NavigationPanelMetrics.remainingDistance(
+            routeDistance: 3_700, distanceRemaining: 1_200) == 1_200)
+        #expect(NavigationPanelMetrics.remainingDistance(
+            routeDistance: 3_700, distanceRemaining: -5) == 0)
+        // 没有路线时按实际剩余报，不凭空归零。
+        #expect(NavigationPanelMetrics.remainingDistance(
+            routeDistance: 0, distanceRemaining: 800) == 800)
+        // 同一组数据下两个读数都对得上：公里 3.7、分钟 32，都是全程。
+        let meters = NavigationPanelMetrics.remainingDistance(
+            routeDistance: 3_700, distanceRemaining: 12_900)
+        #expect(NavigationPanelMetrics.kilometersText(meters: meters) == "3.7")
+        let seconds = NavigationPanelMetrics.remainingSeconds(
+            routeDuration: 1_920, distanceRemaining: 12_900, routeDistance: 3_700)
+        #expect(NavigationPanelMetrics.remainingMinutes(seconds: seconds) == 32)
+    }
+
     // MARK: - 收起 / 展开
 
     @Test func tappingHandleTogglesPanel() {

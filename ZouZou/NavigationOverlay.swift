@@ -334,8 +334,8 @@ struct NavigationPanelContent: View {
             )
             row(
                 title: "公里",
-                value: NavigationPanelMetrics.kilometersText(meters: navigation.distanceRemaining),
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: navigation.distanceRemaining)
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
             )
         }
     }
@@ -357,6 +357,14 @@ struct NavigationPanelContent: View {
         .frame(minHeight: 44)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility)
+    }
+
+    /// 读数里的剩余距离：和分钟同一口径，只算路线内那一段。
+    private var remainingMeters: Double {
+        NavigationPanelMetrics.remainingDistance(
+            routeDistance: navigation.route?.distanceMeters ?? 0,
+            distanceRemaining: navigation.distanceRemaining
+        )
     }
 
     /// 剩余秒数：按剩余距离占全程的比例换算；没有路线时为 0。
@@ -385,9 +393,9 @@ struct NavigationPanelContent: View {
                 accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
             )
             stat(
-                value: NavigationPanelMetrics.kilometersText(meters: navigation.distanceRemaining),
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
                 title: "公里",
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: navigation.distanceRemaining)
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
             )
         }
     }

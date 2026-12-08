@@ -50,14 +50,27 @@ enum NavigationPanelMetrics {
         "\(kilometersText(meters: meters)) 公里"
     }
 
-    /// 剩余时长：按剩余距离占全程的比例换算；数据缺失时为 0。
+    /// 读数里的剩余距离只算路线内那一段：
+    /// 偏航后人离路线越来越远，`distanceRemaining` 会涨过全程，
+    /// 公里继续涨、分钟却封在全程时长，读数就成了「32 分钟走 12.9 公里」。
+    /// 离线多出来的那段交给「请返回原路线」那张卡说，不进读数。
+    /// 没有路线时按实际剩余报，不凭空归零。
+    static func remainingDistance(routeDistance: Double, distanceRemaining: Double) -> Double {
+        let remaining = max(0, distanceRemaining)
+        guard routeDistance > 0 else { return remaining }
+        return min(routeDistance, remaining)
+    }
+
+    /// 剩余时长：按路线内的剩余距离占全程的比例换算；数据缺失时为 0。
     static func remainingSeconds(
         routeDuration: TimeInterval,
         distanceRemaining: Double,
         routeDistance: Double
     ) -> TimeInterval {
         guard routeDuration > 0, routeDistance > 0 else { return 0 }
-        return routeDuration * min(1, max(0, distanceRemaining / routeDistance))
+        let share = remainingDistance(routeDistance: routeDistance, distanceRemaining: distanceRemaining)
+            / routeDistance
+        return routeDuration * min(1, share)
     }
 }
 
