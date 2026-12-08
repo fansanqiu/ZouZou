@@ -125,10 +125,6 @@ enum EndCardCopy {
     static let settingsAccessibilityLabel = "去设置"
     static let deniedRowAccessibilityLabel = "没存成，要在设置里允许保存到相册。去设置，按钮"
 
-    // MARK: - 相册权限说明（Info.plist 与系统弹窗）
-
-    static let photoLibraryAddUsageDescription = "用来把结束卡片保存成图片存进相册，只写入，不读取你的照片。"
-
     // MARK: - 存下来的图
 
     /// 图片底部只放这两个字，不放网址。
