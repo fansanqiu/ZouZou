@@ -157,8 +157,10 @@ struct PlannerLocationRequest: Equatable {
     }
     private(set) var id: UUID?
     private(set) var phase: Phase?
-    /// How long a pre-tap snapshot waits for the next native delivery before it is used.
-    static let stillHeadStart: TimeInterval = 1.5
+    /// A blue dot this recent is used at once; an older one moves the map first, then a newer one corrects it.
+    static let cachedFixAge: TimeInterval = 30
+    /// The map has moved to an old pre-tap fix and waits, quietly, for a newer one.
+    private(set) var isCorrecting = false
     /// A snapshot older than the tap comes from a position the user has not left yet.
     static func isPreTap(_ fix: PlannerLocationFix, tappedAt: Date) -> Bool { fix.timestamp < tappedAt }
     private(set) var tappedAt: Date?
@@ -216,10 +218,13 @@ struct PlannerLocationRequest: Equatable {
         coarseAccuracy = nil
         if Self.isPreTap(fix, tappedAt: tappedAt) {
             // Standing still stops the blue dot from updating, so an old snapshot is the current
-            // position rather than a wrong one: moving produces a new delivery, and the map gives
-            // an imminent delivery a brief head start before falling back to this. Only its
-            // accuracy has to be believable.
-            guard access == tapAccess else { return false }
+            // position rather than a wrong one: moving produces a new delivery. Only its accuracy
+            // has to be believable.
+            guard access == tapAccess, !isCorrecting else { return false }
+            if now.timeIntervalSince(fix.timestamp) > Self.cachedFixAge {
+                isCorrecting = true
+                return true
+            }
         } else {
             let age = now.timeIntervalSince(fix.timestamp)
             guard (-Self.clockSkew...15).contains(age) else { return false }

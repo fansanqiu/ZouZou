@@ -342,7 +342,12 @@ enum EndCardFormatting {
 
     /// 「7.4 公里/时」：这一次的距离除以用时，一位小数；距离不到 50 米时不算。
     static func speed(seconds: TimeInterval, meters: Double) -> String {
-        guard let kilometersPerHour = kilometersPerHour(seconds: seconds, meters: meters) else { return "—" }
+        speed(kilometersPerHour: kilometersPerHour(seconds: seconds, meters: meters))
+    }
+
+    /// 已经算好的平均速度（历史记录存的就是这个数），一位小数；算不出时为「—」。
+    static func speed(kilometersPerHour: Double?) -> String {
+        guard let kilometersPerHour else { return "—" }
         return String(format: "%.1f \(EndCardCopy.speedUnit)", kilometersPerHour)
     }
 
@@ -382,7 +387,8 @@ enum EndCardFormatting {
         return String(format: "%.1f \(EndCardCopy.speedSpokenUnit)", kilometersPerHour)
     }
 
-    private static func kilometersPerHour(seconds: TimeInterval, meters: Double) -> Double? {
+    /// 平均速度（公里/时）；距离不到 50 米时算不出。历史记录也按这条规则存。
+    static func kilometersPerHour(seconds: TimeInterval, meters: Double) -> Double? {
         guard meters >= 50, seconds >= 1 else { return nil }
         return meters * 3.6 / seconds
     }

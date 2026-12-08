@@ -74,13 +74,6 @@ struct PlannerMapViewportTests {
         #expect(abs((after.y - newAnchor.y) * newMeters - (before.y - oldAnchor.y) * oldMeters) < 0.01)
     }
 
-    @Test func recenterZoomsInTo200MeterScaleButNeverOut() {
-        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 5_000) == 0.2)
-        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 1_000) == 1)
-        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: 300) == 1)
-        #expect(PlannerMapCamera.recenterDistanceScale(visibleWidthMeters: .nan) == 1)
-    }
-
     @Test func recenterOffsetShrinksWithTheZoom() throws {
         let center = CLLocationCoordinate2D(latitude: 31, longitude: 121)
         let shown = CLLocationCoordinate2D(latitude: 31.01, longitude: 121.01)
@@ -102,96 +95,6 @@ struct PlannerMapViewportTests {
         let expectedLongitude = target.longitude + 0.02 * scale - 360
         #expect(abs(translated.longitude - expectedLongitude) < 0.000001)
         #expect(abs(translated.latitude - target.latitude) < 0.000001)
-    }
-
-    @Test func recenterPanDurationFollowsDistanceTiers() {
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 0) == 0.25)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 300) == 0.25)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 301) == 0.40)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 3_000) == 0.40)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 3_001) == 0.60)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 20_000) == 0.60)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 20_001) == nil)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: 5_000_000) == nil)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: .nan) == nil)
-        #expect(PlannerMapCamera.recenterPanDuration(distanceMeters: -1) == nil)
-    }
-
-    @Test func recenterZoomDurationGrowsWithTheZoomAndCapsAt1_2() {
-        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 1) == 0)
-        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 2) == 0)
-        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.25) - 0.70) < 0.0001)
-        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.1) - 0.898) < 0.001)
-        #expect(abs(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.04) - 1.096) < 0.001)
-        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 0.0001) == 1.2)
-        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: 0) == 0)
-        #expect(PlannerMapCamera.recenterZoomDuration(distanceScale: .nan) == 0)
-    }
-
-    @Test func recenterPlanDoesNothingWhenAlreadyAtThePinAt200Meters() throws {
-        let target = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        let plan = try #require(PlannerMapCamera.recenterPlan(center: target, shown: target, target: target,
-                                                              visibleWidthMeters: 250, metersPerPoint: 0.6))
-        #expect(plan.mode == .none)
-        #expect(plan.panCenter == nil)
-        #expect(plan.zoomScale == 1)
-        #expect(plan.panDuration == 0)
-        #expect(plan.zoomDuration == 0)
-    }
-
-    @Test func recenterPlanPansThenZoomsForANearbyMove() throws {
-        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        // The pin sits ~2.2 km south of the camera center on a 5 km-wide viewport, and you are 2 km east of it.
-        let shown = CLLocationCoordinate2D(latitude: 31.2104, longitude: 121.4737)
-        let target = CLLocationCoordinate2D(latitude: 31.2104, longitude: 121.4950)
-        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
-                                                              visibleWidthMeters: 5_000, metersPerPoint: 12.5))
-        #expect(plan.mode == .animated)
-        let pan = try #require(plan.panCenter)
-        // The pan segment keeps the scale: the offset under the pin is unchanged until the zoom starts.
-        #expect(abs(MKMapPoint(pan).x - MKMapPoint(target).x) < 1.0)
-        #expect(plan.panDuration == 0.40)
-        #expect(abs(plan.zoomScale - 0.2) < 0.0001)
-        // Zoom factor 5 (5 km wide to the 200 m scale) → 0.4 + 0.15·log2(5).
-        #expect(abs(plan.zoomDuration - (0.4 + 0.15 * log2(5))) < 0.0001)
-        let finalOffset = MKMapPoint(plan.finalCenter).x - MKMapPoint(target).x
-        #expect(abs(finalOffset) < 1.0)
-    }
-
-    @Test func recenterPlanLandsDirectlyAcrossCities() throws {
-        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        let shown = CLLocationCoordinate2D(latitude: 31.2504, longitude: 121.4737)
-        let target = CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074)
-        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
-                                                              visibleWidthMeters: 50_000, metersPerPoint: 125))
-        #expect(plan.mode == .jump)
-        #expect(plan.panCenter == nil)
-        #expect(plan.panDuration == 0)
-        #expect(abs(plan.zoomScale - 0.02) < 0.0001)
-        #expect(plan.finalCenter.latitude > 39)
-    }
-
-    @Test func recenterPlanOnlyPansWhenAlreadyCloserThan200Meters() throws {
-        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        let shown = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        let target = CLLocationCoordinate2D(latitude: 31.2340, longitude: 121.4737)
-        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
-                                                              visibleWidthMeters: 300, metersPerPoint: 0.75))
-        #expect(plan.mode == .animated)
-        #expect(plan.panCenter != nil)
-        #expect(plan.panDuration == 0.40)
-        #expect(plan.zoomScale == 1)
-        #expect(plan.zoomDuration == 0)
-    }
-
-    @Test func recenterPlanTreatsSubPointDistanceAsAlreadyThere() throws {
-        let center = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        let shown = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
-        // 0.3 m from the pin, i.e. inside one point on a wide viewport.
-        let target = CLLocationCoordinate2D(latitude: 31.23040270, longitude: 121.4737)
-        let plan = try #require(PlannerMapCamera.recenterPlan(center: center, shown: shown, target: target,
-                                                              visibleWidthMeters: 250, metersPerPoint: 1))
-        #expect(plan.mode == .none)
     }
 
     @Test func previewFitKeyChangesOnlyWithViewportPageOrGeometry() {
@@ -251,12 +154,35 @@ struct PlannerLocationRequestTests {
         #expect(!duplicate)
     }
 
+    @Test func aFixUpToThirtySecondsOldIsUsedWithoutWaitingForANewOne() throws {
+        var (request, id) = try refreshing()
+        let cached = try #require(fix(at: tap + 1 - 30))
+        let applied = request.claim(id, fix: cached, access: precise, at: tap + 1)
+        #expect(applied)
+        #expect(request.phase == .applying)
+        #expect(!request.isCorrecting)
+    }
+
+    @Test func anOlderFixMovesTheMapFirstAndANewerOneCorrectsIt() throws {
+        var (request, id) = try refreshing()
+        let stale = try #require(fix(at: tap + 1 - 31, nativeLatitude: 31))
+        let movedFirst = request.claim(id, fix: stale, access: precise, at: tap + 1)
+        #expect(movedFirst)
+        #expect(request.isCorrecting)
+        #expect(request.phase == .refreshing)
+        let sameAgain = request.claim(id, fix: stale, access: precise, at: tap + 2)
+        #expect(!sameAgain)
+        let fresh = try #require(fix(at: tap + 2, nativeLatitude: 31.001))
+        let corrected = request.claim(id, fix: fresh, access: precise, at: tap + 3)
+        #expect(corrected)
+        #expect(request.phase == .applying)
+    }
+
     @Test func aDeliveryArrivingDuringTheServicesCheckIsUsedInstead() throws {
         var (request, id) = try refreshing()
         let still = try #require(fix(at: tap - 3, nativeLatitude: 31))
         let fresh = try #require(fix(at: tap + 0.5, horizontalAccuracy: 100, nativeLatitude: 32))
-        // The map holds a pre-tap snapshot back for a moment; the delivery that lands in that
-        // window wins, and the older snapshot can no longer move the camera.
+        // Whichever the map claims first wins; the other can no longer move the camera.
         let tookFresh = request.claim(id, fix: fresh, access: precise, at: tap + 1)
         let tookStill = request.claim(id, fix: still, access: precise, at: tap + 1)
         #expect(tookFresh)
@@ -268,7 +194,6 @@ struct PlannerLocationRequestTests {
         #expect(PlannerLocationRequest.isPreTap(try #require(fix(at: tap - 0.001)), tappedAt: tap))
         #expect(!PlannerLocationRequest.isPreTap(try #require(fix(at: tap)), tappedAt: tap))
         #expect(!PlannerLocationRequest.isPreTap(try #require(fix(at: tap + 1)), tappedAt: tap))
-        #expect(PlannerLocationRequest.stillHeadStart > 0)
     }
 
     @Test func rejectsFutureOldInvalidAndInaccurateFixes() throws {
@@ -387,6 +312,100 @@ struct PlannerLocationRequestTests {
     }
 }
 
+/// 「回到原位」两段式：位置与比例尺各管一次，都不偏时按钮隐藏。
+struct RecenterStepTests {
+    /// 按真机验收的做法连点两次：每次的结果作用回地图，再问下一次。
+    private func twoTaps(positionOff: Bool, scaleOff: Bool) -> [RecenterStep] {
+        var (position, scale) = (positionOff, scaleOff)
+        return (1...2).map { tap in
+            let step = RecenterStep.next(positionOff: position, scaleOff: scale, tap: tap)
+            if step == .recenter { position = false }
+            if step == .resetScale { scale = false }
+            return step
+        }
+    }
+
+    @Test func bothOffRecentersFirstAndResetsTheScaleSecond() {
+        #expect(twoTaps(positionOff: true, scaleOff: true) == [.recenter, .resetScale])
+    }
+
+    @Test func onlyScaleOffResetsAtOnceAndTheSecondTapFindsNoButton() {
+        #expect(twoTaps(positionOff: false, scaleOff: true) == [.resetScale, .hidden])
+    }
+
+    @Test func onlyPositionOffRecentersAndTheSecondTapFindsNoButton() {
+        #expect(twoTaps(positionOff: true, scaleOff: false) == [.recenter, .hidden])
+    }
+
+    @Test func neitherOffHidesTheButton() {
+        #expect(twoTaps(positionOff: false, scaleOff: false) == [.hidden, .hidden])
+    }
+
+    @Test func theSecondTapOnlyEverHandlesTheScale() {
+        // 第一次归位还在飞，或人已经走开：第二次不再归位，没有比例尺可回就不动。
+        #expect(RecenterStep.next(positionOff: true, scaleOff: false, tap: 2) == .none)
+        #expect(RecenterStep.next(positionOff: true, scaleOff: true, tap: 2) == .resetScale)
+    }
+
+    @Test func aThirdTapStartsANewRound() {
+        #expect(RecenterStep.next(positionOff: true, scaleOff: false, tap: 3) == .recenter)
+        #expect(RecenterStep.next(positionOff: false, scaleOff: true, tap: 3) == .resetScale)
+    }
+}
+
+/// 「回到原位」浮层：贴面板顶边上方 12，不参与面板布局；占不到位置就隐藏。
+struct RecenterOverlayLayoutTests {
+    private let safeTop: CGFloat = 60
+
+    @Test func compactSitsTwelveAboveThePanelTop() {
+        let top = RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: false)
+        #expect(top == 644)
+        #expect(top.map { $0 + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap } == 700)
+    }
+
+    @Test func compactHidesTheButtonWhenItWouldReachTheCompass() {
+        // 指南针占安全区顶 + 12 起的 44 点，按钮再压上去就隐藏。
+        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 128)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 183, safeTop: safeTop, wideLayout: false) == nil)
+    }
+
+    @Test func compactWithoutAPanelIsHidden() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == nil)
+    }
+
+    @Test func wideHasNoFloatingPanelSoItStacksUnderTheCompass() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: true) == 64)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: true) == 64)
+    }
+}
+
+/// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
+struct RecenterAnchorTests {
+    private let compact = PlannerMapViewport(
+        bounds: CGRect(x: 0, y: 0, width: 400, height: 800),
+        safeArea: UIEdgeInsets(top: 60, left: 0, bottom: 34, right: 0),
+        isWideLayout: false
+    )
+    private let wide = PlannerMapViewport(
+        bounds: CGRect(x: 0, y: 0, width: 390, height: 420),
+        safeArea: UIEdgeInsets(top: 20, left: 40, bottom: 10, right: 0),
+        isWideLayout: true
+    )
+
+    @Test func thePickerKeepsTheAnchorOnThePin() {
+        #expect(compact.recenterAnchor(showsCenterPin: true, sheetHeight: 400) == compact.pickerAnchor)
+    }
+
+    @Test func withoutThePinItUsesTheMiddleOfWhatTheSheetLeavesVisible() {
+        #expect(compact.recenterAnchor(showsCenterPin: false, sheetHeight: 550) == CGPoint(x: 200, y: 155))
+        #expect(compact.recenterAnchor(showsCenterPin: false, sheetHeight: 400) == CGPoint(x: 200, y: 230))
+    }
+
+    @Test func theWideMapKeepsItsOwnSafeCenter() {
+        #expect(wide.recenterAnchor(showsCenterPin: false, sheetHeight: 800) == CGPoint(x: 215, y: 215))
+    }
+}
+
 /// 首页头像配色与选点面板在最大字号下的排布（纯逻辑）。
 struct HomePanelStyleTests {
     private func resolved(_ color: UIColor, dark: Bool) -> UIColor {
@@ -430,6 +449,14 @@ struct HomePanelStyleTests {
         #expect(PickerLayout.pinsHeader(for: .large))
         #expect(PickerLayout.pinsHeader(for: .xxxLarge))
         #expect(PickerLayout.pinsHeader(for: .accessibility1) == false)
+    }
+
+    /// 搜索态：输入框有焦点或关键词非空。搜索态下头像换成关闭，下拉即退出搜索。
+    @Test func searchStateFollowsFocusOrNonEmptyQuery() {
+        #expect(PickerLayout.isInSearch(isFocused: true, query: ""))
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "公园"))
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "  ") == false)
+        #expect(PickerLayout.isInSearch(isFocused: false, query: "") == false)
     }
 
     @Test func headerScrollsWithListAtAccessibilitySizes() {

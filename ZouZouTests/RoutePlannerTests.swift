@@ -685,13 +685,6 @@ struct RoutePlannerTests {
     }
 
     @MainActor
-    @Test func navigationProgressIsClampedShareOfRoute() {
-        #expect(NavigationCard.progress(total: 1_000, remaining: 250) == 0.75)
-        #expect(NavigationCard.progress(total: 1_000, remaining: 1_200) == 0)
-        #expect(NavigationCard.progress(total: nil, remaining: 0) == 0)
-    }
-
-    @MainActor
     @Test func arrivingStopsFurtherPrompts() {
         let (controller, _, startedAt) = makeGuidanceController()
         controller.update(location: Coordinate(latitude: 0, longitude: 0.0099), now: startedAt.addingTimeInterval(300))
@@ -703,6 +696,22 @@ struct RoutePlannerTests {
         controller.update(location: Coordinate(latitude: 0, longitude: 0.0035), now: startedAt.addingTimeInterval(312))
         #expect(controller.state == .arrived)
         #expect(controller.lastSpokenText == "已到达目的地")
+    }
+
+    /// 历史要两条线：规划路线之外，导航中逐次定位都留下来；隐藏地图期间也不停。
+    @MainActor
+    @Test func collectsTheTravelledTrackEvenWhileTheMapIsHidden() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        #expect(controller.travelledCoordinates.isEmpty)
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.001), now: startedAt.addingTimeInterval(30))
+        controller.isMapHidden = true
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.002), now: startedAt.addingTimeInterval(60))
+        #expect(controller.travelledCoordinates == [
+            Coordinate(latitude: 0, longitude: 0.001),
+            Coordinate(latitude: 0, longitude: 0.002),
+        ])
+        controller.stop()
+        #expect(controller.travelledCoordinates.isEmpty)
     }
 
     @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {

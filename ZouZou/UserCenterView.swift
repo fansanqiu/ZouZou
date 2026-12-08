@@ -1,29 +1,46 @@
 import SwiftUI
 import WebKit
 
-/// 用户中心入口页：顶部头像与名字，下面固定三行——用户条款、隐私政策、关于。
+/// 用户中心入口页：顶部头像与名字，下面固定四行——历史、用户条款、隐私政策、关于。
 /// 入口：首页面板 44pt 头像。不碰选点页和地图。
 struct UserCenterSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
         NavigationStack {
             UserCenterView()
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        // 系统关闭按钮：和系统 sheet 的关闭样式一致。
-                        Button(role: .close) {
-                            dismiss()
-                        }
-                        .accessibilityLabel("关闭用户中心")
-                    }
-                }
+                .secondaryPage(.userCenter)
         }
     }
 }
 
+extension View {
+    /// 二、三级页统一的关闭方式：下拉关闭，右上角只有一个系统关闭按钮，没有返回。
+    /// 挂在 sheet 内 NavigationStack 的根页上。
+    func secondaryPage(_ page: SecondaryPage) -> some View {
+        modifier(SecondaryPageChrome(page: page))
+    }
+}
+
+private struct SecondaryPageChrome: ViewModifier {
+    let page: SecondaryPage
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
+                        dismiss()
+                    }
+                    .accessibilityLabel(page.closeLabel)
+                }
+            }
+    }
+}
+
 struct UserCenterView: View {
-    @State private var presentedPage: LegalPage?
+    /// 四行都以 sheet 打开，同一时间只有一张。
+    @State private var presentedRow: UserCenterRow?
     @State private var showingProfile = false
     @State private var store = ProfileStore()
 
@@ -35,18 +52,14 @@ struct UserCenterView: View {
             }
             Section {
                 ForEach(UserCenterRow.allCases) { row in
-                    switch row {
-                    case .terms:
-                        legalRow(.terms, title: row.title)
-                    case .privacy:
-                        legalRow(.privacy, title: row.title)
-                    case .about:
-                        NavigationLink {
-                            AboutView()
-                        } label: {
-                            Text(row.title)
-                        }
+                    Button {
+                        presentedRow = row
+                    } label: {
+                        rowLabel(row.title)
                     }
+                    .foregroundStyle(.primary)
+                    // 不用 .ignore：保留系统按钮 trait，读作「标题，按钮」。
+                    .accessibilityHint(row == .terms || row == .privacy ? "在 App 内打开网页" : "")
                 }
             }
         }
@@ -57,8 +70,13 @@ struct UserCenterView: View {
         .navigationDestination(isPresented: $showingProfile) {
             ProfileEditView(store: store)
         }
-        .sheet(item: $presentedPage) { page in
-            LegalPageSheet(page: page)
+        .sheet(item: $presentedRow) { row in
+            switch row {
+            case .history: HistorySheet()
+            case .terms: LegalPageSheet(page: .terms)
+            case .privacy: LegalPageSheet(page: .privacy)
+            case .about: AboutSheet()
+            }
         }
     }
 
@@ -96,18 +114,6 @@ struct UserCenterView: View {
         .accessibilityValue(store.name ?? "还没填名字")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("打开编辑")
-    }
-
-    /// 条款与隐私：点开内置网页，不跳出 App。
-    private func legalRow(_ page: LegalPage, title: String) -> some View {
-        Button {
-            presentedPage = page
-        } label: {
-            rowLabel(title)
-        }
-        .foregroundStyle(.primary)
-        // 不用 .ignore：保留系统按钮 trait，读作「标题，按钮」。
-        .accessibilityHint("在 App 内打开网页")
     }
 
     private func rowLabel(_ title: String) -> some View {
@@ -153,6 +159,16 @@ struct AvatarView: View {
         .frame(width: size, height: size)
         .clipShape(.circle)
         .accessibilityHidden(true)
+    }
+}
+
+/// 关于：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
+struct AboutSheet: View {
+    var body: some View {
+        NavigationStack {
+            AboutView()
+                .secondaryPage(.about)
+        }
     }
 }
 
@@ -205,7 +221,6 @@ struct AboutView: View {
 /// 内置网页：加载中转圈，失败显示网址和「重试」，不弹 Alert，也不留白屏。
 struct LegalPageSheet: View {
     let page: LegalPage
-    @Environment(\.dismiss) private var dismiss
     @State private var model: WebPageModel
     private let url: URL?
     private let request: URLRequest?
@@ -244,11 +259,7 @@ struct LegalPageSheet: View {
             }
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
+            .secondaryPage(SecondaryPage(page))
         }
     }
 

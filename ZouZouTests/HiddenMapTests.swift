@@ -134,6 +134,61 @@ struct HiddenMapTests {
         #expect(abs(starts[0].y - 0.75) < 1e-12)
     }
 
+    // MARK: - 越靠近越明确（#68）
+
+    /// 到点后按离出发点的直线距离分四档；没有定位时按最远一档，不假装知道。
+    @Test func proximityStageFollowsDistanceToTheOrigin() {
+        #expect(HiddenMapProximity.stage(distanceMeters: nil) == .far)
+        #expect(HiddenMapProximity.stage(distanceMeters: 3_000) == .far)
+        #expect(HiddenMapProximity.stage(distanceMeters: 1_000) == .far)
+        #expect(HiddenMapProximity.stage(distanceMeters: 999) == .approaching)
+        #expect(HiddenMapProximity.stage(distanceMeters: 400) == .approaching)
+        #expect(HiddenMapProximity.stage(distanceMeters: 399) == .near)
+        #expect(HiddenMapProximity.stage(distanceMeters: 150) == .near)
+        #expect(HiddenMapProximity.stage(distanceMeters: 149) == .close)
+        #expect(HiddenMapProximity.stage(distanceMeters: 0) == .close)
+    }
+
+    /// 刻度环逐档变密：12 → 24 → 36 → 72 格。
+    @Test func tickRingGetsDenserAsYouGetCloser() {
+        #expect(HiddenMapProximity.tickCount(for: .far) == 12)
+        #expect(HiddenMapProximity.tickCount(for: .approaching) == 24)
+        #expect(HiddenMapProximity.tickCount(for: .near) == 36)
+        #expect(HiddenMapProximity.tickCount(for: .close) == 72)
+    }
+
+    /// 最远一档就是 1.2 的箭头，原样不动；之后箭尖夹角逐档变小（更锐）。
+    @Test func arrowSharpensStageByStage() {
+        #expect(HiddenMapProximity.outline(for: .far) == HiddenMapConvergence.outline)
+
+        /// 箭尖到左右两翼的夹角（度），按轮廓几何直接算。
+        func tipAngle(_ outline: [HiddenMapConvergence.Point]) -> Double {
+            let tip = outline[0], left = outline[1], right = outline[6]
+            let a = atan2(left.x - tip.x, left.y - tip.y)
+            let b = atan2(right.x - tip.x, right.y - tip.y)
+            return abs(a - b) * 180 / .pi
+        }
+        // 1.2 的箭头：半宽 0.34、高 0.32，夹角约 93.5°。
+        #expect(abs(tipAngle(HiddenMapProximity.outline(for: .far)) - 93.5) < 0.1)
+        let angles = HiddenMapProximity.Stage.allCases.map { tipAngle(HiddenMapProximity.outline(for: $0)) }
+        #expect(zip(angles, angles.dropFirst()).allSatisfy { $0 > $1 })
+        // 最近一档仍比箭杆宽，箭头不会退化成一根杆。
+        let closest = HiddenMapProximity.outline(for: .close)
+        #expect(closest[1].x < closest[2].x)
+        #expect(closest[6].x > closest[5].x)
+    }
+
+    /// 每一档仍是 40 个点、点 0 在箭尖、全部落在画布内，聚拢动画照旧可用。
+    @Test func everyStageStillConvergesFortyPointsFromTheTip() {
+        for stage in HiddenMapProximity.Stage.allCases {
+            let targets = HiddenMapConvergence.targets(for: stage)
+            #expect(targets.count == 40)
+            #expect(targets.first == HiddenMapConvergence.Point(x: 0.5, y: HiddenMapConvergence.tipY))
+            #expect(targets.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+        }
+        #expect(HiddenMapConvergence.targets(for: .far) == HiddenMapConvergence.targets)
+    }
+
     // MARK: - 通知调度
 
     @Test @MainActor func enteringSchedulesOnceWhenAuthorized() async {

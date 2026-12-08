@@ -186,17 +186,17 @@ enum RouteRefreshFailure: Equatable, Sendable {
     /// 当前不能换路线（没在导航、定时往返、正在换或已到达）。
     case unavailable
     case locationUnavailable
-    /// 5 次都没拿到可用的新路线（重复或起点离当前位置超过 200 米）。
+    /// 5 次都没拿到可用的新路线（重复或起点离当前位置超过 200 米），或 Apple 地图答这里没路。
     case noUsableRoute
-    /// 路线服务本身出错。
+    /// 网络或地图服务本身出错。
     case serviceFailed
 
     var message: String {
         switch self {
         case .unavailable: "现在不能换路线"
         case .locationUnavailable: "还没定位到你，稍后再试"
-        case .noUsableRoute: "附近暂时没有合适的新路线"
-        case .serviceFailed: "换路线失败，请稍后再试"
+        case .noUsableRoute: "没有别的路线了"
+        case .serviceFailed: "地图服务没有响应，稍后再试"
         }
     }
 }
@@ -324,6 +324,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored private var promptLevel = 0
     @ObservationIgnored private var lastLocation: Coordinate?
     @ObservationIgnored private var travelledDistanceMeters: Double = 0
+    /// 实际走过的轨迹点（定位原样收，写历史前再按间距抽样）；隐藏地图期间也继续收。
+    @ObservationIgnored private(set) var travelledCoordinates: [Coordinate] = []
     @ObservationIgnored private var hasBeenFarFromStart = false
     /// 出发点与是否绕圈：重算会换掉 origin/route，绕圈规则仍按最初的起点和整圈长度算。
     @ObservationIgnored private var tripStart: Coordinate?
@@ -365,6 +367,13 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     var isMoving: Bool { state == .navigating || state == .guidingBack || state == .rerouting }
     /// 当前定位（最近一次有效定位）；隐藏地图的指针用它算方位。
     var currentLocation: Coordinate? { lastLocation }
+    /// 已走到的路线点下标；总览只框还没走过的那一段。
+    var passedShapeIndex: Int { progressShapeIndex }
+    /// 下一步之后的那一步指令；转向卡下段的「然后」图标用它。
+    var upcomingInstruction: String? {
+        guard state == .navigating, steps.indices.contains(nextStepIndex + 1) else { return nil }
+        return steps[nextStepIndex + 1].instruction
+    }
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
@@ -399,6 +408,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         promptLevel = 0
         lastLocation = currentLocation
         travelledDistanceMeters = 0
+        travelledCoordinates = []
         hasBeenFarFromStart = false
         tripStart = context.origin
         loopDistance = context.isLoop && !context.isTimedTrip ? context.route.distanceMeters : nil
@@ -443,6 +453,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         hasRemindedReturn = false
         lastLocation = nil
         travelledDistanceMeters = 0
+        travelledCoordinates = []
         hasBeenFarFromStart = false
         tripStart = nil
         loopDistance = nil
@@ -505,8 +516,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             )
         }
 
-        // 实际走过的距离：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
+        // 实际走过的距离与轨迹：逐次定位累加（定位已按精度 ≤50 米、5 米间隔过滤）。
         if let lastLocation { travelledDistanceMeters += location.distance(to: lastLocation) }
+        travelledCoordinates.append(location)
         lastLocation = location
 
         // 隐藏地图：只继续计时与定位，不做路线匹配、不播转向、不判到达。
@@ -765,7 +777,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 ))
             } catch {
                 guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
-                return finishRefresh(.failed(.serviceFailed))
+                return finishRefresh(.failed(RoutePlanner.isServiceFailure(error) ? .serviceFailed : .noUsableRoute))
             }
             guard refreshIsCurrent(generation) else { return abandonRefresh(generation) }
 

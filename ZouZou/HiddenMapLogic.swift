@@ -135,8 +135,12 @@ enum HiddenMapConvergence {
         Point(x: 0.84, y: 0.40),   // 右翼
     ]
 
-    /// 40 个目标点：沿轮廓周长均分，点 0 落在箭尖。
-    static var targets: [Point] {
+    /// 40 个目标点：沿轮廓周长均分，点 0 落在箭尖。等于最远一档的轮廓。
+    static var targets: [Point] { targets(for: .far) }
+
+    /// 某一档箭头轮廓上的 40 个目标点：沿周长均分，点 0 落在箭尖。
+    static func targets(for stage: HiddenMapProximity.Stage) -> [Point] {
+        let outline = HiddenMapProximity.outline(for: stage)
         let count = HiddenMapScene.pointCount
         let edges = (0..<outline.count).map { index -> (start: Point, end: Point, length: Double) in
             let start = outline[index]
@@ -208,5 +212,64 @@ enum HiddenMapGeometry {
     /// 方位角与朝向都按顺时针度数，结果规整到 0°…360°。
     static func pointerRotation(bearing: Double, heading: Double) -> Double {
         (bearing - heading).truncatingRemainder(dividingBy: 360)
+    }
+}
+
+/// 到点后「越靠近出发点越明确」的分档：只看离出发点的直线距离，不依赖时间或路线。
+/// 纯函数，供画面（正常 / 减少动态）共用；不产生数字、不引入绿色。
+enum HiddenMapProximity {
+    /// 由远到近。
+    enum Stage: Int, CaseIterable, Equatable, Sendable {
+        case far
+        case approaching
+        case near
+        case close
+    }
+
+    /// 刻度环的格数：越近越密。
+    static func tickCount(for stage: Stage) -> Int {
+        switch stage {
+        case .far: 12
+        case .approaching: 24
+        case .near: 36
+        case .close: 72
+        }
+    }
+
+    /// 箭头两翼的横向保留比例：1 是 1.2 原样，越小两翼越收、箭尖越锐。
+    /// 最近一档 0.5 时两翼半宽 0.17，仍比箭杆半宽 0.13 宽。
+    static func wingScale(for stage: Stage) -> Double {
+        switch stage {
+        case .far: 1
+        case .approaching: 0.85
+        case .near: 0.68
+        case .close: 0.5
+        }
+    }
+
+    /// 某一档的箭头轮廓：箭尖、箭杆不动，只把两翼朝中线收。
+    static func outline(for stage: Stage) -> [HiddenMapConvergence.Point] {
+        let scale = wingScale(for: stage)
+        let base = HiddenMapConvergence.outline
+        guard scale != 1 else { return base }
+        return base.enumerated().map { index, point in
+            // 1 = 左翼，6 = 右翼。
+            guard index == 1 || index == 6 else { return point }
+            return HiddenMapConvergence.Point(x: 0.5 + (point.x - 0.5) * scale, y: point.y)
+        }
+    }
+
+    /// 小于 1 公里开始收紧；400 米内明显变清；150 米内最清楚。
+    static let approachingDistance: Double = 1_000
+    static let nearDistance: Double = 400
+    static let closeDistance: Double = 150
+
+    /// 距离未知（还没定位到出发点）时按最远一档；距离非正、非数也按最远一档。
+    static func stage(distanceMeters: Double?) -> Stage {
+        guard let distance = distanceMeters, distance.isFinite, distance >= 0 else { return .far }
+        if distance < closeDistance { return .close }
+        if distance < nearDistance { return .near }
+        if distance < approachingDistance { return .approaching }
+        return .far
     }
 }

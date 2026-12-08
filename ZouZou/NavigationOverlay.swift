@@ -1,65 +1,104 @@
 import SwiftUI
 
-/// 导航浮层顶部的转向卡：tint 底 onTint 字，左边转向符号，右边距离和指令；下面一条 6pt 进度条。
+/// 导航浮层顶部的转向卡（Apple 地图式两段）：上段黑底白字，大号距离加转向动作；
+/// 下段更暗一条，放路名与「然后」的下一个动作图标。右侧浮着定位、音量两颗同款按钮。
 struct NavigationCard: View {
     let navigation: NavigationController
+    /// 定位按钮的图标与旁白按它变。
+    let cameraMode: NavigationCameraMachine.Mode
+    let onLocate: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 14) {
-                Group {
-                    if navigation.state == .rerouting {
-                        ProgressView()
-                            .tint(Color.onAccent)
-                            .controlSize(.large)
-                            .accessibilityLabel("正在重算路线")
-                    } else {
-                        Image(systemName: turnSymbol)
-                            .font(.system(size: 40, weight: .semibold))
-                            .contentTransition(.symbolEffect(.replace))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .frame(width: 48, height: 48)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if let distance = displayedDistance {
-                        Text(Formatting.distance(distance))
-                            .font(.system(size: 30, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText(value: distance))
-                    }
-                    Text(instruction)
-                        .font(.system(size: 18, weight: .medium))
-                        .opacity(0.92)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .foregroundStyle(Color.onAccent)
-            .background(Color.accentColor, in: .rect(cornerRadius: 24))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(accessibilityText)
-
-            NavigationProgressBar(progress: progress)
+        VStack(spacing: 0) {
+            primaryRow
+            if showsSecondaryRow { secondaryRow }
         }
+        .foregroundStyle(.white)
+        .background(Self.primaryBackground)
+        .clipShape(shape)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
         .overlay(alignment: .bottomTrailing) {
-            // R4 音量按钮：转弯条下方，右边缘与转弯条对齐（外边距 12）。
-            VoiceVolumeControl(announcer: navigation.announcer)
-                .offset(y: VoiceVolumeControl.size + VoiceVolumeControl.gapBelowCard)
+            // 两颗按钮浮在转向卡下方 12，右边缘与转向卡对齐：上定位、下音量。
+            VStack(spacing: NavigationRoundButton.spacing) {
+                NavigationLocateButton(mode: cameraMode, action: onLocate)
+                VoiceVolumeControl(announcer: navigation.announcer)
+            }
+            .alignmentGuide(.bottom) { $0[.top] - NavigationRoundButton.spacing }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .animation(motion, value: navigation.distanceToNextStep)
         .animation(motion, value: navigation.distanceFromRoute)
         .animation(motion, value: navigation.currentInstruction)
-        .animation(motion, value: progress)
+    }
+
+    /// 上段近黑、下段纯黑：两段在浅色与深色下都是同一套黑卡。
+    static let primaryBackground = Color(white: 0.12)
+    static let secondaryBackground = Color.black
+
+    private var primaryRow: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Group {
+                if navigation.state == .rerouting {
+                    ProgressView()
+                        .tint(.white)
+                        .controlSize(.large)
+                        .accessibilityLabel("正在重算路线")
+                } else {
+                    Image(systemName: turnSymbol)
+                        .font(.system(size: 40, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: 48, height: 48)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if let distance = displayedDistance {
+                    Text(Formatting.distance(distance))
+                        .font(.system(size: 30, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: distance))
+                }
+                Text(turnText.action)
+                    .font(.system(size: 18, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+    }
+
+    private var secondaryRow: some View {
+        HStack(spacing: 8) {
+            if let road = turnText.road {
+                Text(road)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let upcomingSymbol {
+                HStack(spacing: 4) {
+                    Text("然后")
+                        .font(.subheadline)
+                    Image(systemName: upcomingSymbol)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .opacity(0.85)
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .background(Self.secondaryBackground)
     }
 
     private var displayedDistance: Double? {
@@ -78,48 +117,61 @@ struct NavigationCard: View {
         }
     }
 
-    private var accessibilityText: String {
-        [displayedDistance.map(Formatting.distance), instruction].compactMap { $0 }.joined(separator: "，")
+    private var turnText: NavigationTurnText { NavigationTurnText(instruction: instruction) }
+
+    /// 正常导航时才给下一个动作；引导返回、重算时下段只留路名。
+    private var upcomingSymbol: String? {
+        navigation.upcomingInstruction.map(NavigationTurnText.symbol(for:))
     }
 
-    /// 左右转用 arrow.turn.up.right / left，其余直行 arrow.turn.up。
+    private var showsSecondaryRow: Bool { turnText.road != nil || upcomingSymbol != nil }
+
+    private var accessibilityText: String {
+        [
+            displayedDistance.map(Formatting.distance),
+            turnText.action,
+            turnText.road,
+            navigation.upcomingInstruction.map { "然后\($0)" }
+        ].compactMap { $0 }.joined(separator: "，")
+    }
+
     private var turnSymbol: String {
         if navigation.state == .guidingBack { return "arrow.uturn.backward" }
-        let text = instruction
-        if text.contains("右") { return "arrow.turn.up.right" }
-        if text.contains("左") { return "arrow.turn.up.left" }
-        return "arrow.turn.up"
-    }
-
-    /// 已走比例 =（路线距离 − 剩余距离）÷ 路线距离。
-    private var progress: Double {
-        Self.progress(total: navigation.route?.distanceMeters, remaining: navigation.distanceRemaining)
-    }
-
-    static func progress(total: Double?, remaining: Double) -> Double {
-        guard let total, total > 0 else { return 0 }
-        return min(1, max(0, (total - remaining) / total))
+        return NavigationTurnText.symbol(for: instruction)
     }
 }
 
-struct NavigationProgressBar: View {
-    let progress: Double
-    @Environment(\.colorScheme) private var colorScheme
+/// 导航右侧两颗按钮共用的外框：44 见方、圆形、毛玻璃。
+enum NavigationRoundButton {
+    static let size: CGFloat = 44
+    /// 两颗按钮之间、按钮与转向卡之间都是 12。
+    static let spacing: CGFloat = 12
+}
+
+extension View {
+    func navigationRoundButton() -> some View {
+        frame(width: NavigationRoundButton.size, height: NavigationRoundButton.size)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .contentShape(.circle)
+    }
+}
+
+/// 定位按钮：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
+struct NavigationLocateButton: View {
+    let mode: NavigationCameraMachine.Mode
+    let action: () -> Void
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.accentColor)
-                    .frame(width: proxy.size.width * progress)
-            }
+        Button(action: action) {
+            Image(systemName: mode.locateSymbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.primary)
+                .contentTransition(.symbolEffect(.replace))
+                .navigationRoundButton()
         }
-        .frame(height: 6)
-        .accessibilityElement()
-        .accessibilityLabel("进度")
-        .accessibilityValue("已完成 \(Int((progress * 100).rounded()))%")
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.locateLabel)
+        .accessibilityValue(mode == .following ? "跟随中" : mode == .overview ? "总览中" : "已拖开地图")
     }
 }
 
@@ -128,12 +180,12 @@ struct NavigationControls: View {
     let navigation: NavigationController
     /// 长按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
     let finish: () -> Void
-    @Binding var isFollowingUser: Bool
-    @Binding var recenterRequest: Int
     /// 显示地图 / 隐藏地图：外层用它决定是否盖住地图、隐藏转向卡。
     @Binding var mapMode: NavigationPanelMode
-    /// 屏幕底部安全区：面板与 Home 指示条之间留 12。
+    /// 屏幕底部安全区：面板与 Home 指示条之间留 4。
     var bottomInset: CGFloat = 0
+
+    static let gapAboveSafeArea: CGFloat = 4
 
     @State private var panel: NavigationPanelState = .collapsed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -153,27 +205,10 @@ struct NavigationControls: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            if !isFollowingUser {
-                Button {
-                    isFollowingUser = true
-                    recenterRequest += 1
-                } label: {
-                    Image(systemName: "location.fill")
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("回到当前位置")
-                .transition(.scale.combined(with: .opacity))
-            }
-
-            panelView
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, bottomInset + 12)
-        .animation(motion, value: isFollowingUser)
-        .animation(motion, value: panel)
+        panelView
+            .padding(.horizontal, 16)
+            .padding(.bottom, bottomInset + Self.gapAboveSafeArea)
+            .animation(motion, value: panel)
     }
 
     private var panelView: some View {
@@ -331,10 +366,10 @@ enum NavigationPanelMode: String, CaseIterable, Identifiable {
     var title: String { rawValue }
 }
 
-/// 「结束」：长按 2.5 秒才生效（单击无效），按住时从左到右填黑 28%。
-/// 2.5 秒到给一次成功触感并结束；单击浮一句「长按 2.5 秒结束」1.4 秒。
+/// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填黑 28%。
+/// 1 秒到给一次成功触感并结束；单击浮一句「长按 1 秒结束」1.4 秒。
 struct HoldToEndButton: View {
-    /// 按住多久才结束（范三球定为 2.5 秒）。
+    /// 按住多久才结束（范三球 12-07 改回 1 秒）。
     static let holdSeconds: Double = HoldToEndMachine.holdSeconds
     let action: () -> Void
     @State private var machine = HoldToEndMachine()
@@ -355,7 +390,7 @@ struct HoldToEndButton: View {
         VStack(spacing: 1) {
             Text("结束")
                 .font(.headline)
-            Text("长按 2.5 秒")
+            Text("长按 1 秒")
                 .font(.caption2)
                 .opacity(0.85)
         }
@@ -376,7 +411,7 @@ struct HoldToEndButton: View {
         .contentShape(.capsule)
         .overlay(alignment: .top) {
             if showsHint {
-                Text("长按 2.5 秒结束")
+                Text("长按 1 秒结束")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -398,7 +433,7 @@ struct HoldToEndButton: View {
         }
         .sensoryFeedback(.success, trigger: hapticCount)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("结束，长按 2.5 秒")
+        .accessibilityLabel("结束，长按 1 秒")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { fire() }
         .accessibilityAction(named: "结束") { fire() }

@@ -134,13 +134,13 @@ struct NavigationPanelTests {
         #expect(machine.isPressing)
     }
 
-    @Test func completionOnlyHappensAtTwoPointFiveSeconds() {
+    @Test func completionOnlyHappensAtOneSecond() {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(2.49)) == .ignored)
+        #expect(machine.update(at: start.addingTimeInterval(0.99)) == .ignored)
         #expect(machine.isPressing)
-        #expect(machine.update(at: start.addingTimeInterval(2.5)) == .completed)
+        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
         #expect(machine.isCompleted)
     }
 
@@ -148,8 +148,8 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(2.5)) == .completed)
-        #expect(machine.release(at: start.addingTimeInterval(2.6)) == .ignored)
+        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
+        #expect(machine.release(at: start.addingTimeInterval(1.1)) == .ignored)
         #expect(machine.isCompleted)
     }
 
@@ -174,7 +174,7 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        #expect(machine.release(at: start.addingTimeInterval(2.5)) == .completed)
+        #expect(machine.release(at: start.addingTimeInterval(1)) == .completed)
         #expect(machine.isCompleted)
     }
 
@@ -189,9 +189,143 @@ struct NavigationPanelTests {
         var machine = HoldToEndMachine()
         let start = time(10, 0)
         _ = machine.press(at: start)
-        _ = machine.update(at: start.addingTimeInterval(2.5))
+        _ = machine.update(at: start.addingTimeInterval(1))
         machine.reset()
         #expect(machine.phase == .idle)
         #expect(machine.press(at: start.addingTimeInterval(3)) == .began)
+    }
+
+    // MARK: - 定位按钮：跟随 / 总览
+
+    @Test func locateButtonTogglesBetweenFollowAndOverview() {
+        var camera = NavigationCameraMachine()
+        #expect(camera.mode == .following)
+        camera.tapLocate()
+        #expect(camera.mode == .overview)
+        camera.tapLocate()
+        #expect(camera.mode == .following)
+    }
+
+    @Test func draggingLeavesFollowAndReturnsAfterEightIdleSeconds() {
+        var camera = NavigationCameraMachine()
+        let start = time(10, 0)
+        camera.beginGesture()
+        #expect(camera.mode == .manual)
+        camera.endGesture(at: start)
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(7.9))
+        #expect(camera.mode == .manual)
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(8))
+        #expect(camera.mode == .following)
+    }
+
+    @Test func touchingAgainRestartsTheEightSecondWait() {
+        var camera = NavigationCameraMachine()
+        let start = time(10, 0)
+        camera.beginGesture()
+        camera.endGesture(at: start)
+        camera.beginGesture()
+        // 手指还在地图上：到点也不回跟随。
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(9))
+        #expect(camera.mode == .manual)
+        camera.endGesture(at: start.addingTimeInterval(10))
+        // 从第二次松手重新数：17 秒（距第二次松手 7 秒）仍是手动。
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(17))
+        #expect(camera.mode == .manual)
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(18))
+        #expect(camera.mode == .following)
+    }
+
+    @Test func idleCheckDoesNothingOutsideManualMode() {
+        var camera = NavigationCameraMachine()
+        let start = time(10, 0)
+        camera.returnToFollowIfIdle(at: start)
+        #expect(camera.mode == .following)
+        camera.tapLocate()
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(60))
+        #expect(camera.mode == .overview)
+    }
+
+    @Test func draggingTheOverviewAlsoReturnsToFollowLater() {
+        var camera = NavigationCameraMachine()
+        let start = time(10, 0)
+        camera.tapLocate()
+        camera.beginGesture()
+        camera.endGesture(at: start)
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(8))
+        #expect(camera.mode == .following)
+    }
+
+    @Test func locateButtonAfterDraggingFollowsRightAway() {
+        var camera = NavigationCameraMachine()
+        camera.beginGesture()
+        camera.endGesture(at: time(10, 0))
+        camera.tapLocate()
+        #expect(camera.mode == .following)
+    }
+
+    @Test func followAndOverviewShowDifferentIcons() {
+        #expect(NavigationCameraMachine.Mode.following.locateSymbol
+                != NavigationCameraMachine.Mode.overview.locateSymbol)
+        #expect(NavigationCameraMachine.Mode.following.locateLabel == "全路段总览")
+        #expect(NavigationCameraMachine.Mode.overview.locateLabel == "回到跟随")
+        #expect(NavigationCameraMachine.Mode.manual.locateLabel == "回到跟随")
+    }
+
+    // MARK: - 总览取景
+
+    private func point(_ latitude: Double, _ longitude: Double) -> Coordinate {
+        Coordinate(latitude: latitude, longitude: longitude)
+    }
+
+    @Test func overviewFramesOnlyTheRouteStillAhead() {
+        let route = [point(31.0, 121.0), point(31.2, 121.4), point(31.1, 121.2), point(31.3, 121.1)]
+        let box = NavigationOverview.remainingBox(route: route, passedShapeIndex: 2, current: point(31.15, 121.25))
+        // 已走过的 31.0 / 121.0 与 31.2 / 121.4 不再计入；当前位置计入。
+        #expect(box == NavigationOverview.Box(minLatitude: 31.1, maxLatitude: 31.3,
+                                              minLongitude: 121.1, maxLongitude: 121.25))
+    }
+
+    @Test func overviewWithoutPositionStartsFromTheRouteStart() {
+        let route = [point(31.0, 121.0), point(31.2, 121.4)]
+        #expect(NavigationOverview.remainingBox(route: route, passedShapeIndex: 0, current: nil)
+                == NavigationOverview.Box(minLatitude: 31.0, maxLatitude: 31.2,
+                                          minLongitude: 121.0, maxLongitude: 121.4))
+        // 进度越界时按最后一点算，不崩溃。
+        #expect(NavigationOverview.remainingBox(route: route, passedShapeIndex: 9, current: nil)
+                == NavigationOverview.Box(minLatitude: 31.2, maxLatitude: 31.2,
+                                          minLongitude: 121.4, maxLongitude: 121.4))
+        #expect(NavigationOverview.remainingBox(route: [], passedShapeIndex: 0, current: nil) == nil)
+    }
+
+    // MARK: - 转向卡两段
+
+    @Test func roadNameMovesToTheLowerSection() {
+        #expect(NavigationTurnText(instruction: "右转进入福州路")
+                == NavigationTurnText(action: "右转", road: "福州路"))
+        #expect(NavigationTurnText(instruction: "左转，进入南京东路。")
+                == NavigationTurnText(action: "左转", road: "南京东路"))
+        #expect(NavigationTurnText(instruction: "右转，左转转入黄河路")
+                == NavigationTurnText(action: "右转，左转", road: "黄河路"))
+    }
+
+    @Test func instructionWithoutRoadStaysWholeOnTop() {
+        #expect(NavigationTurnText(instruction: "已到达目的地")
+                == NavigationTurnText(action: "已到达目的地", road: nil))
+        #expect(NavigationTurnText(instruction: "开始散步导航，沿路线前进")
+                == NavigationTurnText(action: "开始散步导航，沿路线前进", road: nil))
+        // 「进入」后面没有路名时不拆。
+        #expect(NavigationTurnText(instruction: "右转进入")
+                == NavigationTurnText(action: "右转进入", road: nil))
+    }
+
+    @Test func turnSymbolFollowsTheDirection() {
+        #expect(NavigationTurnText.symbol(for: "右转进入福州路") == "arrow.turn.up.right")
+        #expect(NavigationTurnText.symbol(for: "左转") == "arrow.turn.up.left")
+        #expect(NavigationTurnText.symbol(for: "沿路线继续") == "arrow.turn.up")
+    }
+
+    @Test func overviewPaddingClearsTheCardAndThePanel() {
+        let padding = NavigationOverview.padding(obscuredTop: 180, obscuredBottom: 140)
+        #expect(padding == NavigationOverview.Padding(top: 210, leading: 32, bottom: 170, trailing: 32))
     }
 }

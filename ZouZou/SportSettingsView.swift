@@ -5,8 +5,11 @@ struct SportSettingsView: View {
     let model: PlannerModel
     let isWideLayout: Bool
     let close: () -> Void
-    let confirm: () -> Void
+    /// 参数是「开始」按钮中心（全局坐标），过场的波纹从这里扩开。
+    let confirm: (CGPoint?) -> Void
     var onDurationEditingChange: (Bool) -> Void = { _ in }
+    /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
+    var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isDurationFocused: Bool
@@ -16,15 +19,10 @@ struct SportSettingsView: View {
     @State private var liveMinutes: Int?
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
+    @State private var confirmCenter: CGPoint?
 
     private enum ScrollTarget: Hashable { case duration }
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
-    /// 辅助功能字号起，胶囊内改图标在上、文字在下。
-    private var stackedCapsule: Bool { typeSize >= .accessibility1 }
-    /// 辅助功能字号起改为圆角矩形；普通字号保持胶囊。
-    private var sportShape: AnyShape {
-        stackedCapsule ? AnyShape(RoundedRectangle(cornerRadius: 20)) : AnyShape(Capsule())
-    }
 
     private var displayedMinutes: Int {
         isEditingDuration ? model.rememberedDuration : (liveMinutes ?? model.rememberedDuration)
@@ -128,9 +126,13 @@ struct SportSettingsView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                Color.clear.frame(width: 44, height: 44)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                if let headerAccessory {
+                    headerAccessory
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
             }
             Text(model.settingsSubtitle)
                 .font(.subheadline)
@@ -155,6 +157,10 @@ struct SportSettingsView: View {
         .buttonStyle(.plain)
         .disabled(!model.canConfirmSettings)
         .opacity(model.canConfirmSettings ? 1 : 0.35)
+        .onGeometryChange(for: CGPoint.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        } action: { confirmCenter = $0 }
         .padding(.horizontal, horizontalInset)
         .padding(.top, 16)
         .padding(.bottom, 8)
@@ -170,71 +176,21 @@ struct SportSettingsView: View {
         // Commit the typed duration before confirming; ignore a double tap from the previous panel.
         finishDurationEditing()
         guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
-        confirm()
+        confirm(confirmCenter)
     }
 
-    @ViewBuilder
+    /// 散步 / 跑步 / 骑行：系统分段控制器，等宽一行。最大字号下不另做回退形态，接受截断（1.3 有意收窄）。
     private var sports: some View {
-        // 三档始终保持一行、等宽；窄屏也不再退回竖排。
-        HStack(spacing: 8) {
-            ForEach(Activity.allCases) { sportCapsule($0) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("运动方式")
-    }
-
-    /// 散步 / 跑步 / 骑行：等宽三档一行，选中为主色底；普通字号是胶囊，辅助功能字号是圆角矩形。
-    private func sportCapsule(_ activity: Activity) -> some View {
-        let selected = model.activity == activity
-        return Button {
-            finishDurationEditing()
-            model.chooseActivity(activity)
-        } label: {
-            Group {
-                if stackedCapsule {
-                    VStack(spacing: 4) {
-                        glyph(activity)
-                        title(activity)
-                    }
-                } else {
-                    HStack(spacing: 6) {
-                        glyph(activity)
-                        title(activity)
-                    }
-                }
+        Picker("运动方式", selection: Binding(
+            get: { model.activity },
+            set: { activity in
+                finishDurationEditing()
+                model.chooseActivity(activity)
             }
-            // 图标与文字共用同一套字体；辅助功能字号也按此比例放大。
-            .font(.subheadline.weight(selected ? .semibold : .regular))
-            .multilineTextAlignment(.center)
-            .padding(.vertical, stackedCapsule ? 12 : 0)
-            .padding(.horizontal, stackedCapsule ? 8 : 0)
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-            .foregroundStyle(selected ? Self.selectedPillForeground : Color(.label))
-            .background(selected ? Color.accentColor : Color(.tertiarySystemFill), in: sportShape)
-            .contentShape(sportShape)
+        )) {
+            ForEach(Activity.allCases) { Text($0.title).tag($0) }
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(activity.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// 选中胶囊上的文字与图标：浅色白，深色黑（浅绿底 #5BC08E）。
-    private static let selectedPillForeground = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? .black : .white
-    })
-
-    private func glyph(_ activity: Activity) -> some View {
-        Image(systemName: activity.symbol)
-            .imageScale(.medium)
-            .accessibilityHidden(true)
-    }
-
-    private func title(_ activity: Activity) -> some View {
-        Text(activity.title)
-            .lineLimit(1)
-            // 辅助功能字号不缩小，只在行内布局里允许略微收缩。
-            .minimumScaleFactor(stackedCapsule ? 1 : 0.8)
+        .pickerStyle(.segmented)
     }
 
     private var durationControl: some View {
@@ -258,7 +214,7 @@ struct SportSettingsView: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            .frame(width: 176)
+            .frame(width: DurationDial.endLabelsWidth)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
         }
@@ -268,7 +224,6 @@ struct SportSettingsView: View {
 
     private var durationEntry: some View {
         let accessible = typeSize.isAccessibilitySize
-        let kilometers = model.pace.distance(for: TimeInterval(displayedMinutes * 60)) / 1_000
         return VStack(spacing: 4) {
             TextField("时长", text: Binding(
                 get: { isEditingDuration ? draft : String(displayedMinutes) },
@@ -315,26 +270,8 @@ struct SportSettingsView: View {
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
                 .padding(.bottom, -2)
-            if kilometers.isFinite && kilometers > 0 {
-                // Third line of the dial centre; kept small so it clears the arc and tick labels.
-                Text("约 \(kilometers, format: .number.precision(.fractionLength(1))) 公里")
-                    .font(accessible ? .footnote : .caption2)
-                    .foregroundStyle(Color(uiColor: .secondaryLabel))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .multilineTextAlignment(.center)
-                    // Stay inside the inner circle, clear of the tick labels.
-                    .frame(maxWidth: accessible ? nil : 54)
-                    // Inside the dial the text must fit between tick labels; accessibility sizes stack below instead.
-                    .dynamicTypeSize(accessible ? .large ... .accessibility5 : .xSmall ... .xLarge)
-                    .accessibilitySortPriority(1)
-                    .allowsHitTesting(false)
-            }
         }
         .frame(width: accessible ? nil : 120)
-        // Lift the centre text so the distance line clears the 「3 小时」 tick label row.
-        .offset(y: accessible ? 0 : -9)
         .id(ScrollTarget.duration)
     }
 
@@ -370,8 +307,11 @@ private struct DurationDial: View {
     let onPreview: (Int?) -> Void
     let onChange: (Int) -> Void
 
-    nonisolated private static let diameter: CGFloat = 212
-    nonisolated private static let radius: CGFloat = 84
+    nonisolated private static let diameter: CGFloat = 340
+    /// The 44pt handle stays inside the frame.
+    nonisolated private static let radius: CGFloat = diameter / 2 - 22
+    /// 「10 分钟」「4 小时」 sit under the two ends of the arc, as they did on the 212pt dial (176pt).
+    nonisolated static let endLabelsWidth: CGFloat = diameter * 176 / 212
     nonisolated private static let start = 210.0
     nonisolated private static let end = 510.0
     private static let coordinateSpace = "duration-dial-ring"
@@ -433,11 +373,11 @@ private struct DurationDial: View {
             for stop in DurationDialScale.stops {
                 let degrees = DurationDialScale.angle(for: Double(stop))
                 if stop.isMultiple(of: 10) {
-                    major.move(to: Self.point(at: degrees, radius: 65))
-                    major.addLine(to: Self.point(at: degrees, radius: 72))
+                    major.move(to: Self.point(at: degrees, radius: Self.radius - 19))
+                    major.addLine(to: Self.point(at: degrees, radius: Self.radius - 12))
                 } else {
-                    minor.move(to: Self.point(at: degrees, radius: 71))
-                    minor.addLine(to: Self.point(at: degrees, radius: 75))
+                    minor.move(to: Self.point(at: degrees, radius: Self.radius - 13))
+                    minor.addLine(to: Self.point(at: degrees, radius: Self.radius - 9))
                 }
             }
             context.stroke(major, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -448,7 +388,7 @@ private struct DurationDial: View {
                 let text = Text(label)
                     .font(.system(size: 9, weight: .semibold).monospacedDigit())
                     .foregroundStyle(color)
-                context.draw(text, at: Self.point(at: degrees, radius: 57))
+                context.draw(text, at: Self.point(at: degrees, radius: Self.radius - 27))
             }
         }
     }
