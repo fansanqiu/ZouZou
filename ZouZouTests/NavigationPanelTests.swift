@@ -329,3 +329,83 @@ struct NavigationPanelTests {
         #expect(padding == NavigationOverview.Padding(top: 210, leading: 32, bottom: 170, trailing: 32))
     }
 }
+
+/// 导航右侧三颗按钮的尺子：可见间距 20 是硬的，两档都不压缩；面板上沿没上屏时按带安全区的收起高兜底。
+struct NavigationButtonColumnLayoutTests {
+    /// 模拟器：402×874，底部安全区 34。
+    private let mapHeight: CGFloat = 874
+    private let bottomSafeArea: CGFloat = 34
+
+    private var collapsedTop: CGFloat { mapHeight - (NavigationPanelLayout.collapsedHeight + bottomSafeArea) }
+    private var expandedTop: CGFloat { mapHeight - (NavigationPanelLayout.expandedHeight + bottomSafeArea) }
+
+    /// 最下一颗按钮的下边缘。
+    private func buttonBottom(panelTop: CGFloat?, mapHeight: CGFloat = 874) -> CGFloat {
+        mapHeight - NavigationButtonColumnLayout.bottomInset(
+            panelTop: panelTop, mapHeight: mapHeight, bottomSafeArea: bottomSafeArea
+        )
+    }
+
+    @Test func columnIsThreeButtonsTwelveApart() {
+        #expect(NavigationButtonColumnLayout.size == CGFloat(44))
+        #expect(NavigationButtonColumnLayout.trailing == CGFloat(20))
+        #expect(NavigationButtonColumnLayout.gap == CGFloat(20))
+        #expect(NavigationButtonColumnLayout.spacing == CGFloat(12))
+        #expect(NavigationButtonColumnLayout.columnHeight == CGFloat(156))
+    }
+
+    @Test func collapsedGapIsTwenty() {
+        #expect(buttonBottom(panelTop: collapsedTop) == collapsedTop - 20)
+    }
+
+    @Test func expandedGapIsTwenty() {
+        #expect(buttonBottom(panelTop: expandedTop) == expandedTop - 20)
+    }
+
+    @Test func gapIsNeverCompressedWhileDragging() {
+        // 从展开档一路拖到收起档，每一帧都正好 20。
+        for top in stride(from: CGFloat(500), through: CGFloat(760), by: 2) {
+            #expect(buttonBottom(panelTop: top) == top - 20)
+        }
+    }
+
+    @Test func visibleHeightIsTheHeightOnScreen() {
+        // 交给系统的是内容高，屏幕上是它加底部安全区：140 → 174、250 → 284。
+        #expect(NavigationPanelLayout.visibleHeight(
+            NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
+        ) == CGFloat(174))
+        #expect(NavigationPanelLayout.visibleHeight(
+            NavigationPanelLayout.expandedHeight, bottomSafeArea: bottomSafeArea
+        ) == CGFloat(284))
+    }
+
+    @Test func unknownPanelTopUsesTheVisibleCollapsedHeightWithSafeArea() {
+        // 兜底按屏幕上的收起高（174），不是内容高（140），否则第一帧低 34 点、闪一下被面板盖住的按钮。
+        let visible = NavigationPanelLayout.visibleHeight(
+            NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
+        )
+        #expect(buttonBottom(panelTop: nil) == mapHeight - visible - NavigationButtonColumnLayout.gap)
+    }
+
+    @Test func tinyMapStillLeavesTheGap() {
+        // 小屏或宽版：地图只有 240 高，面板上沿就在 66，按钮不越过底边。
+        let top: CGFloat = 66
+        let bottom = buttonBottom(panelTop: top, mapHeight: 240)
+        #expect(bottom == top - 20)
+    }
+
+    @Test func zeroMapHeightFallsBackWithoutDividingByIt() {
+        let inset = NavigationButtonColumnLayout.bottomInset(
+            panelTop: nil, mapHeight: 0, bottomSafeArea: bottomSafeArea
+        )
+        let visible = NavigationPanelLayout.visibleHeight(
+            NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
+        )
+        #expect(inset == visible + NavigationButtonColumnLayout.gap)
+    }
+
+    @Test func panelTopTooLowKeepsTheButtonsOnScreen() {
+        // 面板上沿被量到地图底以下（切页第一帧）：不返回负数把按钮挤出屏幕。
+        #expect(buttonBottom(panelTop: 900) == mapHeight - NavigationButtonColumnLayout.gap)
+    }
+}

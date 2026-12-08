@@ -749,17 +749,20 @@ struct ContentView: View {
         return top - mapTopGlobal
     }
 
-    /// 竖列底边距地图底的距离：最下一颗离面板上沿 20，面板拉到最高时钉在指南针下方那条线上。
+    /// 竖列底边距地图底的距离：最下一颗离面板上沿永远 20，面板一动就跟着走。
     private var navigationButtonColumnBottom: CGFloat {
         NavigationButtonColumnLayout.bottomInset(
-            panelTop: navigationPanelTop, mapHeight: mapHeight, safeTop: topSafeInset
+            panelTop: navigationPanelTop, mapHeight: mapHeight, bottomSafeArea: bottomSafeInset
         )
     }
 
     /// 总览取景要让出的底部高度：面板顶边到屏幕底。
     private var navigationObscuredBottom: CGFloat {
         guard navigation.isActive else { return 0 }
-        guard let top = navigationPanelTop else { return NavigationPanelLayout.collapsedHeight }
+        let collapsedVisible = NavigationPanelLayout.visibleHeight(
+            NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeInset
+        )
+        guard let top = navigationPanelTop else { return collapsedVisible }
         return max(0, mapHeight - top)
     }
 
