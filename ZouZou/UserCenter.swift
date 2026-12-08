@@ -39,6 +39,8 @@ enum SecondaryPage {
     case about
     case search
     case history
+    /// 历史详情：从历史列表 push 进来，关闭后回到列表。
+    case historyDetail
 
     init(_ legal: LegalPage) {
         switch legal {
@@ -56,6 +58,7 @@ enum SecondaryPage {
         case .about: "关闭关于页"
         case .search: "关闭搜索"
         case .history: "关闭历史"
+        case .historyDetail: "关闭历史详情"
         }
     }
 }
