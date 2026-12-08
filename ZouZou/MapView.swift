@@ -32,6 +32,13 @@ struct PlannerMapViewport: Equatable {
         return CGPoint(x: safeBounds.midX, y: y)
     }
 
+    /// 归位的基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
+    func recenterAnchor(showsCenterPin: Bool, sheetHeight: CGFloat) -> CGPoint {
+        if showsCenterPin { return pickerAnchor }
+        let visible = visibleBounds(sheetHeight: sheetHeight)
+        return CGPoint(x: visible.midX, y: visible.midY)
+    }
+
     var controlMargins: UIEdgeInsets {
         UIEdgeInsets(top: safeArea.top + 8, left: max(8, safeArea.left),
                      bottom: safeArea.bottom + 8, right: max(8, safeArea.right))
@@ -47,6 +54,29 @@ struct PlannerMapViewport: Equatable {
         return UIEdgeInsets(top: safeArea.top + 30, left: max(32, safeArea.left),
                             bottom: max(safeArea.bottom, min(occlusion, maxOcclusion)) + 30,
                             right: max(32, safeArea.right))
+    }
+}
+
+/// 浮在地图上的「回到原位」：贴面板右上角外侧，不参与面板布局。
+enum RecenterOverlayLayout {
+    /// 44 见方，与 #65 的按钮一致。
+    static let buttonSize: CGFloat = 44
+    /// 与面板顶边的间隙。
+    static let gap: CGFloat = 12
+    /// 与面板内容列（横排 16 加的 44 头像）右对齐；宽屏下就是地图右缘。
+    static let trailing: CGFloat = 16
+    /// 指南针的最小占位；MapKit 给的实际尺寸更窄，按 44 算不会压到它。
+    static let compassSize: CGFloat = 44
+
+    static var compassBottom: CGFloat { PlannerMapViewport.locationTop + compassSize }
+
+    /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 12；宽屏没有浮起的面板，改排在指南针下方。
+    /// 紧凑布局放不下（会压到指南针或顶出屏幕）时返回 nil，调用方隐藏按钮。
+    static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat? {
+        if wideLayout { return compassBottom + PlannerMapViewport.controlGap }
+        guard let panelTop else { return nil }
+        let top = panelTop - gap - buttonSize
+        return top >= safeTop + compassBottom + gap ? top : nil
     }
 }
 
@@ -743,7 +773,8 @@ struct RouteMapView: UIViewRepresentable {
             let width = size.width > 0 ? size.width : 44
             let height = size.height > 0 ? size.height : 44
             let visible = viewport.visibleBounds(sheetHeight: plannerOcclusion(input, viewport: viewport))
-            // The recenter button lives in the panel now; the compass takes the top slot.
+            // 右上角是浮层「回到原位」让出来的位置：指南针占安全区顶下的第一格，
+            // 浮层按钮要么在面板顶边上方（紧凑），要么在指南针下方（宽屏），两者不重叠。
             let y = safeBounds.minY + PlannerMapViewport.locationTop
             let x = map.effectiveUserInterfaceLayoutDirection == .rightToLeft
                 ? safeBounds.minX + PlannerMapViewport.locationTrailing + (PlannerMapViewport.locationSize - width) / 2
@@ -775,10 +806,9 @@ struct RouteMapView: UIViewRepresentable {
                       input.claimPlannerLocation(id, fix) else { return }
                 guard let viewport = self.plannerViewport else { return }
                 let sheetHeight = self.plannerOcclusion(input, viewport: viewport)
-                let visible = viewport.visibleBounds(sheetHeight: sheetHeight)
                 // Use the same validated native annotation snapshot, with no coordinate conversion.
                 // On the picker the blue dot lands on the pin tip, so the pin keeps pointing at where you are.
-                let anchor = input.showsCenterPin ? viewport.pickerAnchor : CGPoint(x: visible.midX, y: visible.midY)
+                let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin, sheetHeight: sheetHeight)
                 let outcome = viewport.hasRoomForLocationButton(sheetHeight: sheetHeight)
                     ? self.recenter(fix.coordinate, at: anchor, requestID: id, on: map, animated: !input.reduceMotion)
                     : .failed
@@ -801,10 +831,12 @@ struct RouteMapView: UIViewRepresentable {
             return fly(move, requestID: requestID, on: map, animated: animated)
         }
 
-        /// Back to the default scale about the pin; the place under the pin stays.
+        /// Back to the default scale about the recenter anchor; the place under it stays.
         private func resetScale(on map: LayoutMap) {
-            guard let input, input.showsCenterPin, !input.followsUser, let anchor = plannerViewport?.pickerAnchor,
-                  let shown = validCoordinate(at: anchor, on: map), let width = visibleWidthMeters(at: anchor, on: map),
+            guard let input, !input.followsUser, let viewport = plannerViewport else { return }
+            let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin,
+                                                 sheetHeight: plannerOcclusion(input, viewport: viewport))
+            guard let shown = validCoordinate(at: anchor, on: map), let width = visibleWidthMeters(at: anchor, on: map),
                   let move = PlannerMapCamera.scaleResetMove(center: map.camera.centerCoordinate, shown: shown,
                                                              visibleWidthMeters: width) else { return }
             _ = fly(move, requestID: nil, on: map, animated: !input.reduceMotion)
@@ -844,8 +876,10 @@ struct RouteMapView: UIViewRepresentable {
 
         /// Tells the page whether the blue dot is off the pin and the map off the default scale.
         private func reportRecenterNeed(on map: LayoutMap) {
-            guard let input, input.showsCenterPin, !input.followsUser, recenterStage == .idle,
-                  let anchor = plannerViewport?.pickerAnchor, let width = visibleWidthMeters(at: anchor, on: map) else { return }
+            guard let input, !input.followsUser, recenterStage == .idle, let viewport = plannerViewport else { return }
+            let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin,
+                                                 sheetHeight: plannerOcclusion(input, viewport: viewport))
+            guard let width = visibleWidthMeters(at: anchor, on: map) else { return }
             var positionOff = true
             if map.showsUserLocation, map.userLocation.location != nil, CLLocationCoordinate2DIsValid(map.userLocation.coordinate) {
                 let dot = map.convert(map.userLocation.coordinate, toPointTo: map)

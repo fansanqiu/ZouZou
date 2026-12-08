@@ -412,8 +412,7 @@ struct ContentView: View {
                 showMapConsent: requestMapConsent,
                 showPrivacy: showInfo,
                 showAccount: showUserCenter,
-                closeSearch: closeSearch,
-                recenterButton: showsRecenterButton ? plannerLocationButton : nil
+                closeSearch: closeSearch
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
@@ -639,6 +638,10 @@ struct ContentView: View {
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
             settingsNeedsLargeDetent = $0 > 0 && $0 < 700
         }
+        // 浮在地图上的「回到原位」：贴面板右上角外侧，显隐时不改变面板高度与内容位置。
+        .overlay(alignment: .topTrailing) {
+            recenterOverlay
+        }
         // ===== 1.3 收尾删除：过场 A/B 调试切换按钮（连同 StartTransitionDebug.swift）=====
         #if DEBUG
         .overlay(alignment: .bottomLeading) {
@@ -730,8 +733,33 @@ struct ContentView: View {
                        action: tapRecenter)
     }
 
+    /// 底部面板顶边在「map」坐标系里的位置：浮层按钮贴它上方 12。宽屏没有浮起的面板。
+    private var plannerPanelTop: CGFloat? {
+        guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
+        return mapHeight - plannerSheetOcclusion
+    }
+
+    /// 浮层上边缘距地图顶的距离；nil 表示放不下（会压到指南针），此时不显示。
+    private var recenterOverlayTop: CGFloat? {
+        RecenterOverlayLayout.topInset(panelTop: plannerPanelTop, safeTop: plannerViewport?.safeArea.top ?? 0,
+                                       wideLayout: isWideLayout)
+    }
+
+    /// 浮在地图上的「回到原位」：贴面板右上角外侧，出现或隐藏都不参与面板布局。
+    private var recenterOverlay: some View {
+        ZStack {
+            if showsRecenterButton, let top = recenterOverlayTop {
+                plannerLocationButton
+                    .padding(.top, top)
+                    .padding(.trailing, RecenterOverlayLayout.trailing)
+                    .transition(.opacity)
+            }
+        }
+        .animation(motion, value: showsRecenterButton)
+    }
+
     private var showsRecenterButton: Bool {
-        plannerLocationAvailable && scenePhase == .active
+        plannerLocationAvailable && scenePhase == .active && startTransition == nil
             && RecenterStep.next(positionOff: recenterNeed.positionOff, scaleOff: recenterNeed.scaleOff,
                                  tap: recenterTaps + 1) != .hidden
     }
@@ -1195,7 +1223,7 @@ enum RecenterButtonState: Equatable {
     case unavailable
 }
 
-/// 首页面板里头像下方的「回到原位」圆形按钮：点下就动镜头，不转圈、不禁用。
+/// 浮在地图上的「回到原位」圆形按钮：点下就动镜头，不转圈、不禁用。
 struct RecenterButton: View {
     let state: RecenterButtonState
     let reduceTransparency: Bool
