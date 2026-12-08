@@ -150,6 +150,8 @@ struct StartTransitionView: View {
         glow.addFilter(.blur(radius: 8))
         glow.stroke(path, with: .color(accent.opacity(0.7)), style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
         var fringe = context
+        // 色散边缘：红青两道各自糊开一点，路线本体才看得出彩边。
+        fringe.addFilter(.blur(radius: 1.6))
         fringe.blendMode = .plusLighter
         fringe.stroke(path.offsetBy(dx: -1.5, dy: 0), with: .color(fringeRed.opacity(0.45)), style: style)
         fringe.stroke(path.offsetBy(dx: 1.5, dy: 0), with: .color(fringeCyan.opacity(0.45)), style: style)
@@ -195,10 +197,16 @@ struct StartTransitionView: View {
         let melt = Self.easeInOut(t / StartTransition.meltSeconds)
         // 文字在融化过半时浮出，0.4 秒从虚到实。
         let words = Self.easeOut((t - 0.35) / 0.4)
+        // 路线跟着整屏一起融化，进导航前 0.35 秒从模糊里化开。
+        let routeFade = transition.enterAt.map { min(1, max(0, ($0 - t) / 0.35)) } ?? 1
+        let route = route
         return ZStack {
             Rectangle().fill(.regularMaterial)
             Canvas { context, size in
+                // 路线要用没加色块那层 60pt 模糊的副本，否则整条线会被糊没。
+                var routeContext = context
                 Self.drawBlobs(in: &context, size: size, time: t)
+                Self.drawMeltedRoute(in: &routeContext, size: size, route: route, opacity: melt * routeFade)
             }
             planningText
                 .blur(radius: 10 * (1 - words))
@@ -207,6 +215,26 @@ struct StartTransitionView: View {
         }
         .opacity(melt)
         .ignoresSafeArea()
+    }
+
+    /// B 里的路线：不描边、不画端点，只把整条路线糊成一道主色余影，与色块一起融化。
+    /// 算回来才出现（`route` 为空时不画），进导航前随 `opacity` 淡出。
+    nonisolated private static func drawMeltedRoute(in context: inout GraphicsContext, size: CGSize,
+                                                    route: [Coordinate], opacity: Double) {
+        guard route.count > 1, opacity > 0.01 else { return }
+        let box = CGRect(x: 40, y: size.height * 0.22, width: size.width - 80, height: size.height * 0.42)
+        let path = routePath(route, in: box)
+        let accent = Color(uiColor: Theme.accent)
+        var halo = context
+        halo.addFilter(.blur(radius: 18))
+        halo.opacity = opacity
+        halo.stroke(path, with: .color(accent.opacity(0.4)),
+                    style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
+        var core = context
+        core.addFilter(.blur(radius: 7))
+        core.opacity = opacity
+        core.stroke(path, with: .color(accent.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
     }
 
     /// 四团大而软的色块缓慢漂移：灰、起点蓝和一小团主色，都压得很淡，不做大面积彩色或绿色渐变。
