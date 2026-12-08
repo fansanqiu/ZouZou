@@ -68,7 +68,7 @@ struct ContentView: View {
     @State private var plannerLocation = PlannerLocationRequest()
     @State private var plannerLocationTask: Task<Void, Never>?
     @State private var plannerLocationError: PlannerLocationError?
-    /// 上一次回到当前位置失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
+    /// 上一次回到原位失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
     @State private var plannerLocationFailed = false
     /// 地图停稳时蓝点是否偏离大头针、比例尺是否偏离默认；还没报上来时按位置偏处理，按钮先露出来。
     @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
@@ -897,7 +897,7 @@ struct ContentView: View {
             // 用较旧的定位先移过去时请求还在等新定位校正；校正落地不再重复播报。
             let awaitingCorrection = plannerLocation.phase == .refreshing
             if awaitingCorrection || !plannerLocation.isCorrecting {
-                AccessibilityNotification.Announcement("已回到当前位置").post()
+                AccessibilityNotification.Announcement("已回到原位").post()
             }
             plannerLocationFailed = false
             if !awaitingCorrection { cancelPlannerLocation() }
@@ -1282,7 +1282,7 @@ struct RecenterButton: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("回到当前位置")
+        .accessibilityLabel("回到原位")
         .accessibilityHint("将地图移回你所在的位置")
     }
 }
