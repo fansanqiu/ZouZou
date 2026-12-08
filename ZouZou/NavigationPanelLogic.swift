@@ -281,10 +281,15 @@ struct NavigationTurnText: Equatable, Sendable {
         self.init(action: action, road: road)
     }
 
-    /// 左右转用 arrow.turn.up.right / left，其余直行 arrow.turn.up。
+    /// 左右转用 arrow.turn.up.right / left，其余直行 arrow.up。
+    /// 系统给的指令语言跟着设备走，中英文都要认；`arrow.turn.up` 不是 SF Symbol，画不出来。
     static func symbol(for instruction: String) -> String {
-        if instruction.contains("右") { return "arrow.turn.up.right" }
-        if instruction.contains("左") { return "arrow.turn.up.left" }
-        return "arrow.turn.up"
+        if instruction.contains("右") || instruction.localizedCaseInsensitiveContains("right") {
+            return "arrow.turn.up.right"
+        }
+        if instruction.contains("左") || instruction.localizedCaseInsensitiveContains("left") {
+            return "arrow.turn.up.left"
+        }
+        return "arrow.up"
     }
 }

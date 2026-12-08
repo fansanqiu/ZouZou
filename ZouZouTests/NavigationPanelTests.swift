@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import ZouZou
 
 /// #56 导航底部面板：三列读数、收起/展开、长按结束状态机。
@@ -321,7 +322,17 @@ struct NavigationPanelTests {
     @Test func turnSymbolFollowsTheDirection() {
         #expect(NavigationTurnText.symbol(for: "右转进入福州路") == "arrow.turn.up.right")
         #expect(NavigationTurnText.symbol(for: "左转") == "arrow.turn.up.left")
-        #expect(NavigationTurnText.symbol(for: "沿路线继续") == "arrow.turn.up")
+        #expect(NavigationTurnText.symbol(for: "沿路线继续") == "arrow.up")
+        #expect(NavigationTurnText.symbol(for: "Take a left onto Ninghai East Road")
+                == "arrow.turn.up.left")
+        #expect(NavigationTurnText.symbol(for: "Turn right onto Fuzhou Road")
+                == "arrow.turn.up.right")
+        #expect(NavigationTurnText.symbol(for: "Continue along the route") == "arrow.up")
+        // 每个分支返回的都必须是真能画出来的符号。
+        for instruction in ["右转进入福州路", "左转", "沿路线继续",
+                            "Take a left onto Ninghai East Road", "Turn right onto Fuzhou Road"] {
+            #expect(UIImage(systemName: NavigationTurnText.symbol(for: instruction)) != nil)
+        }
     }
 
     @Test func overviewPaddingClearsTheCardAndThePanel() {

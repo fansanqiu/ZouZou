@@ -6,6 +6,18 @@ import SwiftUI
 struct NavigationCard: View {
     let navigation: NavigationController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 三行字号都跟随系统放大，但各自有上限：走的时候最该看清的是「往哪拐、还有多远」，
+    /// 不能让下面「然后 …」那行涨到比主指令还大（AX5 原来就是这样）。
+    @ScaledMetric(relativeTo: .title) private var distanceSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .title2) private var actionSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .subheadline) private var secondarySize: CGFloat = 15
+    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 40
+
+    /// 上限按倍数钉住：主指令最多涨到 1.5 倍，下段再低两档以上。
+    private var scaledDistanceSize: CGFloat { min(distanceSize, 30 * 1.4) }
+    private var scaledActionSize: CGFloat { min(actionSize, 18 * 1.45) }
+    private var scaledSecondarySize: CGFloat { min(secondarySize, scaledActionSize * 0.7) }
+    private var scaledSymbolSize: CGFloat { min(symbolSize, 40 * 1.3) }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
@@ -42,22 +54,22 @@ struct NavigationCard: View {
                         .accessibilityLabel("正在重算路线")
                 } else {
                     Image(systemName: turnSymbol)
-                        .font(.system(size: 40, weight: .semibold))
+                        .font(.system(size: scaledSymbolSize, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
                         .accessibilityHidden(true)
                 }
             }
-            .frame(width: 48, height: 48)
+            .frame(width: scaledSymbolSize + 8, height: scaledSymbolSize + 8)
 
             VStack(alignment: .leading, spacing: 2) {
                 if let distance = displayedDistance {
                     Text(Formatting.distance(distance))
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: scaledDistanceSize, weight: .bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: distance))
                 }
                 Text(turnText.action)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: scaledActionSize, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
@@ -71,16 +83,16 @@ struct NavigationCard: View {
         HStack(spacing: 8) {
             if let road = turnText.road {
                 Text(road)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: scaledSecondarySize, weight: .semibold))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if let upcomingSymbol {
                 HStack(spacing: 4) {
                     Text("然后")
-                        .font(.subheadline)
+                        .font(.system(size: scaledSecondarySize))
                     Image(systemName: upcomingSymbol)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: scaledSecondarySize, weight: .semibold))
                 }
                 .opacity(0.85)
             }
