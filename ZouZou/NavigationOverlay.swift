@@ -199,9 +199,7 @@ struct NavigationControls: View {
     }
 
     private var showsRefresh: Bool {
-        NavigationPanelPolicy.showsRefresh(
-            isExpanded: panel.isExpanded, isTimedTrip: navigation.isTimedTrip, state: navigation.state
-        )
+        NavigationPanelPolicy.showsRefresh(isExpanded: panel.isExpanded, state: navigation.state)
     }
 
     var body: some View {

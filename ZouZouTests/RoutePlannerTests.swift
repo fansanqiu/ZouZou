@@ -1209,105 +1209,6 @@ private actor LoopRerouteRecorder {
     }
 }
 
-// MARK: - 定时往返（v25 §6）
-
-@MainActor
-private func startTimedTrip(
-    durationSeconds: TimeInterval = 600,
-    startedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
-) -> (NavigationController, Date, Coordinate) {
-    let origin = Coordinate(latitude: 0, longitude: 0)
-    let controller = NavigationController(usesSystemServices: false)
-    controller.start(
-        context: NavigationContext(
-            route: RouteCandidate(distanceMeters: 0, durationSeconds: durationSeconds, coordinates: [origin, origin]),
-            origin: origin,
-            destination: Place.pin(at: origin, name: "定时往返"),
-            activity: .walking,
-            pace: Pace(activity: .walking, value: 12),
-            targetDurationSeconds: durationSeconds,
-            isTimedTrip: true
-        ),
-        currentLocation: origin,
-        now: startedAt
-    )
-    return (controller, startedAt, origin)
-}
-
-@MainActor
-@Test func timedTripStartsWithoutRouteOrSteps() {
-    let (controller, startedAt, _) = startTimedTrip()
-    #expect(controller.state == .navigating)
-    #expect(controller.isActive)
-    #expect(controller.isTimedTrip)
-    #expect(controller.route != nil)
-    // 刚出发站在起点：不能判到家。
-    controller.update(location: Coordinate(latitude: 0, longitude: 0), now: startedAt.addingTimeInterval(15))
-    #expect(controller.state == .navigating)
-    // 走出去 200 米也不该触发重算或转向语音：定时往返没有路线指引。
-    controller.update(location: Coordinate(latitude: 0, longitude: 0.002), now: startedAt.addingTimeInterval(60))
-    controller.update(location: Coordinate(latitude: 0, longitude: 0.01), now: startedAt.addingTimeInterval(90))
-    #expect(controller.state == .navigating)
-}
-
-@MainActor
-@Test func timedTripDoesNotArriveAtStartBeforeGoingOut() {
-    let (controller, startedAt, origin) = startTimedTrip(durationSeconds: 600)
-    // 始终停在起点：即便过了半程提醒，也不能判到家（得先出门）。
-    controller.update(location: origin, now: startedAt.addingTimeInterval(330))
-    #expect(controller.state == .navigating)
-    #expect(controller.hasRemindedReturn)
-}
-
-@MainActor
-@Test func timedTripRemindsAtHalfDurationOnce() {
-    let (controller, startedAt, _) = startTimedTrip(durationSeconds: 37 * 60)
-    // 出门走到约 220 米：既出门了也没到半程。
-    let out = Coordinate(latitude: 0.002, longitude: 0)
-    controller.update(location: out, now: startedAt.addingTimeInterval(1_109))
-    #expect(!controller.hasRemindedReturn)
-    #expect(controller.lastSpokenText != "该往回走了")
-    // 半程：提醒一次。
-    controller.update(location: out, now: startedAt.addingTimeInterval(1_110))
-    #expect(controller.hasRemindedReturn)
-    #expect(controller.isReminderActive)
-    #expect(controller.lastSpokenText == "该往回走了")
-    // 再更新：不重复提醒。
-    controller.update(location: out, now: startedAt.addingTimeInterval(1_200))
-    #expect(controller.lastSpokenText == "该往回走了")
-}
-
-@MainActor
-@Test func timedTripArrivesBackWithinFiftyMeters() {
-    let (controller, startedAt, origin) = startTimedTrip(durationSeconds: 600)
-    // 出门约 110 米（过了出门门槛）再回来：50 米内判到家。
-    controller.update(location: Coordinate(latitude: 0.001, longitude: 0), now: startedAt.addingTimeInterval(120))
-    #expect(controller.state == .navigating)
-    let nearHome = Coordinate(latitude: 0.0002, longitude: 0) // 约 22 米
-    controller.update(location: nearHome, now: startedAt.addingTimeInterval(400))
-    #expect(controller.state == .arrived)
-    #expect(controller.currentInstruction == "到家了")
-    _ = origin
-}
-
-@MainActor
-@Test func timedTripDoesNotArriveWhileFarFromStart() {
-    let (controller, startedAt, _) = startTimedTrip(durationSeconds: 600)
-    // 半程之后仍在外面：不判到家。
-    controller.update(location: Coordinate(latitude: 0.001, longitude: 0), now: startedAt.addingTimeInterval(350))
-    #expect(controller.state == .navigating)
-    #expect(controller.hasRemindedReturn)
-}
-
-@MainActor
-@Test func timedTripStopClearsTimedState() {
-    let (controller, _, _) = startTimedTrip()
-    controller.stop()
-    #expect(!controller.isTimedTrip)
-    #expect(!controller.hasRemindedReturn)
-    #expect(controller.state == .idle)
-}
-
 // MARK: - 小结即时点评（v25 §5）
 
 @Test func summaryCommentsDeadlineFinish() {
@@ -1348,20 +1249,6 @@ private func startTimedTrip(
     #expect(slower.comment == "配速 6:50，比目标慢了 50 秒。")
 }
 
-@Test func summaryCommentsTimedTripOnTimeHome() {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "HH:mm"
-    let end = Date(timeIntervalSince1970: 1_700_000_000 + 1_800)
-    let summary = WorkoutSummary(
-        activity: .walking, targetMinutes: 30,
-        elapsedSeconds: 1_820, travelledMeters: 2_400,
-        coordinates: [], destinationName: nil,
-        isTimedTrip: true, endedAt: end
-    )
-    #expect(summary.comment == "定时 30 分钟，\(formatter.string(from: end)) 到家，赶上了。")
-    #expect(summary.title == "走完了")
-}
-
 @Test func summaryCommentsEarlyEnd() {
     let summary = WorkoutSummary(
         activity: .running, targetMinutes: 30,
@@ -1371,15 +1258,6 @@ private func startTimedTrip(
     )
     #expect(summary.comment == "这次 12 分钟，比目标短了 18 分钟。")
     #expect(summary.title == "这次先到这里")
-}
-
-@Test func summaryTimedTripRouteLabel() {
-    let summary = WorkoutSummary(
-        activity: .walking, targetMinutes: 30,
-        elapsedSeconds: 1_800, travelledMeters: 2_000,
-        coordinates: [], destinationName: nil, isTimedTrip: true
-    )
-    #expect(summary.isLoop == false)
 }
 
 @Test func walkingPaceTargetSecondsPerKilometer() {

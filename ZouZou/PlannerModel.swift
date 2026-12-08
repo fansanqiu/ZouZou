@@ -330,16 +330,16 @@ final class PlannerModel {
         rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
         mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
         // 定时往返已退场：旧用户存下的模式安全忽略，回到「去某地」。
-        if mode == .timedTrip {
+        if preferences.string(forKey: PreferenceKey.mode) == "timedTrip" {
             mode = .destination
             preferences.removeObject(forKey: PreferenceKey.mode)
         }
         MapKitStoredPlaces.migrate(in: preferences)
-        lastDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
-            .flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
+        let storedDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
+        lastDeparture = storedDeparture.flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
         // 旧版「定时往返」的出发记录不再可用：丢掉它，其余偏好（运动、时长、最近使用）不动。
-        if lastDeparture?.mode == .timedTrip {
-            lastDeparture = nil
+        if lastDeparture == nil, let storedDeparture,
+           (try? JSONDecoder().decode(StoredDepartureMode.self, from: storedDeparture))?.mode == "timedTrip" {
             preferences.removeObject(forKey: PreferenceKey.lastDeparture)
         }
         recentPlaces = RecentPlaces.load(from: preferences)
@@ -478,7 +478,7 @@ final class PlannerModel {
     }
 
     /// 快速开始（v25 §1）：按上次的设置直接出发，全程不弹设置。
-    /// 去某地 / 绕圈进路线页开始算路；定时往返准备好后由调用方直接开始导航。
+    /// 去某地 / 绕圈进路线页开始算路。
     func quickStart() {
         guard let last = lastDeparture else { return }
         start(with: last)
@@ -520,9 +520,6 @@ final class PlannerModel {
             durationFloor = nil
             page = .calculating
             startPlanning()
-        case .timedTrip:
-            selectedPlace = nil
-            isAwaitingOrigin = false
         }
     }
 
@@ -897,6 +894,11 @@ enum RecentPlaces {
         }
         return Array(([entry] + rest).prefix(limit))
     }
+}
+
+/// 只读出发记录里的模式字符串：旧版「定时往返」记录整体解码会失败，靠它识别并丢掉。
+private struct StoredDepartureMode: Decodable {
+    let mode: String
 }
 
 /// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。

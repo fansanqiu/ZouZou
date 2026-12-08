@@ -12,20 +12,18 @@ struct WorkoutSummary: Identifiable, Equatable {
     let coordinates: [Coordinate]
     /// 导航中逐点累积的实际轨迹（未抽样）；写历史时才按间距抽样。
     var travelledCoordinates: [Coordinate] = []
-    /// 终点名；绕圈 / 定时往返为 nil。
+    /// 终点名；绕圈为 nil。
     let destinationName: String?
     /// 长按「结束」提前结束（没到终点）。
     var endedEarly: Bool = false
-    /// 定时往返：路线一格写「定时往返」，点评按时到家文案（v25 §5）。
-    var isTimedTrip: Bool = false
     /// 所选配速（秒/公里）；点评快慢用。骑行也换算成分/公里。
     var targetPaceSecondsPerKilometer: Double = 0
-    /// 结束时间：定时往返点评里写到家时刻。
+    /// 结束时间。
     var endedAt: Date = .now
     /// 出发时间（导航开始那一刻）：结束卡片的日期行按它算，不按结束时间。
     var startedAt: Date = .now
 
-    var isLoop: Bool { destinationName == nil && !isTimedTrip }
+    var isLoop: Bool { destinationName == nil }
 
     /// 「跑完了」/「骑完了」/「走完了」；提前结束「这次先到这里」。
     var title: String {
@@ -45,18 +43,12 @@ struct WorkoutSummary: Identifiable, Equatable {
 
     /// 即时点评（v25 §5）：只由本次数据算出，不存储不比较历史；一条命中即止。
     var comment: String? {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
         let elapsedMinutes = Int((elapsedSeconds / 60).rounded())
         // 提前结束：只陈述长短。
         if endedEarly {
             let short = targetMinutes - elapsedMinutes
             guard short > 0 else { return nil }
             return String(format: "这次 %d 分钟，比目标短了 %d 分钟。", elapsedMinutes, short)
-        }
-        // 定时往返按时回家：写定时与到家时刻。
-        if isTimedTrip {
-            return String(format: "定时 %d 分钟，%@ 到家，赶上了。", targetMinutes, formatter.string(from: endedAt))
         }
         // 用时在目标 ±10%（压线）：达成，配速点评在它后面（v25 §5）。
         if elapsedSeconds >= TimeInterval(targetMinutes) * 60 * 0.9,

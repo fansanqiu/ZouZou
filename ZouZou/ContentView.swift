@@ -214,9 +214,6 @@ struct ContentView: View {
         .sensoryFeedback(trigger: navigation.state) { old, new in
             (old, new) == (.idle, .navigating) ? .start : nil
         }
-        // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
-        .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
-        .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
         .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
             navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
@@ -436,7 +433,6 @@ struct ContentView: View {
             model: model,
             isWideLayout: isWideLayout,
             close: closeRoutePage,
-            // 定时往返由「开始」直接进导航，其余进算路卡片。
             confirm: confirmSettings,
             onDurationEditingChange: durationEditingChanged,
             headerAccessory: panelHeaderAccessory
@@ -1081,7 +1077,6 @@ struct ContentView: View {
                 // 绕圈回到起点：小结不写终点名。
                 destinationName: context.isLoop ? nil : context.destination.name,
                 endedEarly: !arrived,
-                isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
                 endedAt: .now,
                 startedAt: navigation.startedAt ?? .now

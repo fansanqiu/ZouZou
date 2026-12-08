@@ -634,6 +634,29 @@ struct PlannerModelTests {
         #expect(model.departureCount == 0)
     }
 
+    /// 定时往返已删除：旧版存下的模式与出发记录启动时按原始字符串识别，模式回到去某地，出发记录丢掉，其余偏好不动。
+    @Test func storedTimedTripPreferencesMigrateToDestinationAtLaunch() throws {
+        let preferences = isolatedPreferences()
+        preferences.set("running", forKey: "activity")
+        preferences.set(45, forKey: "duration")
+        preferences.set("timedTrip", forKey: "plannerMode")
+        let json = try #require(String(
+            data: JSONEncoder().encode(LastDeparture(mode: .loop, activity: .running, minutes: 42, paceValue: 6, place: nil)),
+            encoding: .utf8
+        ))
+        #expect(json.contains("\"loop\""))
+        preferences.set(Data(json.replacingOccurrences(of: "\"loop\"", with: "\"timedTrip\"").utf8), forKey: "mapKitLastDeparture")
+
+        let model = makeBareModel(preferences: preferences)
+
+        #expect(model.mode == .destination)
+        #expect(model.lastDeparture == nil)
+        #expect(preferences.object(forKey: "plannerMode") == nil)
+        #expect(preferences.object(forKey: "mapKitLastDeparture") == nil)
+        #expect(model.activity == .running)
+        #expect(preferences.object(forKey: "duration") as? Int == 45)
+    }
+
     @Test func legacyCoordinateRecordsAreNotReusedButLoopShortcutAndSettingsSurvive() throws {
         let preferences = isolatedPreferences()
         preferences.set("running", forKey: "activity")

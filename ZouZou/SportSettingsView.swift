@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 选点与定时往返共用的运动设置；「好」由调用方决定去路线页还是直接导航。
+/// 选点与绕圈共用的运动设置；「好」由调用方决定去路线页还是直接导航。
 struct SportSettingsView: View {
     let model: PlannerModel
     let isWideLayout: Bool

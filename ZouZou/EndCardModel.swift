@@ -99,7 +99,7 @@ struct EndCardRetry: Equatable, Sendable {
     let activity: Activity
     let minutes: Int
     let paceValue: Double
-    /// 去某地时的终点；绕圈 / 定时往返为 nil。
+    /// 去某地时的终点；绕圈为 nil。
     let place: Place?
     let origin: Coordinate
 

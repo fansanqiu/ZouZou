@@ -16,7 +16,7 @@ struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     let plannedCoordinates: [Coordinate]
     /// 导航中逐点累积的实际轨迹，写入前已按 `HistoryTrack.minimumSpacingMeters` 抽样；1.3 之前的记录为空。
     let travelledCoordinates: [Coordinate]
-    /// 终点名；绕圈 / 定时往返为 nil。
+    /// 终点名；绕圈为 nil。
     let destinationName: String?
 }
 
