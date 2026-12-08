@@ -151,6 +151,74 @@ struct ContentView: View {
     }
 
     var body: some View {
+        chrome
+    }
+
+    /// 这条修饰链合到 30 段以上后，Swift 单表达式的类型检查会超时（1.3 CI 报过）。
+    /// 拆成三段只为缩短每个表达式的推导时间，行为不变。
+    private var chrome: some View {
+        sensoryContent
+        .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
+            ConsentCard(agree: agree, decline: { showingConsent = false })
+                .presentationDetents([.height(440)])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled)
+        }
+        .sheet(isPresented: $showingInfo) {
+            InfoSheet()
+        }
+        .sheet(isPresented: $showingUserCenter) {
+            UserCenterSheet()
+        }
+        .overlay {
+            if let startTransition {
+                StartTransitionView(transition: startTransition, touch: startTransitionTouch,
+                                    route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            }
+        }
+        .overlay {
+            if let endCard {
+                SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
+        // While the planner sheet is up, the sheet hosts this alert instead.
+        .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
+                             plannerError: isPlannerSheetPresented ? nil : plannerLocationError,
+                             dismissPlannerError: clearPlannerLocationError, retry: requestPlannerLocation, settings: openAppSettings))
+    }
+
+    private var sensoryContent: some View {
+        layoutContent
+        // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
+        .onChange(of: navigation.state) { _, state in
+            if state == .arrived { finishNavigation(arrived: true) }
+        }
+        .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
+        .sensoryFeedback(.selection, trigger: model.selectedPlace)
+        .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
+        .sensoryFeedback(trigger: navigation.state) { old, new in
+            (old, new) == (.idle, .navigating) ? .start : nil
+        }
+        // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
+        .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
+        .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
+        // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
+        .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
+            navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
+        }
+        // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
+        // 未成功卡没有触感（规格 §六），哪怕不是长按结束的。
+        .sensoryFeedback(.success, trigger: summary?.id) { _, _ in
+            guard let summary else { return false }
+            return EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success
+        }
+    }
+
+    private var layoutContent: some View {
         Group {
             if isWideLayout {
                 wideLayout
@@ -262,60 +330,6 @@ struct ContentView: View {
                 }
             }
         }
-        // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
-        .onChange(of: navigation.state) { _, state in
-            if state == .arrived { finishNavigation(arrived: true) }
-        }
-        .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
-        .sensoryFeedback(.selection, trigger: model.selectedPlace)
-        .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
-        .sensoryFeedback(trigger: navigation.state) { old, new in
-            (old, new) == (.idle, .navigating) ? .start : nil
-        }
-        // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
-        .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
-        .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
-        // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
-        .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
-            navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
-        }
-        // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
-        // 未成功卡没有触感（规格 §六），哪怕不是长按结束的。
-        .sensoryFeedback(.success, trigger: summary?.id) { _, _ in
-            guard let summary else { return false }
-            return EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success
-        }
-        .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
-            ConsentCard(agree: agree, decline: { showingConsent = false })
-                .presentationDetents([.height(440)])
-                .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled)
-        }
-        .sheet(isPresented: $showingInfo) {
-            InfoSheet()
-        }
-        .sheet(isPresented: $showingUserCenter) {
-            UserCenterSheet()
-        }
-        .overlay {
-            if let startTransition {
-                StartTransitionView(transition: startTransition, touch: startTransitionTouch,
-                                    route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
-            }
-        }
-        .overlay {
-            if let endCard {
-                SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
-                    .transition(.opacity)
-                    .zIndex(10)
-            }
-        }
-        .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
-        // While the planner sheet is up, the sheet hosts this alert instead.
-        .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
-                             plannerError: isPlannerSheetPresented ? nil : plannerLocationError,
-                             dismissPlannerError: clearPlannerLocationError, retry: requestPlannerLocation, settings: openAppSettings))
     }
 
     // MARK: - Layouts
