@@ -47,18 +47,6 @@ enum Formatting {
         return String(format: "%d:%02d", secondsPerKilometer / 60, secondsPerKilometer % 60)
     }
 
-    /// 圈里那句「5 公里」里的公里数：整公里不带小数，其余一位小数。
-    static func wholeKilometers(_ meters: Double) -> String {
-        let kilometers = (meters / 100).rounded() / 10
-        return kilometers == kilometers.rounded()
-            ? String(format: "%.0f", kilometers)
-            : String(format: "%.1f", kilometers)
-    }
-
-    /// 公里数，一位小数，如「5.1」。
-    static func kilometers(_ meters: Double) -> String {
-        String(format: "%.1f", meters / 1_000)
-    }
 }
 
 /// 主色：浅色 #23704F，深色 #5BC08E（Assets 里的 AccentColor）。

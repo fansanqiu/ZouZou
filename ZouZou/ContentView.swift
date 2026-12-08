@@ -1391,33 +1391,6 @@ extension Animation {
     }
 }
 
-/// 加载中的一行：转圈与说明文字。选点页与路线页共用。
-struct LoadingRow: View {
-    let text: String
-
-    var body: some View {
-        HStack {
-            ProgressView()
-            Text(text).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// 主按钮：高 54 全宽，主色底，onTint 18pt semibold，全圆。不可点时不透明度 0.35。
-struct PrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(Color.onAccent)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(Color.accentColor, in: .capsule)
-            .contentShape(.capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
-    }
-}
-
 private struct PinGeocodeKey: Equatable {
     let center: Coordinate?
     let isMoving: Bool

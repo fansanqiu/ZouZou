@@ -1777,9 +1777,6 @@ final class PickerDoubleTapDragRecognizer: UIGestureRecognizer {
     private var secondDownLocation = CGPoint.zero
     private weak var tracked: UITouch?
 
-    /// True while the second touch is down: the pan must not move the map in this window.
-    var isArmed: Bool { phase == .secondDown || phase == .dragging }
-
     private func fail() {
         let wasDragging = phase == .dragging
         phase = .idle
