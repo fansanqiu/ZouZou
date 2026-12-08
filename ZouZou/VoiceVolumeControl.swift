@@ -30,7 +30,7 @@ struct VoiceVolumeControl: View {
         ZStack {
             Image(systemName: volume.symbolName)
                 .font(.system(size: 22))
-                .foregroundStyle(volume.isSpeechEnabled ? Color.primary : Color.secondary)
+                .foregroundStyle(volume.isSpeechEnabled ? Color(uiColor: Theme.accent) : Color.secondary)
                 .id(volume)
                 .transition(iconTransition)
         }

@@ -165,6 +165,15 @@ struct NavigationCameraMachine: Equatable, Sendable {
         var locateLabel: String {
             self == .following ? "全路段总览" : "回到跟随"
         }
+
+        /// 旁白读当前状态（设计 v4：按钮名固定是「回到当前位置」，状态放 value）。
+        var locateValue: String {
+            switch self {
+            case .following: "跟随中"
+            case .overview: "总览中"
+            case .manual: "已拖开地图"
+            }
+        }
     }
 
     /// 停手多久回到跟随。

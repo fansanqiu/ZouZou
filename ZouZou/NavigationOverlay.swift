@@ -1,12 +1,10 @@
 import SwiftUI
 
 /// 导航浮层顶部的转向卡（Apple 地图式两段）：上段黑底白字，大号距离加转向动作；
-/// 下段更暗一条，放路名与「然后」的下一个动作图标。右侧浮着定位、音量两颗同款按钮。
+/// 下段更暗一条，放路名与「然后」的下一个动作图标。
+/// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
-    /// 定位按钮的图标与旁白按它变。
-    let cameraMode: NavigationCameraMachine.Mode
-    let onLocate: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
@@ -23,14 +21,6 @@ struct NavigationCard: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
-        .overlay(alignment: .bottomTrailing) {
-            // 两颗按钮浮在转向卡下方 12，右边缘与转向卡对齐：上定位、下音量。
-            VStack(spacing: NavigationRoundButton.spacing) {
-                NavigationLocateButton(mode: cameraMode, action: onLocate)
-                VoiceVolumeControl(announcer: navigation.announcer)
-            }
-            .alignmentGuide(.bottom) { $0[.top] - NavigationRoundButton.spacing }
-        }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .animation(motion, value: navigation.distanceToNextStep)
@@ -141,11 +131,11 @@ struct NavigationCard: View {
     }
 }
 
-/// 导航右侧两颗按钮共用的外框：44 见方、圆形、毛玻璃。
+/// 导航右侧三颗按钮共用的外框：44 见方、圆形、毛玻璃。
 enum NavigationRoundButton {
-    static let size: CGFloat = 44
-    /// 两颗按钮之间、按钮与转向卡之间都是 12。
-    static let spacing: CGFloat = 12
+    static let size: CGFloat = NavigationButtonColumnLayout.size
+    /// 两颗按钮之间：竖排整列一个间距。
+    static let spacing: CGFloat = NavigationButtonColumnLayout.spacing
 }
 
 extension View {
@@ -156,7 +146,7 @@ extension View {
     }
 }
 
-/// 定位按钮：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
+/// 回到当前位置：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
 struct NavigationLocateButton: View {
     let mode: NavigationCameraMachine.Mode
     let action: () -> Void
@@ -165,111 +155,71 @@ struct NavigationLocateButton: View {
         Button(action: action) {
             Image(systemName: mode.locateSymbol)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(uiColor: Theme.accent))
                 .contentTransition(.symbolEffect(.replace))
                 .navigationRoundButton()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(mode.locateLabel)
-        .accessibilityValue(mode == .following ? "跟随中" : mode == .overview ? "总览中" : "已拖开地图")
+        .accessibilityLabel("回到当前位置")
+        .accessibilityValue(mode.locateValue)
     }
 }
 
-/// 导航底部面板：到达时刻 / 分钟 / 公里三列；点抓手或上拉展开，下滑或再点收起。
-struct NavigationControls: View {
+/// 地图模式：一键在显示 / 隐藏之间切换，图标按当前档画（一张地图 / 一只计时表）。
+struct NavigationMapModeButton: View {
+    let mode: NavigationPanelMode
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: mode.symbolName)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color(uiColor: Theme.accent))
+                .contentTransition(.symbolEffect(.replace))
+                .navigationRoundButton()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("地图显示方式")
+        .accessibilityValue(mode.title)
+        .accessibilityHint("轻点切换")
+    }
+}
+
+/// 导航底部面板：和首页同一个 sheet（收起 140、展开 250、系统把手）。
+/// 三列读数常在；「换一条」和「结束」只在展开时出现。
+struct NavigationPanelContent: View {
     let navigation: NavigationController
     /// 长按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
     let finish: () -> Void
-    /// 显示地图 / 隐藏地图：外层用它决定是否盖住地图、隐藏转向卡。
-    @Binding var mapMode: NavigationPanelMode
-    /// 屏幕底部安全区：面板与 Home 指示条之间留 4。
-    var bottomInset: CGFloat = 0
+    /// 收起 / 展开由 sheet 的档位决定，这里只决定多显示什么。
+    let isExpanded: Bool
 
-    static let gapAboveSafeArea: CGFloat = 4
-
-    @State private var panel: NavigationPanelState = .collapsed
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var motion: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.86)
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 28, style: .continuous)
-    }
+    /// 底部内边距：sheet 已经让出 Home 指示条，这里再加 12。
+    static let bottomInset: CGFloat = 12
 
     private var showsRefresh: Bool {
-        NavigationPanelPolicy.showsRefresh(isExpanded: panel.isExpanded, state: navigation.state)
+        NavigationPanelPolicy.showsRefresh(isExpanded: isExpanded, state: navigation.state)
     }
 
     var body: some View {
-        panelView
-            .padding(.horizontal, 16)
-            .padding(.bottom, bottomInset + Self.gapAboveSafeArea)
-            .animation(motion, value: panel)
-    }
-
-    private var panelView: some View {
         VStack(spacing: 12) {
-            handle
-
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 stats(now: context.date)
             }
 
-            if panel.isExpanded {
-                Picker("地图显示方式", selection: $mapMode) {
-                    ForEach(NavigationPanelMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
+            if isExpanded {
                 refreshRow
 
-                // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖，
-                // 这里只保留系统分段控件与选中态。
+                // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖。
                 HoldToEndButton(action: finish)
             }
+
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity)
-        .background(Color.panelBackground, in: shape)
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.14), radius: 17, y: -10)
-    }
-
-    /// 36×5 的抓手，整条 22 高的区域可点可拖。
-    private var handle: some View {
-        Capsule()
-            .fill(Color(.tertiaryLabel).opacity(0.45))
-            .frame(width: 36, height: 5)
-            .padding(.top, 4)
-            .frame(height: 22, alignment: .top)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(motion) { panel.toggle() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .onEnded { value in
-                        withAnimation(motion) {
-                            panel = NavigationPanelState.afterDrag(
-                                from: panel,
-                                translation: Double(value.translation.height),
-                                predictedEnd: Double(value.predictedEndTranslation.height)
-                            )
-                        }
-                    }
-            )
-            .accessibilityElement()
-            .accessibilityLabel(panel.isExpanded ? "收起面板" : "展开面板")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                withAnimation(motion) { panel.toggle() }
-            }
+        .padding(.top, 10)
+        .padding(.bottom, Self.bottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func stats(now: Date) -> some View {
@@ -355,13 +305,23 @@ struct NavigationControls: View {
     }
 }
 
-/// 面板分段：显示地图 / 隐藏地图。
+/// 地图模式：显示地图 / 隐藏地图。图标跟着当前档换（一张地图 / 一只计时表）。
 enum NavigationPanelMode: String, CaseIterable, Identifiable {
     case showsMap = "显示地图"
     case hidesMap = "隐藏地图"
 
     var id: Self { self }
     var title: String { rawValue }
+
+    /// 按钮图标画「现在是哪一档」：显示地图一张地图，隐藏地图一只计时表。
+    var symbolName: String {
+        self == .showsMap ? "map" : "timer"
+    }
+
+    /// 点一下切到另一档。
+    var toggled: NavigationPanelMode {
+        self == .showsMap ? .hidesMap : .showsMap
+    }
 }
 
 /// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填黑 28%。

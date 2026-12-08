@@ -10,6 +10,10 @@ struct ContentView: View {
     private static let settingsDetent = PresentationDetent.fraction(settingsDetentFraction)
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
+    /// 导航面板的两个档位：和首页同一个 sheet，收起 140、展开 250。
+    private static let navigationPanelDetents: Set<PresentationDetent> = [
+        .height(NavigationPanelLayout.collapsedHeight), .height(NavigationPanelLayout.expandedHeight)
+    ]
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -53,7 +57,12 @@ struct ContentView: View {
     /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
     @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
-    @State private var navigationControlsTop: CGFloat = 0
+    /// 导航面板当前档位：收起 / 展开。
+    @State private var navigationPanelDetent: PresentationDetent
+        = .height(NavigationPanelLayout.collapsedHeight)
+    /// 导航面板顶边（屏幕坐标），由面板自己量；读不到时用窗口里每帧读的这一个。
+    @State private var navigationPanelTopGlobal: CGFloat = 0
+    @State private var navigationPanelTopWindow: CGFloat?
     /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
@@ -337,7 +346,7 @@ struct ContentView: View {
 
     /// iPhone portrait: the planner floats over the map in a resizable sheet.
     private var compactLayout: some View {
-        mapLayer
+        navigationPanelPresentation
             .sheet(isPresented: Binding(
                 get: { isPlannerSheetPresented },
                 set: { presented in
@@ -352,7 +361,7 @@ struct ContentView: View {
     /// Landscape and wide windows: map and form side by side.
     private var wideLayout: some View {
         HStack(spacing: 0) {
-            mapLayer
+            navigationPanelPresentation
                 .frame(minWidth: 360, maxWidth: .infinity)
 
             if !navigation.isActive, summary == nil, !startTransitionCovered, (!isCalculating || isStartTransitionOpening) {
@@ -496,6 +505,33 @@ struct ContentView: View {
                                  retry: requestPlannerLocation, settings: openAppSettings))
     }
 
+    // MARK: - Navigation panel
+
+    /// 导航底部面板：和首页同一个 sheet，档位只有收起 140 与展开 250，把手交给系统。
+    private var navigationPanelSheet: some View {
+        NavigationPanelContent(
+            navigation: navigation,
+            finish: finishNavigation,
+            isExpanded: navigationPanelDetent == .height(NavigationPanelLayout.expandedHeight)
+        )
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { navigationPanelTopGlobal = $0.minY }
+        // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
+        .background(SheetTopReporter { navigationPanelTopWindow = $0 })
+        .presentationDetents(Self.navigationPanelDetents, selection: $navigationPanelDetent)
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.panelBackground)
+        .presentationBackgroundInteraction(.enabled)
+        .interactiveDismissDisabled(true)
+    }
+
+    /// 导航中把面板当 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
+    private var navigationPanelPresentation: some View {
+        mapLayer
+            .sheet(isPresented: Binding(get: { navigation.isActive }, set: { _ in })) {
+                navigationPanelSheet
+            }
+    }
+
     // MARK: - Map
 
     /// Intentional page transitions choose a detent before its live geometry arrives.
@@ -530,8 +566,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive, navigationMapMode != .hidesMap {
-                    NavigationCard(navigation: navigation, cameraMode: navigationCamera.mode,
-                                   onLocate: { navigationCamera.tapLocate() })
+                    NavigationCard(navigation: navigation)
                         .onGeometryChange(for: CGFloat.self) {
                             $0.frame(in: .named(Self.mapSpace)).maxY
                         } action: { navigationCardBottom = $0 }
@@ -539,17 +574,12 @@ struct ContentView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) {
+        // 右侧三颗按钮：贴着底部面板上沿往上摞，面板拖动时整列跟着走（设计 v4）。
+        .overlay(alignment: .bottomTrailing) {
             if navigation.isActive {
-                NavigationControls(
-                    navigation: navigation,
-                    finish: finishNavigation,
-                    mapMode: $navigationMapMode,
-                    bottomInset: bottomSafeInset
-                )
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.frame(in: .named(Self.mapSpace)).minY
-                    } action: { navigationControlsTop = $0 }
+                navigationButtonColumn
+                    .padding(.trailing, NavigationButtonColumnLayout.trailing)
+                    .padding(.bottom, navigationButtonColumnBottom)
                     .transition(slide(from: .bottom))
             }
         }
@@ -613,7 +643,7 @@ struct ContentView: View {
             scaleResetRequest: scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
-            navigationObscuredBottom: navigation.isActive ? max(0, mapHeight - navigationControlsTop) : 0,
+            navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
             onPlannerViewport: { plannerViewport = $0 },
             onUserCameraGesture: {
@@ -698,6 +728,39 @@ struct ContentView: View {
                     .offset(y: recenterOverlayTop)
             }
         }
+    }
+
+    /// 导航右侧三颗按钮：从下往上「回到当前位置」「地图模式」「音量」，整列贴面板上沿。
+    private var navigationButtonColumn: some View {
+        VStack(spacing: NavigationButtonColumnLayout.spacing) {
+            VoiceVolumeControl(announcer: navigation.announcer)
+            NavigationMapModeButton(mode: navigationMapMode) {
+                withAnimation(motion) { navigationMapMode = navigationMapMode.toggled }
+            }
+            NavigationLocateButton(mode: navigationCamera.mode, action: { navigationCamera.tapLocate() })
+        }
+    }
+
+    /// 面板卡片顶边在「map」坐标系里的位置。拖动中读窗口里的 presentation 位置，`onGeometryChange` 当兜底。
+    private var navigationPanelTop: CGFloat? {
+        guard navigation.isActive, mapHeight > 0 else { return nil }
+        let top = navigationPanelTopWindow ?? navigationPanelTopGlobal
+        guard top > 0 else { return nil }
+        return top - mapTopGlobal
+    }
+
+    /// 竖列底边距地图底的距离：最下一颗离面板上沿 20，面板拉到最高时钉在指南针下方那条线上。
+    private var navigationButtonColumnBottom: CGFloat {
+        NavigationButtonColumnLayout.bottomInset(
+            panelTop: navigationPanelTop, mapHeight: mapHeight, safeTop: topSafeInset
+        )
+    }
+
+    /// 总览取景要让出的底部高度：面板顶边到屏幕底。
+    private var navigationObscuredBottom: CGFloat {
+        guard navigation.isActive else { return 0 }
+        guard let top = navigationPanelTop else { return NavigationPanelLayout.collapsedHeight }
+        return max(0, mapHeight - top)
     }
 
     /// 12-08 三球：按钮常在，不再因为「位置和比例尺都对得上」自动隐藏。
@@ -855,6 +918,7 @@ struct ContentView: View {
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
+        navigationPanelDetent = .height(NavigationPanelLayout.collapsedHeight)
         navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
 
