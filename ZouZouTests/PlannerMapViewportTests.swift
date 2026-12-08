@@ -353,24 +353,32 @@ struct RecenterStepTests {
     }
 }
 
-/// 「回到原位」浮层：贴面板顶边上方 12，不参与面板布局；占不到位置就隐藏。
+/// 「回到原位」浮层：贴面板顶边上方 20，右边距也 20，两个数相等；按钮常在，占不到位置就钉在指南针下方。
 struct RecenterOverlayLayoutTests {
     private let safeTop: CGFloat = 60
 
-    @Test func compactSitsTwelveAboveThePanelTop() {
+    @Test func theTwoGapsAreTheSameNumber() {
+        // 12-08 三球：距右 20、距下方面板 20，两个数要相等。
+        #expect(RecenterOverlayLayout.trailing == RecenterOverlayLayout.gap)
+        #expect(RecenterOverlayLayout.trailing == 20)
+    }
+
+    @Test func compactSitsTwentyAboveThePanelTop() {
         let top = RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: false)
-        #expect(top == 644)
-        #expect(top.map { $0 + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap } == 700)
+        #expect(top == 636)
+        #expect(top + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap == 700)
     }
 
-    @Test func compactHidesTheButtonWhenItWouldReachTheCompass() {
-        // 指南针占安全区顶 + 12 起的 44 点，按钮再压上去就隐藏。
-        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 128)
-        #expect(RecenterOverlayLayout.topInset(panelTop: 183, safeTop: safeTop, wideLayout: false) == nil)
+    @Test func compactNeverGoesAboveTheCompass() {
+        // 指南针占安全区顶起的 56 点，按钮压不上去，就钉在它下面那条线上，不再隐藏。
+        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 136)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 200, safeTop: safeTop, wideLayout: false) == 136)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 220, safeTop: safeTop, wideLayout: false) == 156)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 0, safeTop: safeTop, wideLayout: false) == 136)
     }
 
-    @Test func compactWithoutAPanelIsHidden() {
-        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == nil)
+    @Test func compactWithoutAPanelPinsBelowTheCompass() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == 136)
     }
 
     @Test func wideHasNoFloatingPanelSoItStacksUnderTheCompass() {
@@ -379,7 +387,7 @@ struct RecenterOverlayLayoutTests {
     }
 }
 
-/// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
+// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
 struct RecenterAnchorTests {
     private let compact = PlannerMapViewport(
         bounds: CGRect(x: 0, y: 0, width: 400, height: 800),

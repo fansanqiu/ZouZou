@@ -61,22 +61,22 @@ struct PlannerMapViewport: Equatable {
 enum RecenterOverlayLayout {
     /// 44 见方，与 #65 的按钮一致。
     static let buttonSize: CGFloat = 44
-    /// 与面板顶边的间隙。
-    static let gap: CGFloat = 12
-    /// 与面板内容列（横排 16 加的 44 头像）右对齐；宽屏下就是地图右缘。
-    static let trailing: CGFloat = 16
+    /// 与面板顶边的间隙。12-08 三球：和右边距取同一个数，两个数相等才算过。
+    static let gap: CGFloat = 20
+    /// 距屏幕右缘：面板内容列原来是 16，12-08 三球加 4 点，和 `gap` 相等；宽屏下就是地图右缘。
+    static let trailing: CGFloat = 20
     /// 指南针的最小占位；MapKit 给的实际尺寸更窄，按 44 算不会压到它。
     static let compassSize: CGFloat = 44
 
     static var compassBottom: CGFloat { PlannerMapViewport.locationTop + compassSize }
 
-    /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 12；宽屏没有浮起的面板，改排在指南针下方。
-    /// 紧凑布局放不下（会压到指南针或顶出屏幕）时返回 nil，调用方隐藏按钮。
-    static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat? {
+    /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 `gap`；宽屏没有浮起的面板，改排在指南针下方。
+    /// 12-08 三球：按钮常在，不再有隐藏一档。贴面板会压到指南针时，钉在指南针下方那条线上，取两者里更靠下的位置。
+    static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat {
         if wideLayout { return compassBottom + PlannerMapViewport.controlGap }
-        guard let panelTop else { return nil }
-        let top = panelTop - gap - buttonSize
-        return top >= safeTop + compassBottom + gap ? top : nil
+        let lowest = safeTop + compassBottom + gap
+        guard let panelTop else { return lowest }
+        return max(panelTop - gap - buttonSize, lowest)
     }
 }
 

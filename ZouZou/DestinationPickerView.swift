@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 首页底部面板：搜索框 + 头像、大头针下的地址行、「最近」、隐私说明。
+/// 首页底部面板：搜索框 + 头像、大头针下的地址行、「最近」。
 /// 搜索时搜索结果顶替地址行与最近使用；面板内容整体可滚动。
 struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
@@ -17,7 +17,6 @@ struct DestinationPickerView: View {
     /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
     let showMapConsent: () -> Void
     /// 面板底部「隐私说明」：打开完整说明。
-    var showPrivacy: (() -> Void)? = nil
     /// 点 44pt 头像：打开用户中心。
     var showAccount: (() -> Void)? = nil
     /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
@@ -29,7 +28,7 @@ struct DestinationPickerView: View {
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
     /// 常规字号把搜索框和头像钉在面板顶部；辅助功能字号下放进滚动区域，
-    /// 否则固定头部会挤掉列表，底部的「隐私说明」滚不到。
+    /// 否则固定头部会挤掉下面的列表。
     private var pinsHeader: Bool { PickerLayout.pinsHeader(for: dynamicTypeSize) }
 
     var body: some View {
@@ -59,7 +58,8 @@ struct DestinationPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, isWideLayout ? 8 : 16)
-        .padding(.bottom, 8)
+        // 12-08 三球：搜索框到下面「去这里」卡片从 22 拉到 32（顶行 18 + 内容列 14）。
+        .padding(.bottom, 18)
     }
 
     /// 输入框有焦点或关键词非空：头像换成关闭。
@@ -133,9 +133,6 @@ struct DestinationPickerView: View {
         } else {
             pinCard
             recentSection
-        }
-        if let showPrivacy {
-            privacyRow(showPrivacy)
         }
     }
 
@@ -384,38 +381,27 @@ struct DestinationPickerView: View {
         .accessibilityHint("长按可以移除")
     }
 
-    /// 最近使用为空：居中的符号加两行说明，跟随动态字体。
+    /// 最近使用为空：一个大图标加一句说明，跟随动态字体。
+    /// 12-08 三球：删掉主文案、图标放大到 66（原 22 的三倍）、图标顶边距大头针卡片 56。
     private var recentEmptyState: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 12) {
             Image(systemName: "figure.walk")
-                .font(.title2)
+                .font(.system(size: 66, weight: .regular))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text("还没有走过的路线")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Text("选一个地方，开始第一次散步")
+            Text("选一个地方，走第一趟")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        // 内容列 spacing 14 也在中间：42 + 14 = 56。
+        .padding(.top, 42)
+        .padding(.bottom, 12)
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
     }
 
-    private func privacyRow(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text("隐私说明")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-    }
 }
 
 /// 面板顶部排版：常规字号固定头部，辅助功能字号下随内容一起滚动。
