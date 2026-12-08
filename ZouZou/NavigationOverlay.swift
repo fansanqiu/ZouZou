@@ -359,13 +359,7 @@ struct NavigationPanelContent: View {
     }
 
     private func stats(now: Date) -> some View {
-        let remainingSeconds = navigation.route.map {
-            NavigationPanelMetrics.remainingSeconds(
-                routeDuration: $0.durationSeconds,
-                distanceRemaining: navigation.distanceRemaining,
-                routeDistance: $0.distanceMeters
-            )
-        } ?? 0
+        let remainingSeconds = remainingSeconds()
 
         return HStack(spacing: 0) {
             stat(
