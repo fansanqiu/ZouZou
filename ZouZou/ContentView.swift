@@ -82,6 +82,8 @@ struct ContentView: View {
     @State private var startTransition: StartTransition?
     /// 波纹起点：「开始」按钮中心（全局坐标）。
     @State private var startTransitionTouch: CGPoint?
+    /// 过场已经把整屏盖住（波纹扩满 / 模糊成形）：到这一步才撤面板、清候选路线。
+    @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -111,8 +113,8 @@ struct ContentView: View {
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
-        // 过场期间地图不画候选路线，免得镜头在暗场或模糊下面飞去框路线。
-        if isPickingDestination || startTransition != nil { return [] }
+        // 过场盖住屏幕之后地图不画候选路线，免得镜头在暗场或模糊下面飞去框路线。
+        if isPickingDestination || startTransitionCovered { return [] }
         // 时长被调成直达：地图只画这一条直达路线。
         if model.isDurationAdjusted, let plan = model.plan { return [plan.recommended] }
         return model.plan?.routes ?? []
@@ -120,8 +122,11 @@ struct ContentView: View {
     private var mapSelectedRouteID: UUID? {
         navigation.route?.id ?? model.selectedRoute?.id
     }
+    /// 过场正开场、还没盖住屏幕：面板与候选路线都保持原样，「开始」之后不跳一下（#72）。
+    private var isStartTransitionOpening: Bool { startTransition != nil && !startTransitionCovered }
     private var isPlannerSheetPresented: Bool {
-        hasConsent && !isWideLayout && !navigation.isActive && summary == nil && !isCalculating && startTransition == nil
+        hasConsent && !isWideLayout && !navigation.isActive && summary == nil
+            && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
     }
     private var plannerSheetOcclusion: CGFloat {
         // The panel's layout height does not include the bottom hardware safe area.
@@ -318,8 +323,14 @@ struct ContentView: View {
         }
         // 过场计时：到点进导航；2.5 秒还没算完就撤掉过场、回到算路卡片，之后算完照常直接进导航。
         .task(id: startTransition) {
-            guard let transition = startTransition else { return }
+            guard let transition = startTransition else {
+                startTransitionCovered = false
+                return
+            }
             while !Task.isCancelled {
+                // 盖住屏幕是撤面板、清候选路线的开关；取消时 coversScreen 为假，面板原样回来。
+                let covered = transition.coversScreen(at: .now)
+                if covered != startTransitionCovered { startTransitionCovered = covered }
                 switch transition.phase(at: .now) {
                 case .entering:
                     finishStartTransition()
@@ -373,7 +384,7 @@ struct ContentView: View {
                     .frame(minWidth: 360, maxWidth: .infinity)
             }
 
-            if !navigation.isActive, summary == nil, !isCalculating, startTransition == nil {
+            if !navigation.isActive, summary == nil, !startTransitionCovered, (!isCalculating || isStartTransitionOpening) {
                 // 侧栏有自己的导航栈，首页与运动设置依次切换。
                 NavigationStack {
                     panel
@@ -391,15 +402,7 @@ struct ContentView: View {
     private var panel: some View {
         switch model.page {
         case .settings:
-            SportSettingsView(
-                model: model,
-                isWideLayout: isWideLayout,
-                close: closeRoutePage,
-                // 定时往返由「开始」直接进导航，其余进算路卡片。
-                confirm: confirmSettings,
-                onDurationEditingChange: durationEditingChanged
-            )
-            .toolbar(.hidden, for: .navigationBar)
+            settingsPanel
         case .home:
             DestinationPickerView(
                 model: model,
@@ -416,10 +419,27 @@ struct ContentView: View {
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
-            // 算路卡片通常浮在地图上；这里是宽屏侧栏的兼容展示。
-            calculatingCard
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            if isStartTransitionOpening {
+                // 过场还没盖住屏幕：面板保持运动设置原样，盖住之后才允许收起（#72）。
+                settingsPanel
+            } else {
+                // 算路卡片通常浮在地图上；这里是宽屏侧栏的兼容展示。
+                calculatingCard
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
         }
+    }
+
+    private var settingsPanel: some View {
+        SportSettingsView(
+            model: model,
+            isWideLayout: isWideLayout,
+            close: closeRoutePage,
+            // 定时往返由「开始」直接进导航，其余进算路卡片。
+            confirm: confirmSettings,
+            onDurationEditingChange: durationEditingChanged
+        )
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private var calculatingCard: some View {
