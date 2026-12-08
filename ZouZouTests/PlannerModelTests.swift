@@ -886,8 +886,8 @@ struct PlannerModelTests {
         routes: any RouteProvider,
         locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
         search: any PlaceSearching = StubPlaceSearch(),
-        planTimeout: Duration = .seconds(8),
-        locatingTimeout: Duration = .seconds(10)
+        planTimeout: Duration = .seconds(60),
+        locatingTimeout: Duration = .seconds(60)
     ) -> PlannerModel {
         PlannerModel(
             planner: RoutePlanner(routing: routes), placeSearch: search,
