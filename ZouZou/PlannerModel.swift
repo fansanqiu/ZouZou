@@ -121,10 +121,8 @@ final class PlannerModel {
         }
     }
 
-    /// 首页「最近」：最多两条，最新在前，不含绕圈记录和没有具体名称的旧记录。
-    var homeRecents: [Place] {
-        Array(recentPlaces.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(2))
-    }
+    /// 首页「最近」：最新在前，最多 `RecentPlaces.homeLimit` 条，不含绕圈记录和没有具体名称的旧记录。
+    var homeRecents: [Place] { RecentPlaces.home(recentPlaces) }
 
     /// 按该运动的默认配速估算的距离（米）：配速始终取默认值，旧的存储值不会混进来。
     nonisolated static func estimatedDistanceMeters(activity: Activity, minutes: Int) -> Double {
@@ -867,6 +865,13 @@ private extension LocationState {
 enum RecentPlaces {
     static let key = "mapKitRecentPlaces"
     static let limit = 8
+    /// 首页「最近使用」最多显示几条。暂定 3，等真机手感确认后再改。
+    static let homeLimit = 3
+
+    /// 首页「最近使用」：最新在前，不含绕圈记录和没有具体名称的旧记录。
+    static func home(_ places: [Place]) -> [Place] {
+        Array(places.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(homeLimit))
+    }
 
     static func load(from preferences: UserDefaults) -> [Place] {
         guard let data = preferences.data(forKey: key),

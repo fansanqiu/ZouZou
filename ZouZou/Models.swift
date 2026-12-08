@@ -227,16 +227,10 @@ extension Place {
     /// 大头针所在位置现成的名字。
     static let pinName = "大头针这里"
 
-    /// 最近使用里显示的文字：只显示地址，没有地址时用名称；绕圈记录写「我的位置附近 · 绕圈」。
-    var recentText: String {
-        if isLoopRecord { return "\(name) · \(subtitle)" }
-        return subtitle.trimmingCharacters(in: .whitespaces).isEmpty ? name : subtitle
-    }
-
-    /// 最近使用胶囊上的文字：超过 14 个字省略。
-    var recentChipText: String {
-        let text = recentText
-        return text.count > 14 ? String(text.prefix(14)) + "…" : text
+    /// 最近使用列表的副行：地址。地址为空时没有副行，只显示主行的地点名。
+    var recentDetail: String? {
+        let text = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     /// 绕圈记录的名字。
