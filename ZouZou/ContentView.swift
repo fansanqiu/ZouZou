@@ -11,6 +11,8 @@ struct ContentView: View {
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
     nonisolated private static let mapSpace = "map"
+    /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
+    private static let recentChoiceLead: Duration = .milliseconds(350)
 
     @State private var model: PlannerModel
     @State private var location = LocationService()
@@ -74,6 +76,8 @@ struct ContentView: View {
     @State private var recenterTaps = 0
     @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
+    /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
+    @State private var recentChoiceTask: Task<Void, Never>?
     /// 点「开始」到进导航之间的过场；进了导航、过了 2.5 秒兜底、取消或失败后为 nil。
     @State private var startTransition: StartTransition?
     /// 波纹起点：「开始」按钮中心（全局坐标）。
@@ -402,6 +406,7 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                chooseRecent: chooseDestinationRecent,
                 focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
@@ -527,6 +532,7 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: false,
                 choose: chooseDestination,
+                chooseRecent: chooseDestinationRecent,
                 focus: focusSearchResult,
                 submitSearch: requestMapConsent,
                 showMapConsent: requestMapConsent,
@@ -938,6 +944,30 @@ struct ContentView: View {
         centerTarget = place.coordinate
         pickerFocusRequest += 1
         withAnimation(motion) { model.focus(place) }
+    }
+
+    /// 点一条最近使用：先把地图移到该地点，停一拍再进运动设置。两个动作都发生，地图先动。
+    private func chooseDestinationRecent(_ place: Place) {
+        guard hasConsent, model.canChooseDestination, model.page == .home else {
+            // 还没同意地图服务或定位没就绪：走大头针那条流程，同意或就绪后进设置。
+            chooseDestination(place)
+            return
+        }
+        isDestinationFocused = false
+        if sheetDetent == .large { sheetDetent = .medium }
+        // 正在「回到原位」的那次请求让位给用户刚选的地点。
+        cancelPlannerLocation()
+        didClaimInitialCamera = true
+        centerTarget = place.coordinate
+        pickerFocusRequest += 1
+        withAnimation(motion) { model.focus(place) }
+        // 镜头先动，进设置晚一拍，让人看清地点落在哪。
+        recentChoiceTask?.cancel()
+        recentChoiceTask = Task {
+            try? await Task.sleep(for: Self.recentChoiceLead)
+            guard !Task.isCancelled, model.page == .home else { return }
+            choose(place)
+        }
     }
 
     private func choose(_ place: Place) {
