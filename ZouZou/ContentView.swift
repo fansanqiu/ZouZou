@@ -60,6 +60,8 @@ struct ContentView: View {
     /// 导航面板当前档位：收起 / 展开。
     @State private var navigationPanelDetent: PresentationDetent
         = .height(NavigationPanelLayout.collapsedHeight)
+    /// 隐藏地图还没问过通知权限：弹一次系统说明，由面板那一层出。
+    @State private var hiddenMapPermissionAsk = false
     /// 导航面板顶边（屏幕坐标），由面板自己量；读不到时用窗口里每帧读的这一个。
     @State private var navigationPanelTopGlobal: CGFloat = 0
     @State private var navigationPanelTopWindow: CGFloat?
@@ -507,6 +509,25 @@ struct ContentView: View {
 
     // MARK: - Navigation panel
 
+    /// 「设置时长」：隐藏地图的到点提醒按它算，舞台和权限弹窗共用一个数。
+    private var hiddenMapDurationSeconds: TimeInterval {
+        activeContext?.targetDurationSeconds ?? navigation.route?.durationSeconds ?? 0
+    }
+
+    private func startHiddenMapReminder() {
+        hiddenMapPermissionAsk = false
+        let delay = HiddenMapReminderPlan.delaySeconds(
+            durationSeconds: hiddenMapDurationSeconds, elapsed: navigation.elapsedTime()
+        )
+        let content = HiddenMapReminderPlan.content(durationSeconds: hiddenMapDurationSeconds)
+        Task { await reminder.startAfterExplaining(delaySeconds: delay, content: content) }
+    }
+
+    private func skipHiddenMapReminder() {
+        hiddenMapPermissionAsk = false
+        reminder.skipExplaining()
+    }
+
     /// 导航底部面板：和首页同一个 sheet，档位只有收起 140 与展开 250，把手交给系统。
     private var navigationPanelSheet: some View {
         NavigationPanelContent(
@@ -522,6 +543,14 @@ struct ContentView: View {
         .presentationBackground(Color.panelBackground)
         .presentationBackgroundInteraction(.enabled)
         .interactiveDismissDisabled(true)
+        // 权限说明必须从面板这一层弹：它是最上面的 sheet，系统 alert 才压得住，
+        // 舞台那一层弹会和 sheet 打架。文案见 HiddenMapPermission，触发在舞台。
+        .alert(HiddenMapPermission.title, isPresented: $hiddenMapPermissionAsk) {
+            Button(HiddenMapPermission.startTitle, action: startHiddenMapReminder)
+            Button(HiddenMapPermission.skipTitle, role: .cancel, action: skipHiddenMapReminder)
+        } message: {
+            Text(HiddenMapPermission.message)
+        }
     }
 
     /// 导航中把面板当 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
@@ -556,9 +585,9 @@ struct ContentView: View {
                 HiddenMapStage(
                     navigation: navigation,
                     reminder: reminder,
-                    durationSeconds: activeContext?.targetDurationSeconds
-                        ?? navigation.route?.durationSeconds ?? 0,
-                    topInset: topSafeInset
+                    durationSeconds: hiddenMapDurationSeconds,
+                    topInset: topSafeInset,
+                    onNeedsPermission: { hiddenMapPermissionAsk = true }
                 )
                 .transition(.opacity)
             }

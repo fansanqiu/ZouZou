@@ -301,3 +301,30 @@ final class FakeReminderScheduler: ReminderScheduling {
 
     func pendingCount() async -> Int { pending.count }
 }
+
+@MainActor
+@Suite("到点提醒的延后与文案")
+struct HiddenMapReminderPlanTests {
+    /// 弹窗挪到面板那一层之后，「开始」用的是同一份推导：延后仍是提醒时刻减已走时间。
+    @Test func delayCountsFromTheDeadline() {
+        #expect(HiddenMapReminderPlan.delaySeconds(durationSeconds: 1800, elapsed: 0)
+                == HiddenMapReminder.deadlineSeconds(durationSeconds: 1800))
+        #expect(HiddenMapReminderPlan.delaySeconds(durationSeconds: 1800, elapsed: 300)
+                == HiddenMapReminder.deadlineSeconds(durationSeconds: 1800) - 300)
+    }
+
+    /// 过了提醒时刻才点「开始」：延后是 0，不是负数（负数排定会被系统拒掉）。
+    @Test func delayNeverGoesNegative() {
+        #expect(HiddenMapReminderPlan.delaySeconds(durationSeconds: 1200, elapsed: 5000) == 0)
+    }
+
+    /// 弹窗里那句话和到点那条通知同一份：标题用「该往回走了」，正文是来回分钟数。
+    @Test func contentMatchesTheBanner() {
+        for duration: TimeInterval in [900, 1800, 3600] {
+            let content = HiddenMapReminderPlan.content(durationSeconds: duration)
+            #expect(content.title == HiddenMapReminder.bannerTitle)
+            #expect(content.body == HiddenMapReminder.bannerBody(durationSeconds: duration))
+            #expect(content.body == "已走 \(HiddenMapReminder.elapsedMinutes(deadlineSeconds: HiddenMapReminder.deadlineSeconds(durationSeconds: duration))) 分钟，回到出发点约 \(HiddenMapReminder.returnMinutes(durationSeconds: duration, deadlineSeconds: HiddenMapReminder.deadlineSeconds(durationSeconds: duration))) 分钟。")
+        }
+    }
+}
