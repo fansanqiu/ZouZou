@@ -6,17 +6,12 @@ struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
     var isDestinationFocused: FocusState<Bool>.Binding
     let isWideLayout: Bool
-    /// 点一项地点：进运动设置（还没同意地图服务时先出同意卡，由调用方处理）。
+    /// 点一项地点：进运动设置。
     let choose: (Place) -> Void
     /// 点一条最近使用：先把地图移到该地点，再进运动设置。
     var chooseRecent: (Place) -> Void = { _ in }
     /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
     var focus: (Place) -> Void = { _ in }
-    /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
-    var submitSearch: () -> Void = {}
-    /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
-    let showMapConsent: () -> Void
-    /// 面板底部「隐私说明」：打开完整说明。
     /// 点 44pt 头像：打开用户中心。
     var showAccount: (() -> Void)? = nil
     /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
@@ -103,7 +98,6 @@ struct DestinationPickerView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit(submitSearch)
                 .focused(isDestinationFocused)
             if !model.destinationQuery.isEmpty {
                 Button {
@@ -136,9 +130,9 @@ struct DestinationPickerView: View {
         }
     }
 
-    /// 搜索词非空且已同意地图服务时才显示搜索结果。
+    /// 搜索词非空时显示搜索结果。
     private var isSearchActive: Bool {
-        model.isMapServiceAllowed && !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 定位被拒或还在找位置：一行 tintSoft 提示；失败时可点去系统设置。
@@ -171,20 +165,7 @@ struct DestinationPickerView: View {
     /// 大头针下的地址（反向地理编码的三态）+「去这里」。
     private var pinCard: some View {
         VStack(spacing: 0) {
-            if !model.isMapServiceAllowed {
-                Button(action: showMapConsent) {
-                    rowContent(
-                        icon: PlaceIcon.pinDisabled,
-                        title: "未开启地图",
-                        detail: "查看地图服务说明"
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("未开启地图")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("查看地图服务说明")
-            } else if model.isLocatingPin {
+            if model.isLocatingPin {
                 rowContent(icon: PlaceIcon.pin, title: "正在定位…", detail: nil)
                     .accessibilityElement(children: .combine)
             } else {
@@ -371,7 +352,7 @@ struct DestinationPickerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
+        .disabled(!model.canChooseDestination)
         .contextMenu {
             Button("移除", systemImage: "trash", role: .destructive) {
                 model.removeRecent(place)
@@ -397,7 +378,7 @@ struct DestinationPickerView: View {
         .frame(maxWidth: .infinity)
         // 内容列 spacing 14 也在中间：42 + 14 = 56。
         .padding(.top, 42)
-        .padding(.bottom, 12)
+        .padding(.bottom, 16)
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
     }
@@ -437,7 +418,6 @@ private struct PlaceIcon: View {
     let color: Color
 
     static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
-    static let pinDisabled = PlaceIcon(symbol: "mappin", color: .gray)
 
     init(symbol: String, color: Color) {
         self.symbol = symbol

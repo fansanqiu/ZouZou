@@ -43,7 +43,6 @@
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
-		100000000000000000000031 /* MapKitConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000031 /* MapKitConsent.swift */; };
 		100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
 		100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000046; };
 		100000000000000000000A02 /* RouteRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000A02 /* RouteRefreshTests.swift */; };
@@ -110,7 +109,6 @@
 		200000000000000000000103 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
 		200000000000000000000104 /* StartTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionTests.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
-		200000000000000000000031 /* MapKitConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitConsent.swift; sourceTree = "<group>"; };
 		200000000000000000000034 /* MapKitRouteServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitRouteServiceTests.swift; sourceTree = "<group>"; };
 		200000000000000000000046 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		200000000000000000000A02 /* RouteRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRefreshTests.swift; sourceTree = "<group>"; };
@@ -187,7 +185,6 @@
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
-				200000000000000000000031 /* MapKitConsent.swift */,
 				200000000000000000000091 /* UserCenter.swift */,
 				200000000000000000000092 /* UserCenterView.swift */,
 				200000000000000000000081 /* ProfileStore.swift */,
@@ -330,7 +327,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				100000000000000000000031 /* MapKitConsent.swift in Sources */,
 				100000000000000000000001 /* ZouZouApp.swift in Sources */,
 				100000000000000000000002 /* ContentView.swift in Sources */,
 				100000000000000000000003 /* Models.swift in Sources */,

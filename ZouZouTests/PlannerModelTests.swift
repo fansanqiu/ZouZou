@@ -178,30 +178,6 @@ struct PlannerModelTests {
         #expect(model.originStatus == text)
     }
 
-    @Test func searchWaitsForMapConsentThenUsesRetainedQueryAndOrigin() async {
-        let search = RecordingPlaceSearch(places: [destination])
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: search,
-            preferences: isolatedPreferences(),
-            locationState: .precise(origin)
-        )
-        model.destinationQuery = "公园"
-
-        await model.search()
-
-        #expect(search.queries.isEmpty)
-        #expect(model.searchResults.isEmpty)
-        #expect(!model.isSearching)
-
-        model.isMapServiceAllowed = true
-        await model.search()
-
-        #expect(search.queries == ["公园"])
-        #expect(search.lastNear == origin)
-        #expect(model.searchResults.map(\.id) == [destination.id])
-    }
-
     /// 右上关闭或下拉退出搜索：清空关键词与结果，停在选点页。
     @Test func exitingSearchClearsQueryAndResultsAndStaysOnPicker() async {
         let model = PlannerModel(
@@ -210,7 +186,6 @@ struct PlannerModelTests {
             preferences: isolatedPreferences(),
             locationState: .precise(origin)
         )
-        model.isMapServiceAllowed = true
         model.destinationQuery = "公园"
         await model.search()
         #expect(model.searchResults.map(\.id) == [destination.id])
@@ -232,7 +207,6 @@ struct PlannerModelTests {
             preferences: isolatedPreferences(),
             locationState: .precise(origin)
         )
-        model.isMapServiceAllowed = true
         model.destinationQuery = "公园"
         let pending = Task { await model.search() }
         await Task.yield()
@@ -244,22 +218,10 @@ struct PlannerModelTests {
         #expect(!model.isSearching)
     }
 
-    @Test func plannerNeverRequestsRouteWithoutMapConsent() async {
-        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
-        let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
-                                 preferences: isolatedPreferences(), locationState: .precise(origin))
-        model.choose(destination)
-        model.confirmSettings()
-        await model.planning?.value
-        #expect(model.planning == nil)
-        #expect(model.plan == nil)
-    }
-
     @Test func searchRebiasesWhenManualOriginChangesOrIsCleared() async {
         let search = RecordingPlaceSearch(places: [destination])
         let model = PlannerModel(planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-                                 placeSearch: search, preferences: isolatedPreferences(), locationState: .denied,
-                                 isMapServiceAllowed: true)
+                                 placeSearch: search, preferences: isolatedPreferences(), locationState: .denied)
         model.destinationQuery = "公园"
         model.mapDidStop(at: origin)
         model.setManualOriginAtPin()
@@ -276,20 +238,11 @@ struct PlannerModelTests {
         #expect(search.queries.count == 3)
     }
 
-    @Test func locationUpdatesRequireBothAppleMapConsentAndSystemAuthorization() {
-        #expect(!LocationService.shouldUpdate(consented: false, authorization: .authorizedWhenInUse))
-        #expect(!LocationService.shouldUpdate(consented: false, authorization: .authorizedAlways))
-        #expect(!LocationService.shouldUpdate(consented: true, authorization: .denied))
-        #expect(!LocationService.shouldUpdate(consented: true, authorization: .notDetermined))
-        #expect(LocationService.shouldUpdate(consented: true, authorization: .authorizedWhenInUse))
-        #expect(LocationService.shouldUpdate(consented: true, authorization: .authorizedAlways))
-    }
-
-    @Test func newModelRestoresAppleMapConsent() {
-        let preferences = isolatedPreferences()
-        #expect(!MapKitConsent.makeModel(preferences: preferences).isMapServiceAllowed)
-        preferences.set(true, forKey: MapKitConsent.key)
-        #expect(MapKitConsent.makeModel(preferences: preferences).isMapServiceAllowed)
+    @Test func locationUpdatesRequireSystemAuthorization() {
+        #expect(!LocationService.shouldUpdate(authorization: .denied))
+        #expect(!LocationService.shouldUpdate(authorization: .notDetermined))
+        #expect(LocationService.shouldUpdate(authorization: .authorizedWhenInUse))
+        #expect(LocationService.shouldUpdate(authorization: .authorizedAlways))
     }
 
     @Test(arguments: [
@@ -524,8 +477,7 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
-            locationState: .precise(origin),
-            isMapServiceAllowed: true
+            locationState: .precise(origin)
         )
         model.mapDidStop(at: origin)
         model.choose(model.pinPlace)
@@ -541,7 +493,7 @@ struct PlannerModelTests {
 
     @Test func settingsPageMarksDestinationWithPin() {
         let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
-                                 locationState: .precise(origin), isMapServiceAllowed: true)
+                                 locationState: .precise(origin))
         #expect(model.destinationPinCoordinate == nil)
 
         model.choose(destination)
@@ -552,7 +504,7 @@ struct PlannerModelTests {
 
     @Test func destinationPinLeavesWithSettingsPage() {
         let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
-                                 locationState: .precise(origin), isMapServiceAllowed: true)
+                                 locationState: .precise(origin))
         model.choose(destination)
 
         model.backToHome()
@@ -568,7 +520,7 @@ struct PlannerModelTests {
     @Test func destinationPinWaitsForLoopOrigin() {
         // 最近使用里的绕圈记录在位置到达前没有可信坐标：不放针，与终点圆点一致。
         let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
-                                 locationState: .precise(nil), isMapServiceAllowed: true)
+                                 locationState: .precise(nil))
         let loop = Place.loopRecord(at: destination.coordinate)
         model.choose(loop)
         #expect(model.page == .settings)
@@ -603,7 +555,7 @@ struct PlannerModelTests {
 
     @Test func pinPreservesDroppedDestinationWhileWaitingForPreciseOrigin() {
         let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
-                                 locationState: .precise(nil), isMapServiceAllowed: true)
+                                 locationState: .precise(nil))
         model.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
@@ -616,7 +568,7 @@ struct PlannerModelTests {
     @Test func deniedLocationCanPlanFromManualStartButCannotNavigate() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_500)))
         let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
-                                 preferences: isolatedPreferences(), locationState: .denied, isMapServiceAllowed: true)
+                                 preferences: isolatedPreferences(), locationState: .denied)
         #expect(!model.canSetManualOrigin)
         model.mapDidStop(at: origin)
         model.setManualOriginAtPin()
@@ -663,8 +615,7 @@ struct PlannerModelTests {
         preferences.set(true, forKey: "amapServiceConsent")
         preferences.set(try JSONEncoder().encode([destination, Place.loopRecord(at: destination.coordinate)]), forKey: "recentPlaces")
         preferences.set(try JSONEncoder().encode(LastDeparture(mode: .loop, activity: .running, minutes: 42, paceValue: 6, place: destination)), forKey: "lastDeparture")
-        let model = MapKitConsent.makeModel(preferences: preferences)
-        #expect(!model.isMapServiceAllowed)
+        let model = PlannerModel(preferences: preferences)
         #expect(model.lastDeparture?.minutes == 42)
         #expect(model.lastDeparture?.place == nil)
         #expect(model.recentPlaces.count == 1)
@@ -681,8 +632,7 @@ struct PlannerModelTests {
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
-            locationState: .denied,
-            isMapServiceAllowed: true
+            locationState: .denied
         )
         #expect(model.locationPrompt == "实时导航需要定位，可在地图上设置起点")
         model.mapWillMove()
@@ -914,7 +864,7 @@ struct PlannerModelTests {
     ) -> PlannerModel {
         PlannerModel(
             planner: RoutePlanner(routing: routes), placeSearch: search,
-            preferences: isolatedPreferences(), locationState: locationState, isMapServiceAllowed: true,
+            preferences: isolatedPreferences(), locationState: locationState,
             planTimeout: planTimeout, locatingTimeout: locatingTimeout, pinNameDelay: .zero
         )
     }
@@ -1255,7 +1205,6 @@ struct PlannerModelTests {
         let manager = SpyLocationManager(status: .notDetermined)
         let service = LocationService(manager: manager)
 
-        service.setUpdatesAllowed(true)
         #expect(manager.authorizationRequests == 0)
 
         service.requestAuthorizationIfNeeded()
@@ -1314,7 +1263,6 @@ struct PlannerModelTests {
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
             locationState: locationState ?? .precise(origin),
-            isMapServiceAllowed: true,
             // 并行测试下主线程可能被数百个用例挤占，真实 8 秒倒计时会先于假算路完成而误判超时。
             planTimeout: .seconds(60),
             locatingTimeout: .seconds(60)

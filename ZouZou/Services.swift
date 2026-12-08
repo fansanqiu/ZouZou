@@ -33,9 +33,9 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         manager.desiredAccuracy = kCLLocationAccuracyBest
         // 起点要跟上实际位置：位置移动超过 5 米才回报，避免无谓刷新。
         manager.distanceFilter = 5
+        refreshUpdates()
     }
 
-    private var updatesAllowed = false
     // The prompt completion can precede our delegate update. Remember when access changed
     // so even another tap cannot use an approximate fix still held by MapKit.
     func currentPlannerAccess(at now: Date = .now) -> PlannerLocationAccess {
@@ -44,15 +44,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     var plannerAccuracyAuthorization: CLAccuracyAuthorization { manager.accuracyAuthorization }
-    var plannerUpdatesAllowed: Bool { updatesAllowed }
 
     func requestPlannerAuthorization() {
-        guard updatesAllowed, manager.authorizationStatus == .notDetermined else { return }
+        guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
     }
 
     func requestPlannerPreciseAuthorization(completion: @escaping @MainActor () -> Void) {
-        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+        guard Self.shouldUpdate(authorization: manager.authorizationStatus),
               manager.accuracyAuthorization == .reducedAccuracy else {
             completion()
             return
@@ -63,20 +62,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    /// System authorization and the app's Apple Maps consent are independent gates.
-    func setUpdatesAllowed(_ allowed: Bool) {
-        updatesAllowed = allowed
-        refreshUpdates()
-    }
-
-    /// 只在用户真正需要位置时（点「开始」）才弹系统授权；首次打开首页不主动索取。
+    /// 只在用户真正需要当前位置时才弹系统授权（首次点「回到当前位置」或「去这里」），冷启动不主动索取。
     func requestAuthorizationIfNeeded() {
         guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
     }
 
     private func refreshUpdates() {
-        if Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus) {
+        if Self.shouldUpdate(authorization: manager.authorizationStatus) {
             manager.startUpdatingLocation()
         } else {
             manager.stopUpdatingLocation()
@@ -84,8 +77,8 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    static func shouldUpdate(consented: Bool, authorization: CLAuthorizationStatus) -> Bool {
-        consented && (authorization == .authorizedAlways || authorization == .authorizedWhenInUse)
+    static func shouldUpdate(authorization: CLAuthorizationStatus) -> Bool {
+        authorization == .authorizedAlways || authorization == .authorizedWhenInUse
     }
 
     func clearError() {
@@ -100,14 +93,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+        guard Self.shouldUpdate(authorization: manager.authorizationStatus),
               let value = locations.last else { return }
         coordinate = Coordinate(latitude: value.coordinate.latitude, longitude: value.coordinate.longitude)
         errorMessage = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard updatesAllowed, (error as? CLError)?.code != .locationUnknown else { return }
+        guard (error as? CLError)?.code != .locationUnknown else { return }
         errorMessage = error.localizedDescription
     }
 }

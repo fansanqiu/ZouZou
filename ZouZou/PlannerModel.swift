@@ -63,7 +63,7 @@ final class PlannerModel {
 
     /// 点搜索结果：退出搜索，把大头针和地址行换成这个地点，页面停在选点页。由视图把地图移过去。
     func focus(_ place: Place) {
-        guard isMapServiceAllowed, page == .home else { return }
+        guard page == .home else { return }
         exitSearch()
         focusedPlace = place
         pinMoveGeneration += 1
@@ -73,8 +73,8 @@ final class PlannerModel {
         isPinMoving = false
     }
 
-    var canChoosePin: Bool { isMapServiceAllowed && !isPinMoving && lastMapCenter != nil && canChooseDestination }
-    var canSetManualOrigin: Bool { isMapServiceAllowed && !isPinMoving && lastMapCenter != nil && preciseOrigin == nil }
+    var canChoosePin: Bool { !isPinMoving && lastMapCenter != nil && canChooseDestination }
+    var canSetManualOrigin: Bool { !isPinMoving && lastMapCenter != nil && preciseOrigin == nil }
 
     func setManualOriginAtPin() {
         guard canSetManualOrigin else { return }
@@ -88,10 +88,10 @@ final class PlannerModel {
 
     /// 地图停下后反向地理编码：成功显示名称，查不到名称或出错显示坐标；中途又动了就丢弃。
     func updatePinName() async {
-        guard isMapServiceAllowed, page == .home, !isPinMoving, focusedPlace == nil, let center = lastMapCenter else { return }
+        guard page == .home, !isPinMoving, focusedPlace == nil, let center = lastMapCenter else { return }
         let generation = pinMoveGeneration
         func isCurrent() -> Bool {
-            !Task.isCancelled && isMapServiceAllowed && page == .home && !isPinMoving
+            !Task.isCancelled && page == .home && !isPinMoving
                 && pinMoveGeneration == generation && lastMapCenter == center
         }
         do {
@@ -208,21 +208,18 @@ final class PlannerModel {
     /// 地图正在移动（大头针抬起）：从镜头开始移动到停下事件。此时大头针行显示"正在定位…"。
     private(set) var isPinMoving = false
     /// 地图移动时不允许选择前一次的精确大头针坐标。
-    var isLocatingPin: Bool {
-        guard isMapServiceAllowed else { return false }
-        return isPinMoving
-    }
+    var isLocatingPin: Bool { isPinMoving }
 
     /// 地图开始移动。只在首页有意义（别的页面没有大头针）。
     func mapWillMove() {
-        guard isMapServiceAllowed, page == .home else { return }
+        guard page == .home else { return }
         isPinMoving = true
         pinMoveGeneration += 1
     }
 
     /// 地图停下：立即结束定位状态；中心没变时不用动。
     func mapDidStop(at center: Coordinate) {
-        guard isMapServiceAllowed, page == .home else { return }
+        guard page == .home else { return }
         if let focusedPlace, center.distance(to: focusedPlace.coordinate) < Self.focusTolerance {
             lastMapCenter = center
             isPinMoving = false
@@ -239,21 +236,6 @@ final class PlannerModel {
 
     @ObservationIgnored private var pinMoveGeneration = 0
 
-    /// 是否已同意地图服务；未同意时不向地点服务发送搜索。
-    var isMapServiceAllowed: Bool {
-        didSet {
-            if !isMapServiceAllowed {
-                isPinMoving = false
-                lastMapCenter = nil
-                manualOrigin = nil
-                cancelPlanning()
-                clearPlan()
-                searchGeneration += 1
-                isSearching = false
-                searchResults = []
-            }
-        }
-    }
     var plan: RoutePlan?
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
@@ -309,7 +291,6 @@ final class PlannerModel {
         placeSearch: any PlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined,
-        isMapServiceAllowed: Bool = false,
         planTimeout: Duration = .seconds(8),
         locatingTimeout: Duration = .seconds(10),
         pinNameDelay: Duration = .milliseconds(700)
@@ -321,7 +302,6 @@ final class PlannerModel {
         self.placeSearch = placeSearch
         self.preferences = preferences
         self.locationState = locationState
-        self.isMapServiceAllowed = isMapServiceAllowed
         let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
         activity = storedActivity ?? .cycling
         // 配速始终取该运动的默认值，旧版本存下的配速不会混进来。
@@ -378,7 +358,7 @@ final class PlannerModel {
 
     /// 从某张路线卡片出发时的导航上下文。
     func navigationContext(for route: RouteCandidate) -> NavigationContext? {
-        guard isMapServiceAllowed, let origin = planOrigin,
+        guard let origin = planOrigin,
               let destination = planDestination else { return nil }
         return NavigationContext(
             route: route,
@@ -646,7 +626,7 @@ final class PlannerModel {
         if !changingBatch { clearPlan() }
         errorMessage = nil
         if page == .calculating { armPlanTimeout() }
-        guard isMapServiceAllowed, origin != nil else { return }
+        guard origin != nil else { return }
         let generation = planGeneration
         isPlanning = true
         planning = Task { await runPlan(generation: generation, changingBatch: changingBatch) }
@@ -693,7 +673,7 @@ final class PlannerModel {
     }
 
     func search() async {
-        guard isMapServiceAllowed, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
         searchGeneration += 1
         let generation = searchGeneration
         let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -703,7 +683,7 @@ final class PlannerModel {
         guard !query.isEmpty else { return }
         defer { if generation == searchGeneration { isSearching = false } }
         func isCurrent() -> Bool {
-            !Task.isCancelled && isMapServiceAllowed && searchGeneration == generation && manualOrigin == manualStart
+            !Task.isCancelled && searchGeneration == generation && manualOrigin == manualStart
                 && destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines) == query
         }
         do {
@@ -726,7 +706,7 @@ final class PlannerModel {
     }
 
     private func runPlan(generation: Int, changingBatch: Bool) async {
-        guard isMapServiceAllowed, generation == planGeneration else { return }
+        guard generation == planGeneration else { return }
         snapLoopDestination()
         guard let origin, let place = selectedPlace else { return }
         do {
