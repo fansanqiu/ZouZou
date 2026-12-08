@@ -666,17 +666,6 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {
             recenterOverlay
         }
-        // ===== 1.3 收尾删除：过场 A/B 调试切换按钮（连同 StartTransitionDebug.swift）=====
-        #if DEBUG
-        .overlay(alignment: .bottomLeading) {
-            if isPickingDestination, startTransition == nil {
-                StartTransitionDebugToggle()
-                    .padding(.leading, 16)
-                    .padding(.bottom, max(plannerSheetOcclusion, bottomSafeInset) + 12)
-            }
-        }
-        #endif
-        // ===== 1.3 收尾删除 到此为止 =====
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
@@ -1051,13 +1040,8 @@ struct ContentView: View {
         if hasConsent { location.requestAuthorizationIfNeeded() }
         withAnimation(motion) { model.confirmSettings() }
         guard model.page == .calculating else { return }
-        // ===== 1.3 收尾删除：调试构建用切换按钮选的那套；删除时只留 #else 里那一行 =====
-        #if DEBUG
-        let style = StartTransitionStyle.debugChoice
-        #else
+        // 1.3 定为 A（波纹与路线）；换成 B 只改 StartTransitionStyle.standard 一行。
         let style = StartTransitionStyle.standard
-        #endif
-        // ===== 1.3 收尾删除 到此为止 =====
         startTransitionTouch = touch
         startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
     }
