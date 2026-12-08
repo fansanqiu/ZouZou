@@ -98,3 +98,26 @@ struct StartTransitionTests {
         }
     }
 }
+
+/// #72：过场盖住屏幕之前，面板与候选路线都不动；盖住之后才撤。取消后永远不算盖住。
+extension StartTransitionTests {
+    @Test func theScreenIsNotCoveredTheMomentTheTransitionStarts() {
+        for style in StartTransitionStyle.allCases {
+            let transition = StartTransition(style: style, reduceMotion: false, startedAt: start)
+            // 刚开始那一拍：波纹还没扩满 / 模糊还没成形，面板与候选路线都还在。
+            #expect(!transition.coversScreen(at: at(0)))
+            #expect(!transition.coversScreen(at: at(transition.openingSeconds - 0.01)))
+            // 开场走完（波纹扩满、模糊成形）才算盖住。
+            #expect(transition.coversScreen(at: at(transition.openingSeconds)))
+        }
+    }
+
+    @Test func cancelledTransitionNeverCoversTheScreen() {
+        for style in StartTransitionStyle.allCases {
+            var transition = StartTransition(style: style, reduceMotion: false, startedAt: start)
+            transition.cancel()
+            #expect(!transition.coversScreen(at: at(0.5)))
+            #expect(!transition.coversScreen(at: at(3)))
+        }
+    }
+}

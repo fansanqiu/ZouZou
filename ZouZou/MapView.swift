@@ -809,9 +809,9 @@ struct RouteMapView: UIViewRepresentable {
                 // Use the same validated native annotation snapshot, with no coordinate conversion.
                 // On the picker the blue dot lands on the pin tip, so the pin keeps pointing at where you are.
                 let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin, sheetHeight: sheetHeight)
-                let outcome = viewport.hasRoomForLocationButton(sheetHeight: sheetHeight)
-                    ? self.recenter(fix.coordinate, at: anchor, requestID: id, on: map, animated: !input.reduceMotion)
-                    : .failed
+                // 页面已经判定按钮可用（地图上放得下，或落在面板标题行里）：这里不再按可见高度否决。
+                let outcome = self.recenter(fix.coordinate, at: anchor, requestID: id, on: map,
+                                            animated: !input.reduceMotion)
                 if outcome != .failed, input.showsCenterPin { self.userClaimedPickerCamera = true }
                 // An animated recenter reports when its flight ends.
                 if outcome != .started { input.onPlannerLocationApplied(id, outcome == .done) }

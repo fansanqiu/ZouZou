@@ -102,4 +102,10 @@ struct StartTransition: Equatable, Sendable {
     }
 
     func entersNavigation(at now: Date) -> Bool { phase(at: now) == .entering }
+
+    /// 波纹扩满 / 模糊成形之后整屏才被盖住：盖住之前不动面板、不清候选路线，取消后永远不算盖住。
+    func coversScreen(at now: Date) -> Bool {
+        guard !isCancelled else { return false }
+        return now.timeIntervalSince(startedAt) >= openingSeconds
+    }
 }

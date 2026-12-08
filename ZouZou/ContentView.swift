@@ -68,7 +68,7 @@ struct ContentView: View {
     @State private var plannerLocation = PlannerLocationRequest()
     @State private var plannerLocationTask: Task<Void, Never>?
     @State private var plannerLocationError: PlannerLocationError?
-    /// 上一次回到当前位置失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
+    /// 上一次回到原位失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
     @State private var plannerLocationFailed = false
     /// 地图停稳时蓝点是否偏离大头针、比例尺是否偏离默认；还没报上来时按位置偏处理，按钮先露出来。
     @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
@@ -82,6 +82,8 @@ struct ContentView: View {
     @State private var startTransition: StartTransition?
     /// 波纹起点：「开始」按钮中心（全局坐标）。
     @State private var startTransitionTouch: CGPoint?
+    /// 过场已经把整屏盖住（波纹扩满 / 模糊成形）：到这一步才撤面板、清候选路线。
+    @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -111,8 +113,8 @@ struct ContentView: View {
     }
     private var mapRoutes: [RouteCandidate] {
         if let route = navigation.route { return [route] }
-        // 过场期间地图不画候选路线，免得镜头在暗场或模糊下面飞去框路线。
-        if isPickingDestination || startTransition != nil { return [] }
+        // 过场盖住屏幕之后地图不画候选路线，免得镜头在暗场或模糊下面飞去框路线。
+        if isPickingDestination || startTransitionCovered { return [] }
         // 时长被调成直达：地图只画这一条直达路线。
         if model.isDurationAdjusted, let plan = model.plan { return [plan.recommended] }
         return model.plan?.routes ?? []
@@ -120,8 +122,11 @@ struct ContentView: View {
     private var mapSelectedRouteID: UUID? {
         navigation.route?.id ?? model.selectedRoute?.id
     }
+    /// 过场正开场、还没盖住屏幕：面板与候选路线都保持原样，「开始」之后不跳一下（#72）。
+    private var isStartTransitionOpening: Bool { startTransition != nil && !startTransitionCovered }
     private var isPlannerSheetPresented: Bool {
-        hasConsent && !isWideLayout && !navigation.isActive && summary == nil && !isCalculating && startTransition == nil
+        hasConsent && !isWideLayout && !navigation.isActive && summary == nil
+            && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
     }
     private var plannerSheetOcclusion: CGFloat {
         // The panel's layout height does not include the bottom hardware safe area.
@@ -130,8 +135,11 @@ struct ContentView: View {
 
     private var plannerLocationAvailable: Bool {
         guard hasConsent, !navigation.isActive, summary == nil, !showingConsent, !showingInfo,
-              isWideLayout || (sheetDetent != .large && sheetHeight > 0), let plannerViewport else { return false }
-        return plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
+              let plannerViewport else { return false }
+        if isWideLayout { return true }
+        guard sheetHeight > 0 else { return false }
+        // 小屏运动设置退到 .large 时地图上放不下，按钮改在面板里，这里跟着放行。
+        return showsRecenterInsidePanel || plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
     }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
@@ -318,8 +326,14 @@ struct ContentView: View {
         }
         // 过场计时：到点进导航；2.5 秒还没算完就撤掉过场、回到算路卡片，之后算完照常直接进导航。
         .task(id: startTransition) {
-            guard let transition = startTransition else { return }
+            guard let transition = startTransition else {
+                startTransitionCovered = false
+                return
+            }
             while !Task.isCancelled {
+                // 盖住屏幕是撤面板、清候选路线的开关；取消时 coversScreen 为假，面板原样回来。
+                let covered = transition.coversScreen(at: .now)
+                if covered != startTransitionCovered { startTransitionCovered = covered }
                 switch transition.phase(at: .now) {
                 case .entering:
                     finishStartTransition()
@@ -373,7 +387,7 @@ struct ContentView: View {
                     .frame(minWidth: 360, maxWidth: .infinity)
             }
 
-            if !navigation.isActive, summary == nil, !isCalculating, startTransition == nil {
+            if !navigation.isActive, summary == nil, !startTransitionCovered, (!isCalculating || isStartTransitionOpening) {
                 // 侧栏有自己的导航栈，首页与运动设置依次切换。
                 NavigationStack {
                     panel
@@ -391,15 +405,7 @@ struct ContentView: View {
     private var panel: some View {
         switch model.page {
         case .settings:
-            SportSettingsView(
-                model: model,
-                isWideLayout: isWideLayout,
-                close: closeRoutePage,
-                // 定时往返由「开始」直接进导航，其余进算路卡片。
-                confirm: confirmSettings,
-                onDurationEditingChange: durationEditingChanged
-            )
-            .toolbar(.hidden, for: .navigationBar)
+            settingsPanel
         case .home:
             DestinationPickerView(
                 model: model,
@@ -416,10 +422,28 @@ struct ContentView: View {
             )
             .toolbar(.hidden, for: .navigationBar)
         case .calculating, .failed:
-            // 算路卡片通常浮在地图上；这里是宽屏侧栏的兼容展示。
-            calculatingCard
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            if isStartTransitionOpening {
+                // 过场还没盖住屏幕：面板保持运动设置原样，盖住之后才允许收起（#72）。
+                settingsPanel
+            } else {
+                // 算路卡片通常浮在地图上；这里是宽屏侧栏的兼容展示。
+                calculatingCard
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
         }
+    }
+
+    private var settingsPanel: some View {
+        SportSettingsView(
+            model: model,
+            isWideLayout: isWideLayout,
+            close: closeRoutePage,
+            // 定时往返由「开始」直接进导航，其余进算路卡片。
+            confirm: confirmSettings,
+            onDurationEditingChange: durationEditingChanged,
+            headerAccessory: panelHeaderAccessory
+        )
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private var calculatingCard: some View {
@@ -745,10 +769,21 @@ struct ContentView: View {
                                        wideLayout: isWideLayout)
     }
 
+    /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
+    private var showsRecenterInsidePanel: Bool {
+        !isWideLayout && model.page == .settings && recenterOverlayTop == nil
+    }
+
+    /// 设置页标题行右侧的「回到原位」；不落在这里时保持那颗 44×44 的空位。
+    private var panelHeaderAccessory: AnyView? {
+        guard showsRecenterInsidePanel, showsRecenterButton else { return nil }
+        return AnyView(plannerLocationButton)
+    }
+
     /// 浮在地图上的「回到原位」：贴面板右上角外侧，出现或隐藏都不参与面板布局。
     private var recenterOverlay: some View {
         ZStack {
-            if showsRecenterButton, let top = recenterOverlayTop {
+            if showsRecenterButton, !showsRecenterInsidePanel, let top = recenterOverlayTop {
                 plannerLocationButton
                     .padding(.top, top)
                     .padding(.trailing, RecenterOverlayLayout.trailing)
@@ -862,7 +897,7 @@ struct ContentView: View {
             // 用较旧的定位先移过去时请求还在等新定位校正；校正落地不再重复播报。
             let awaitingCorrection = plannerLocation.phase == .refreshing
             if awaitingCorrection || !plannerLocation.isCorrecting {
-                AccessibilityNotification.Announcement("已回到当前位置").post()
+                AccessibilityNotification.Announcement("已回到原位").post()
             }
             plannerLocationFailed = false
             if !awaitingCorrection { cancelPlannerLocation() }
@@ -1247,7 +1282,7 @@ struct RecenterButton: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("回到当前位置")
+        .accessibilityLabel("回到原位")
         .accessibilityHint("将地图移回你所在的位置")
     }
 }

@@ -20,6 +20,7 @@ enum UserCenterRow: CaseIterable, Identifiable {
         }
     }
 
+    // 1.3 评审遗留：这个属性没有调用方（打开哪一页由 UserCenterView 自己映射），确认后可删。
     /// 点这一行以 sheet 打开的页面。
     var page: SecondaryPage {
         switch self {

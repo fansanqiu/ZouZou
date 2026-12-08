@@ -143,10 +143,9 @@ struct HiddenMapStage: View {
             .animation(.easeInOut(duration: 0.4), value: hasConverged)
         } else if isDue {
             // 减少动态 / 低电量：静态箭头按同一档收窄两翼，刻度环按同一档变密；换档直接切换、不做动画。
-            Image(systemName: "location.north.fill")
-                .font(.system(size: 92, weight: .semibold))
-                .foregroundStyle(Color(.secondaryLabel))
-                .scaleEffect(x: HiddenMapProximity.wingScale(for: proximityStage), y: 1)
+            HiddenMapArrowShape(outline: HiddenMapProximity.outline(for: proximityStage))
+                .fill(Color(.secondaryLabel))
+                .frame(width: 92, height: 92)
                 .rotationEffect(.degrees(pointerRotation))
                 .frame(width: HiddenMapScene.canvasSide, height: HiddenMapScene.canvasSide)
                 .overlay { HiddenMapTickRing(stage: proximityStage) }
@@ -328,6 +327,20 @@ struct HiddenMapParticleCanvas: View {
             )
             context.fill(Path(ellipseIn: rect), with: .color(color.opacity(drift.opacity)))
         }
+    }
+}
+
+/// 静态箭头：和聚拢后的 40 个点同一套归一化轮廓，收窄时只有两翼移动，箭杆宽度与长度不变。
+private struct HiddenMapArrowShape: Shape {
+    let outline: [HiddenMapConvergence.Point]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addLines(outline.map {
+            CGPoint(x: rect.minX + $0.x * rect.width, y: rect.minY + $0.y * rect.height)
+        })
+        path.closeSubpath()
+        return path
     }
 }
 

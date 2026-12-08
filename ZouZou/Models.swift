@@ -235,7 +235,7 @@ extension Place {
 
     /// 绕圈记录的名字。
     static let loopName = "我的位置附近"
-    /// 最近使用里的绕圈记录：编号带 recent-loop- 前缀，选中时回到当前位置绕圈。
+    /// 最近使用里的绕圈记录：编号带 recent-loop- 前缀，选中时回到原位绕圈。
     static func loopRecord(at coordinate: Coordinate) -> Place {
         Place(id: "recent-loop-\(coordinate.latitude),\(coordinate.longitude)",
               name: loopName, subtitle: "绕圈", coordinate: coordinate)
