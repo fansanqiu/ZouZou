@@ -12,9 +12,78 @@ struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     let meters: Double
     /// 平均速度（公里/时）；距离太短算不出时为 nil，规则与结束卡片相同。
     let averageKilometersPerHour: Double?
-    let coordinates: [Coordinate]
+    /// 规划时的整条路线（Apple 地图返回的路线点，不是实际走过的）。
+    let plannedCoordinates: [Coordinate]
+    /// 导航中逐点累积的实际轨迹，写入前已按 `HistoryTrack.minimumSpacingMeters` 抽样；1.3 之前的记录为空。
+    let travelledCoordinates: [Coordinate]
     /// 终点名；绕圈 / 定时往返为 nil。
     let destinationName: String?
+}
+
+/// 实际轨迹的抽样：控制 500 条长期记录的文件体积。
+enum HistoryTrack {
+    /// 抽样最小间距（米）。定位已按 5 米间隔、精度 ≤50 米过滤，20 米约四个定位点一格：
+    /// 更密只是把定位噪声记成弯折，白占体积；更疏会把一次转弯画成一根斜线。
+    /// 按它算，一条 3 公里散步约 150 个点、一条记录约 6 KB，500 条约 3 MB。
+    nonisolated static let minimumSpacingMeters: Double = 20
+
+    /// 首点必留；之后每个点离上次保留点至少 `minimumSpacingMeters` 才留；末点必留。
+    /// 空轨迹给空数组，单点原样返回，因此读取方不用单独处理过短的轨迹。
+    static func sampled(
+        _ track: [Coordinate],
+        minimumSpacingMeters: Double = HistoryTrack.minimumSpacingMeters
+    ) -> [Coordinate] {
+        guard let first = track.first else { return [] }
+        var kept = [first]
+        var lastKept = first
+        for point in track.dropFirst() where point.distance(to: lastKept) >= minimumSpacingMeters {
+            kept.append(point)
+            lastKept = point
+        }
+        // 末点必留；它刚好就是上一个保留点时不必重复。
+        if let last = track.last, last != lastKept { kept.append(last) }
+        return kept
+    }
+}
+
+extension HistoryRecord {
+    private enum CodingKeys: String, CodingKey {
+        case id, startedAt, endedAt, activity, elapsedSeconds, meters, averageKilometersPerHour
+        case plannedCoordinates, travelledCoordinates, destinationName
+        /// 1.3 之前的规划路线键名；只读，写出时用 `plannedCoordinates`。
+        case legacyCoordinates = "coordinates"
+    }
+
+    /// 旧记录只有规划路线；缺实际轨迹时给空数组，不让整份文件读不出来。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        endedAt = try container.decode(Date.self, forKey: .endedAt)
+        activity = try container.decode(Activity.self, forKey: .activity)
+        elapsedSeconds = try container.decode(TimeInterval.self, forKey: .elapsedSeconds)
+        meters = try container.decode(Double.self, forKey: .meters)
+        averageKilometersPerHour = try container.decodeIfPresent(Double.self, forKey: .averageKilometersPerHour)
+        plannedCoordinates = try container.decodeIfPresent([Coordinate].self, forKey: .plannedCoordinates)
+            ?? container.decodeIfPresent([Coordinate].self, forKey: .legacyCoordinates)
+            ?? []
+        travelledCoordinates = try container.decodeIfPresent([Coordinate].self, forKey: .travelledCoordinates) ?? []
+        destinationName = try container.decodeIfPresent(String.self, forKey: .destinationName)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(startedAt, forKey: .startedAt)
+        try container.encode(endedAt, forKey: .endedAt)
+        try container.encode(activity, forKey: .activity)
+        try container.encode(elapsedSeconds, forKey: .elapsedSeconds)
+        try container.encode(meters, forKey: .meters)
+        try container.encodeIfPresent(averageKilometersPerHour, forKey: .averageKilometersPerHour)
+        try container.encode(plannedCoordinates, forKey: .plannedCoordinates)
+        try container.encode(travelledCoordinates, forKey: .travelledCoordinates)
+        try container.encodeIfPresent(destinationName, forKey: .destinationName)
+    }
 }
 
 extension HistoryRecord {
@@ -31,7 +100,8 @@ extension HistoryRecord {
             averageKilometersPerHour: EndCardFormatting.kilometersPerHour(
                 seconds: summary.elapsedSeconds, meters: summary.travelledMeters
             ),
-            coordinates: summary.coordinates,
+            plannedCoordinates: summary.coordinates,
+            travelledCoordinates: HistoryTrack.sampled(summary.travelledCoordinates),
             destinationName: summary.destinationName
         )
     }
