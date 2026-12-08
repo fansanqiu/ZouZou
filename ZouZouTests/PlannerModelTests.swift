@@ -1055,7 +1055,7 @@ struct PlannerModelTests {
 
     // MARK: - R1 首页重做：最近与估算
 
-    @Test func homeRecentsAreAtMostTwoInOrderAndNeverLoopRecords() {
+    @Test func homeRecentsAreAtMostThreeInOrderAndNeverLoopRecords() {
         let model = makeBareModel(preferences: isolatedPreferences())
         func place(_ id: String, _ lat: Double) -> Place {
             Place(id: id, name: id, subtitle: "\(id)路", coordinate: Coordinate(latitude: lat, longitude: 1))
@@ -1064,10 +1064,11 @@ struct PlannerModelTests {
         model.recordRecent(place("b", 2))
         model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 5, longitude: 5)))
         model.recordRecent(place("c", 3))
+        model.recordRecent(place("d", 4))
 
-        #expect(model.homeRecents.map(\.id) == ["c", "b"])
+        #expect(model.homeRecents.map(\.id) == ["d", "c", "b"])
         #expect(model.homeRecents.allSatisfy { !$0.isLoopRecord })
-        #expect(model.recentPlaces.count == 4)
+        #expect(model.recentPlaces.count == 5)
     }
 
     @Test func homeRecentsAreEmptyWhenOnlyLoopRecordsExist() {
@@ -1087,6 +1088,15 @@ struct PlannerModelTests {
 
         model.recordRecent(Place.pin(at: Coordinate(latitude: 1, longitude: 1), name: "人民路 1 号"))
         #expect(model.recentPlaces.map(\.name) == ["人民路 1 号"])
+    }
+
+    @Test func recentDetailIsTheAddressAndMissingWhenEmpty() {
+        let withAddress = Place(id: "a", name: "人民公园", subtitle: "南京西路 231 号", coordinate: Coordinate(latitude: 1, longitude: 1))
+        let crampedAddress = Place(id: "b", name: "人民公园", subtitle: "   ", coordinate: Coordinate(latitude: 1, longitude: 1))
+        let noAddress = Place(id: "c", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 1, longitude: 1))
+        #expect(withAddress.recentDetail == "南京西路 231 号")
+        #expect(crampedAddress.recentDetail == nil)
+        #expect(noAddress.recentDetail == nil)
     }
 
     @Test func homeRecentsHideStoredEntriesWithoutSpecificName() {

@@ -8,6 +8,8 @@ struct DestinationPickerView: View {
     let isWideLayout: Bool
     /// 点一项地点：进运动设置（还没同意地图服务时先出同意卡，由调用方处理）。
     let choose: (Place) -> Void
+    /// 点一条最近使用：先把地图移到该地点，再进运动设置。
+    var chooseRecent: (Place) -> Void = { _ in }
     /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
     var focus: (Place) -> Void = { _ in }
     /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
@@ -327,7 +329,7 @@ struct DestinationPickerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// 最近使用：只有地址的浅绿胶囊，最新在左，长按可移除；首页最多两条。为空时给一句说明。
+    /// 最近使用：纵向列表，主行地点名、副行地址；整行可点，长按可移除。首页最多三条。为空时给一句说明。
     @ViewBuilder
     private var recentSection: some View {
         if model.homeRecents.isEmpty {
@@ -337,43 +339,57 @@ struct DestinationPickerView: View {
                 Text("最近使用")
                     .font(.headline)
                     .foregroundStyle(.primary)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(model.homeRecents) { place in
-                            Button { choose(place) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: place.isLoopRecord ? "arrow.triangle.capsulepath" : "mappin.and.ellipse")
-                                        .font(.system(size: 18, weight: .regular))
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color.cardBackground, in: .circle)
-                                    Text(place.recentChipText)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(Color.accentColor)
-                                        .lineLimit(1)
-                                }
-                                .padding(.leading, 4)
-                                .padding(.trailing, 14)
-                                .frame(height: 44)
-                                .background(Color.accentSoft, in: .capsule)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
-                            .contextMenu {
-                                Button("移除", systemImage: "trash", role: .destructive) {
-                                    model.removeRecent(place)
-                                }
-                            }
-                            .accessibilityLabel(place.recentText)
-                            .accessibilityHint("长按可以移除")
-                        }
+                VStack(spacing: 0) {
+                    ForEach(Array(model.homeRecents.enumerated()), id: \.element.id) { index, place in
+                        if index > 0 { Divider().padding(.leading, 52) }
+                        recentRow(place)
                     }
-                    .padding(.vertical, 2)
                 }
-                .scrollIndicators(.hidden)
+                .background(Color.cardBackground, in: .rect(cornerRadius: 16))
             }
             .padding(.horizontal, 16)
         }
+    }
+
+    /// 一条最近使用：主行地点名、副行地址（没有地址时只显示主行）。整行可点，高至少 44。
+    private func recentRow(_ place: Place) -> some View {
+        Button {
+            chooseRecent(place)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let detail = place.recentDetail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
+        .contextMenu {
+            Button("移除", systemImage: "trash", role: .destructive) {
+                model.removeRecent(place)
+            }
+        }
+        .accessibilityLabel(place.recentDetail.map { "\(place.name)，\($0)" } ?? place.name)
+        .accessibilityHint("长按可以移除")
     }
 
     /// 最近使用为空：居中的符号加两行说明，跟随动态字体。
