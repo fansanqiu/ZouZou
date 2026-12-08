@@ -203,8 +203,10 @@ struct NavigationCameraMachine: Equatable, Sendable {
     }
 }
 
+// 1.3 评审遗留：本文件同时放着镜头状态机、总览取景与转向文案三件事，职责过多，待拆成三个文件。
 /// 总览取景：剩余路线（当前位置 + 还没走过的路线点）的包围盒，四周让出转向卡与底部面板。
 enum NavigationOverview {
+    // 1.3 评审遗留：一个矩形用四个 Double 表达，与 Coordinate 重复，待收成一个共用类型。
     struct Box: Equatable, Sendable {
         let minLatitude: Double
         let maxLatitude: Double

@@ -166,6 +166,7 @@ struct StartTransitionView: View {
         }
     }
 
+    // 1.3 评审遗留：与 SummaryView 的折线缩略图各写了一套同样的投影数学，待提成共用函数。
     /// 经纬度等比缩放进框里并居中（经度按纬度余弦压缩），与结束卡片的折线缩略图同一种投影。
     nonisolated private static func projected(_ route: [Coordinate], in box: CGRect) -> [CGPoint] {
         guard route.count > 1 else { return [] }
