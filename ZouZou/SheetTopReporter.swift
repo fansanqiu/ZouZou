@@ -62,12 +62,14 @@ struct SheetTopReporter: UIViewRepresentable {
         }
 
         @objc private func tick() {
-            guard let sheet, let target = sheet.view.superview, let presented = sheet.view.layer.presentation() else {
+            guard let sheet, let window, let presented = sheet.view.layer.presentation() else {
                 report(nil)
                 return
             }
-            let frame = presented.convert(presented.bounds, to: target.layer)
-            report(frame.minY)
+            // 一定要落到 window.layer：面板控制器的 view 在容器里，模型坐标是 0，
+            // 换算到容器上会得到 0，按钮会被当成「贴不到面板」钉到指南针那边去。
+            let inWindow = presented.convert(presented.bounds, to: window.layer)
+            report(inWindow.minY)
         }
 
         /// 位置没变就不写状态，免得每帧都让 SwiftUI 重算一遍。
