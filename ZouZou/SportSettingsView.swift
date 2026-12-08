@@ -8,6 +8,8 @@ struct SportSettingsView: View {
     /// 参数是「开始」按钮中心（全局坐标），过场的波纹从这里扩开。
     let confirm: (CGPoint?) -> Void
     var onDurationEditingChange: (Bool) -> Void = { _ in }
+    /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
+    var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isDurationFocused: Bool
@@ -124,9 +126,13 @@ struct SportSettingsView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                Color.clear.frame(width: 44, height: 44)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                if let headerAccessory {
+                    headerAccessory
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
             }
             Text(model.settingsSubtitle)
                 .font(.subheadline)

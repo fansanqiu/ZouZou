@@ -135,8 +135,11 @@ struct ContentView: View {
 
     private var plannerLocationAvailable: Bool {
         guard hasConsent, !navigation.isActive, summary == nil, !showingConsent, !showingInfo,
-              isWideLayout || (sheetDetent != .large && sheetHeight > 0), let plannerViewport else { return false }
-        return plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
+              let plannerViewport else { return false }
+        if isWideLayout { return true }
+        guard sheetHeight > 0 else { return false }
+        // 小屏运动设置退到 .large 时地图上放不下，按钮改在面板里，这里跟着放行。
+        return showsRecenterInsidePanel || plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
     }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
@@ -437,7 +440,8 @@ struct ContentView: View {
             close: closeRoutePage,
             // 定时往返由「开始」直接进导航，其余进算路卡片。
             confirm: confirmSettings,
-            onDurationEditingChange: durationEditingChanged
+            onDurationEditingChange: durationEditingChanged,
+            headerAccessory: panelHeaderAccessory
         )
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -765,10 +769,21 @@ struct ContentView: View {
                                        wideLayout: isWideLayout)
     }
 
+    /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
+    private var showsRecenterInsidePanel: Bool {
+        !isWideLayout && model.page == .settings && recenterOverlayTop == nil
+    }
+
+    /// 设置页标题行右侧的「回到原位」；不落在这里时保持那颗 44×44 的空位。
+    private var panelHeaderAccessory: AnyView? {
+        guard showsRecenterInsidePanel, showsRecenterButton else { return nil }
+        return AnyView(plannerLocationButton)
+    }
+
     /// 浮在地图上的「回到原位」：贴面板右上角外侧，出现或隐藏都不参与面板布局。
     private var recenterOverlay: some View {
         ZStack {
-            if showsRecenterButton, let top = recenterOverlayTop {
+            if showsRecenterButton, !showsRecenterInsidePanel, let top = recenterOverlayTop {
                 plannerLocationButton
                     .padding(.top, top)
                     .padding(.trailing, RecenterOverlayLayout.trailing)
