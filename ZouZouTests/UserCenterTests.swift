@@ -28,6 +28,7 @@ struct UserCenterTests {
         #expect(SecondaryPage.about.closeLabel == "关闭关于页")
         #expect(SecondaryPage.search.closeLabel == "关闭搜索")
         #expect(SecondaryPage.history.closeLabel == "关闭历史")
+        #expect(SecondaryPage.historyDetail.closeLabel == "关闭历史详情")
     }
 
     // MARK: - 网址
