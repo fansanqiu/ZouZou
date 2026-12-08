@@ -698,6 +698,22 @@ struct RoutePlannerTests {
         #expect(controller.lastSpokenText == "已到达目的地")
     }
 
+    /// 历史要两条线：规划路线之外，导航中逐次定位都留下来；隐藏地图期间也不停。
+    @MainActor
+    @Test func collectsTheTravelledTrackEvenWhileTheMapIsHidden() {
+        let (controller, _, startedAt) = makeGuidanceController()
+        #expect(controller.travelledCoordinates.isEmpty)
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.001), now: startedAt.addingTimeInterval(30))
+        controller.isMapHidden = true
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.002), now: startedAt.addingTimeInterval(60))
+        #expect(controller.travelledCoordinates == [
+            Coordinate(latitude: 0, longitude: 0.001),
+            Coordinate(latitude: 0, longitude: 0.002),
+        ])
+        controller.stop()
+        #expect(controller.travelledCoordinates.isEmpty)
+    }
+
     @Test func prioritizesRoutesBelowSeventyPercentOverlap() throws {
         let baseCoordinates = coordinates(row: 0)
         let recommended = RouteCandidate(distanceMeters: 5_000, durationSeconds: 1_800, coordinates: baseCoordinates)

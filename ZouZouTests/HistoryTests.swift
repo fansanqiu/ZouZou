@@ -19,7 +19,8 @@ struct HistoryStoreTests {
             elapsedSeconds: 1_800,
             meters: 3_000,
             averageKilometersPerHour: 6,
-            coordinates: [Coordinate(latitude: 31.2, longitude: 121.4), Coordinate(latitude: 31.21, longitude: 121.41)],
+            plannedCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4), Coordinate(latitude: 31.21, longitude: 121.41)],
+            travelledCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
             destinationName: "外滩"
         )
     }
@@ -73,13 +74,24 @@ struct HistoryStoreTests {
 
 /// 结束卡片 → 历史记录：只有满 5 分钟的成功记录才入库。
 struct HistoryRecordTests {
-    private func summary(seconds: TimeInterval, meters: Double = 3_000) -> WorkoutSummary {
+    private let origin = Coordinate(latitude: 31.2, longitude: 121.4)
+
+    private func track(meters: [Double]) -> [Coordinate] {
+        meters.map { origin.point(bearingDegrees: 90, distanceMeters: $0) }
+    }
+
+    private func summary(
+        seconds: TimeInterval,
+        meters: Double = 3_000,
+        travelled: [Coordinate] = []
+    ) -> WorkoutSummary {
         WorkoutSummary(
             activity: .running,
             targetMinutes: 30,
             elapsedSeconds: seconds,
             travelledMeters: meters,
             coordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
+            travelledCoordinates: travelled,
             destinationName: "外滩",
             endedAt: Date(timeIntervalSince1970: 1_800_001_800),
             startedAt: Date(timeIntervalSince1970: 1_800_000_000)
@@ -98,7 +110,8 @@ struct HistoryRecordTests {
         #expect(item.averageKilometersPerHour == 6)
         #expect(item.startedAt == Date(timeIntervalSince1970: 1_800_000_000))
         #expect(item.endedAt == Date(timeIntervalSince1970: 1_800_001_800))
-        #expect(item.coordinates == [Coordinate(latitude: 31.2, longitude: 121.4)])
+        #expect(item.plannedCoordinates == [Coordinate(latitude: 31.2, longitude: 121.4)])
+        #expect(item.travelledCoordinates.isEmpty)
         #expect(item.destinationName == "外滩")
         #expect(HistoryRecord(summary: summary(seconds: 300)) != nil)
     }
@@ -106,6 +119,165 @@ struct HistoryRecordTests {
     @Test func tooShortADistanceHasNoAverageSpeed() throws {
         let item = try #require(HistoryRecord(summary: summary(seconds: 600, meters: 40)))
         #expect(item.averageKilometersPerHour == nil)
+    }
+
+    /// 同一条记录里两条线分开存：规划路线原样保留，实际轨迹按最小间距抽样。
+    @Test func storesBothThePlannedRouteAndTheSampledTravelledTrack() throws {
+        let raw = track(meters: Array(stride(from: 0.0, through: 100, by: 5)))
+        let item = try #require(HistoryRecord(summary: summary(seconds: 1_800, travelled: raw)))
+        #expect(item.plannedCoordinates == [Coordinate(latitude: 31.2, longitude: 121.4)])
+        #expect(item.travelledCoordinates == HistoryTrack.sampled(raw))
+        #expect(item.travelledCoordinates.count < raw.count)
+    }
+
+    /// 没有实际轨迹、或只收到一个点时，记录照写，读取方拿到空数组或单点。
+    @Test func emptyOrSinglePointTrackStillMakesARecord() throws {
+        let empty = try #require(HistoryRecord(summary: summary(seconds: 1_800)))
+        #expect(empty.travelledCoordinates.isEmpty)
+        let single = try #require(HistoryRecord(summary: summary(seconds: 1_800, travelled: track(meters: [0]))))
+        #expect(single.travelledCoordinates.count == 1)
+    }
+}
+
+/// 实际轨迹抽样：按最小间距丢点，首尾点始终保留，控制 500 条记录的文件体积。
+struct HistoryTrackTests {
+    private let origin = Coordinate(latitude: 31.2, longitude: 121.4)
+
+    private func track(meters: [Double]) -> [Coordinate] {
+        meters.map { origin.point(bearingDegrees: 90, distanceMeters: $0) }
+    }
+
+    @Test func emptyOrSinglePointComesBackUnchanged() {
+        #expect(HistoryTrack.sampled([]).isEmpty)
+        let one = track(meters: [3])
+        #expect(HistoryTrack.sampled(one) == one)
+        #expect(HistoryTrack.sampled(one, minimumSpacingMeters: 20) == one)
+    }
+
+    /// 两点相距不到阈值也都要留：首点和末点不许丢。
+    @Test func twoPointsCloserThanTheThresholdAreBothKept() {
+        let raw = track(meters: [0, 5])
+        #expect(HistoryTrack.sampled(raw, minimumSpacingMeters: 20) == raw)
+    }
+
+    /// 每 5 米一个定位点、阈值 12 米：每第三个点留下；末点 100 距上一个只有 10 米，仍保留。
+    @Test func keepsEveryThirdPointAndAlwaysTheLastOne() {
+        let raw = track(meters: Array(stride(from: 0.0, through: 100, by: 5)))
+        #expect(HistoryTrack.sampled(raw, minimumSpacingMeters: 12) == track(meters: [0, 15, 30, 45, 60, 75, 90, 100]))
+    }
+
+    /// 弯曲轨迹：除末点那一段，相邻保留点都不小于阈值；方向变化不会被抹平成一串同向点。
+    @Test func adjacentKeptPointsAreAtLeastTheMinimumSpacingApart() {
+        let raw = (0...40).map { index in
+            origin.point(bearingDegrees: Double(index * 3), distanceMeters: Double(index) * 9)
+        }
+        let sampled = HistoryTrack.sampled(raw, minimumSpacingMeters: 20)
+        #expect(sampled.first == raw.first)
+        #expect(sampled.last == raw.last)
+        #expect(sampled.count > 2)
+        for (a, b) in Array(zip(sampled, sampled.dropFirst())).dropLast() {
+            #expect(a.distance(to: b) >= 20)
+        }
+    }
+
+    @Test func sampleSpacingIsTwentyMeters() {
+        #expect(HistoryTrack.minimumSpacingMeters == 20)
+    }
+}
+
+/// 编码兼容：1.3 之前只有规划路线（键名 coordinates）的历史文件仍要读出来，且能继续追加。
+struct HistoryCodingTests {
+    /// 旧文件里的记录形态：只有 coordinates，没有实际轨迹。
+    private struct LegacyRecord: Codable {
+        let id: UUID
+        let startedAt: Date
+        let endedAt: Date
+        let activity: Activity
+        let elapsedSeconds: TimeInterval
+        let meters: Double
+        let averageKilometersPerHour: Double?
+        let coordinates: [Coordinate]
+        let destinationName: String?
+    }
+
+    private func makeStore() -> HistoryStore {
+        HistoryStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("history-coding-tests-\(UUID().uuidString)", isDirectory: true))
+    }
+
+    private func legacyRecord() -> LegacyRecord {
+        LegacyRecord(
+            id: UUID(),
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_800_001_800),
+            activity: .walking,
+            elapsedSeconds: 1_800,
+            meters: 3_000,
+            averageKilometersPerHour: 6,
+            coordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
+            destinationName: "外滩"
+        )
+    }
+
+    private func writeLegacy(_ records: [LegacyRecord], to store: HistoryStore) throws {
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(records)
+        try data.write(to: store.directory.appendingPathComponent(HistoryStore.fileName))
+    }
+
+    @Test func legacyFileWithoutTravelledTrackStillReadsAndKeepsItsPlannedRoute() throws {
+        let store = makeStore()
+        let legacy = legacyRecord()
+        try writeLegacy([legacy], to: store)
+        let loaded = store.all()
+        #expect(loaded.count == 1)
+        #expect(loaded.first?.plannedCoordinates == legacy.coordinates)
+        #expect(loaded.first?.travelledCoordinates.isEmpty == true)
+    }
+
+    @Test func appendingKeepsRecordsWrittenBeforeTheChange() throws {
+        let store = makeStore()
+        let legacy = legacyRecord()
+        try writeLegacy([legacy], to: store)
+        let fresh = HistoryRecord(
+            id: UUID(),
+            startedAt: Date(timeIntervalSince1970: 1_800_003_600),
+            endedAt: Date(timeIntervalSince1970: 1_800_005_400),
+            activity: .running,
+            elapsedSeconds: 1_800,
+            meters: 3_000,
+            averageKilometersPerHour: 6,
+            plannedCoordinates: [Coordinate(latitude: 31.3, longitude: 121.5)],
+            travelledCoordinates: [Coordinate(latitude: 31.3, longitude: 121.5)],
+            destinationName: "外滩"
+        )
+        try store.append(fresh)
+        let loaded = store.all()
+        #expect(loaded.count == 2)
+        #expect(loaded.first?.id == legacy.id)
+        #expect(loaded.last == fresh)
+    }
+
+    /// 新写入的文件用两个一眼能分的键；旧键不再出现。
+    @Test func newRecordsEncodePlannedAndTravelledUnderSeparateKeys() throws {
+        let record = HistoryRecord(
+            id: UUID(),
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_800_001_800),
+            activity: .walking,
+            elapsedSeconds: 1_800,
+            meters: 3_000,
+            averageKilometersPerHour: 6,
+            plannedCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
+            travelledCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
+            destinationName: "外滩"
+        )
+        let data = try JSONEncoder().encode(record)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["plannedCoordinates"] != nil)
+        #expect(object["travelledCoordinates"] != nil)
+        #expect(object["coordinates"] == nil)
+        #expect(try JSONDecoder().decode(HistoryRecord.self, from: data) == record)
     }
 }
 
@@ -132,7 +304,8 @@ struct HistoryListTests {
             elapsedSeconds: seconds,
             meters: meters,
             averageKilometersPerHour: nil,
-            coordinates: [],
+            plannedCoordinates: [],
+            travelledCoordinates: [],
             destinationName: nil
         )
     }
