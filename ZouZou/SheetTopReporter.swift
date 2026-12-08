@@ -1,0 +1,81 @@
+import SwiftUI
+import UIKit
+
+/// 面板被 UIKit 拖动时，SwiftUI 的布局模型停在原来的位置，动的只是 presentation layer。
+/// 所以 `onGeometryChange` 在拖动中隔一阵才跳一次，靠它定位的浮层就会「落后再追上」——看着是抖。
+/// 这里挂一个 CADisplayLink 每帧读 presentation layer，和屏幕上的位置同一帧。
+///
+/// 读不到（不是 sheet、或者还没上屏）时给 nil，调用方退回 `onGeometryChange` 那次测量。
+struct SheetTopReporter: UIViewRepresentable {
+    /// 面板卡片顶边在窗口里的位置；读不到时 nil。
+    var onChange: (CGFloat?) -> Void
+
+    func makeUIView(context: Context) -> ReporterView {
+        let view = ReporterView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateUIView(_ view: ReporterView, context: Context) {
+        view.onChange = onChange
+    }
+
+    static func dismantleUIView(_ view: ReporterView, coordinator: ()) {
+        view.stop()
+    }
+
+    final class ReporterView: UIView {
+        var onChange: ((CGFloat?) -> Void)?
+        private var link: CADisplayLink?
+        private weak var sheet: UIViewController?
+        private var lastReported: CGFloat?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                stop()
+            } else if link == nil {
+                sheet = Self.enclosingSheetController(from: self)
+                let link = CADisplayLink(target: self, selector: #selector(tick))
+                link.add(to: .main, forMode: .common)
+                self.link = link
+            }
+        }
+
+        func stop() {
+            link?.invalidate()
+            link = nil
+            sheet = nil
+            lastReported = nil
+        }
+
+        /// 从这个视图往上找承载它的视图控制器，条件是它自己是被 present 出来的那一个。
+        private static func enclosingSheetController(from view: UIView) -> UIViewController? {
+            var responder: UIResponder? = view
+            while let current = responder {
+                if let controller = current as? UIViewController, controller.presentingViewController != nil {
+                    return controller
+                }
+                responder = current.next
+            }
+            return nil
+        }
+
+        @objc private func tick() {
+            guard let sheet, let target = sheet.view.superview, let presented = sheet.view.layer.presentation() else {
+                report(nil)
+                return
+            }
+            let frame = presented.convert(presented.bounds, to: target.layer)
+            report(frame.minY)
+        }
+
+        /// 位置没变就不写状态，免得每帧都让 SwiftUI 重算一遍。
+        private func report(_ value: CGFloat?) {
+            if let value, let lastReported, abs(value - lastReported) < 0.5 { return }
+            guard value != lastReported else { return }
+            lastReported = value
+            onChange?(value)
+        }
+    }
+}

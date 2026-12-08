@@ -51,6 +51,8 @@ struct ContentView: View {
     @State private var mapTopGlobal: CGFloat = 0
     /// 面板卡片露在屏幕上的顶边（屏幕坐标）。由面板自己量，比推 `sheetHeight` 准。
     @State private var panelTopGlobal: CGFloat = 0
+    /// 面板顶边在窗口里的位置，拖动时每帧读 presentation layer；读不到时用 `panelTopGlobal`。
+    @State private var sheetTopWindow: CGFloat?
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
     /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
@@ -501,6 +503,7 @@ struct ContentView: View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
+            .background(SheetTopReporter { sheetTopWindow = $0 })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             .presentationBackground(Color.panelBackground)
@@ -651,17 +654,6 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {
             recenterOverlay
         }
-        // ===== 1.3 收尾删除：过场 A/B 调试切换按钮（连同 StartTransitionDebug.swift）=====
-        #if DEBUG
-        .overlay(alignment: .bottomLeading) {
-            if isPickingDestination, startTransition == nil {
-                StartTransitionDebugToggle()
-                    .padding(.leading, 16)
-                    .padding(.bottom, max(plannerSheetOcclusion, bottomSafeInset) + 12)
-            }
-        }
-        #endif
-        // ===== 1.3 收尾删除 到此为止 =====
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
@@ -743,10 +735,13 @@ struct ContentView: View {
     }
 
     /// 底部面板卡片露在屏幕上那条边在「map」坐标系里的位置：浮层按钮贴它上方 `gap`。
-    /// 直接量面板顶边，不推 `sheetHeight`——那份不含底部安全区也会被重复相加，按钮会离面板远几十点。
+    /// 直接量面板顶边，不推 `sheetHeight`——那份不含底部安全区也会被重复相加，按钮会离面板远几十点；
+    /// 拖动中改用每帧的 presentation 位置，`onGeometryChange` 只当读不到时的兜底。
     private var plannerPanelTop: CGFloat? {
-        guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0, panelTopGlobal > 0 else { return nil }
-        return panelTopGlobal - mapTopGlobal
+        guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
+        let top = sheetTopWindow ?? panelTopGlobal
+        guard top > 0 else { return nil }
+        return top - mapTopGlobal
     }
 
     /// 浮层上边缘距地图顶的距离。按钮常在，压到指南针时钉在指南针下方，不再有隐藏一档。
@@ -1036,13 +1031,7 @@ struct ContentView: View {
         if hasConsent { location.requestAuthorizationIfNeeded() }
         withAnimation(motion) { model.confirmSettings() }
         guard model.page == .calculating else { return }
-        // ===== 1.3 收尾删除：调试构建用切换按钮选的那套；删除时只留 #else 里那一行 =====
-        #if DEBUG
-        let style = StartTransitionStyle.debugChoice
-        #else
         let style = StartTransitionStyle.standard
-        #endif
-        // ===== 1.3 收尾删除 到此为止 =====
         startTransitionTouch = touch
         startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
     }

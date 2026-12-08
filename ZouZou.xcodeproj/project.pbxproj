@@ -23,6 +23,7 @@
 		100000000000000000000008 /* RoutePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* RoutePlannerTests.swift */; };
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
+		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
@@ -38,7 +39,6 @@
 		100000000000000000000098 /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000098 /* History.swift */; };
 		100000000000000000000099 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000099 /* HistoryView.swift */; };
 		100000000000000000000100 /* StartTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000100 /* StartTransition.swift */; };
-		100000000000000000000101 /* StartTransitionDebug.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000101 /* StartTransitionDebug.swift */; };
 		100000000000000000000102 /* StartTransitionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000102 /* StartTransitionView.swift */; };
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
@@ -90,6 +90,7 @@
 		20000000000000000000000A /* 走走.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "走走.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
@@ -105,7 +106,6 @@
 		200000000000000000000098 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
 		200000000000000000000099 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		200000000000000000000100 /* StartTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransition.swift; sourceTree = "<group>"; };
-		200000000000000000000101 /* StartTransitionDebug.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionDebug.swift; sourceTree = "<group>"; };
 		200000000000000000000102 /* StartTransitionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionView.swift; sourceTree = "<group>"; };
 		200000000000000000000103 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
 		200000000000000000000104 /* StartTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionTests.swift; sourceTree = "<group>"; };
@@ -165,6 +165,7 @@
 				200000000000000000000006 /* MapView.swift */,
 				200000000000000000000007 /* PlannerModel.swift */,
 				20000000000000000000000C /* Navigation.swift */,
+				2000000000000000000000B9 /* SheetTopReporter.swift */,
 				200000000000000000000011 /* CalculatingCardView.swift */,
 				2000000000000000000000F1 /* SportSettingsView.swift */,
 				2000000000000000000000F2 /* SummaryView.swift */,
@@ -182,7 +183,6 @@
 				200000000000000000000098 /* History.swift */,
 				200000000000000000000099 /* HistoryView.swift */,
 				200000000000000000000100 /* StartTransition.swift */,
-				200000000000000000000101 /* StartTransitionDebug.swift */,
 				200000000000000000000102 /* StartTransitionView.swift */,
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
@@ -339,6 +339,7 @@
 				100000000000000000000006 /* MapView.swift in Sources */,
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
+				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
@@ -356,7 +357,6 @@
 				100000000000000000000098 /* History.swift in Sources */,
 				100000000000000000000099 /* HistoryView.swift in Sources */,
 				100000000000000000000100 /* StartTransition.swift in Sources */,
-				100000000000000000000101 /* StartTransitionDebug.swift in Sources */,
 				100000000000000000000102 /* StartTransitionView.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
