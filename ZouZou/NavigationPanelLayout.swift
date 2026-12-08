@@ -16,6 +16,72 @@ enum NavigationPanelLayout {
     static func visibleHeight(_ contentHeight: CGFloat, bottomSafeArea: CGFloat) -> CGFloat {
         contentHeight + bottomSafeArea
     }
+
+    // MARK: - 超大字号那一套（设计 §3.1）
+
+    /// 内容内边距，与面板里的实际 padding 同一个数。
+    static let topPadding: CGFloat = 10
+    static let bottomPadding: CGFloat = 12
+    static let itemSpacing: CGFloat = 12
+    /// 面板最高不超过屏高四成半。
+    static let maxHeightFraction: CGFloat = 0.45
+    /// 转向卡在场时，面板上沿离它至少留这么多——宁可读数区滚，也不盖住正在走的那一步。
+    static let cardClearance: CGFloat = 12
+
+    /// 内容自然高：内边距 + 读数 +（展开时）按钮区。
+    /// 量不到读数（第一帧）就用基准值，别让档位先缩一下再长。
+    static func naturalHeight(isExpanded: Bool, readingsHeight: CGFloat, actionsHeight: CGFloat) -> CGFloat {
+        let baseline = isExpanded ? expandedHeight : collapsedHeight
+        guard readingsHeight > 0 else { return baseline }
+        let content = topPadding + readingsHeight + bottomPadding
+        guard isExpanded, actionsHeight > 0 else { return content }
+        return content + itemSpacing + actionsHeight
+    }
+
+    /// 面板最高能到哪（返回的是内容高，屏幕上还要加安全区）：
+    /// 屏幕上不超过屏高四成半，且不压住转向卡。转向卡位置未知时只按四成半。
+    ///
+    /// 量的是屏幕上看得见的高度——设计那句「874 高就是 393」说的是看得见的那块，
+    /// 系统给档位加的那条 Home 指示条也要算在里面，不然屏幕上会到 427（四成九）。
+    static func maxHeight(
+        screenHeight: CGFloat,
+        bottomSafeArea: CGFloat = 0,
+        cardBottom: CGFloat? = nil
+    ) -> CGFloat {
+        guard screenHeight > 0 else { return .greatestFiniteMagnitude }
+        var cap = screenHeight * maxHeightFraction
+        if let cardBottom, cardBottom > 0 {
+            cap = min(cap, screenHeight - cardBottom - cardClearance)
+        }
+        return max(collapsedHeight, cap - bottomSafeArea)
+    }
+
+    /// 档位高：基准值和量出来的内容高取较大者，再按上限封顶，取整到点。
+    static func detentHeight(
+        isExpanded: Bool,
+        readingsHeight: CGFloat,
+        actionsHeight: CGFloat,
+        screenHeight: CGFloat,
+        bottomSafeArea: CGFloat = 0,
+        cardBottom: CGFloat? = nil
+    ) -> CGFloat {
+        let baseline = isExpanded ? expandedHeight : collapsedHeight
+        let natural = naturalHeight(
+            isExpanded: isExpanded, readingsHeight: readingsHeight, actionsHeight: actionsHeight
+        )
+        let wanted = max(baseline, natural)
+        return min(
+            wanted,
+            maxHeight(screenHeight: screenHeight, bottomSafeArea: bottomSafeArea, cardBottom: cardBottom)
+        ).rounded()
+    }
+
+    /// 封顶之后读数区能滚多高：档位扣掉内边距和（展开时的）按钮区。
+    static func readingsScrollHeight(detent: CGFloat, isExpanded: Bool, actionsHeight: CGFloat) -> CGFloat {
+        var height = detent - topPadding - bottomPadding
+        if isExpanded, actionsHeight > 0 { height -= itemSpacing + actionsHeight }
+        return max(0, height)
+    }
 }
 
 /// 导航页右侧三颗按钮（回到当前位置 / 地图模式 / 音量）的尺子。

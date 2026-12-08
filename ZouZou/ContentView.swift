@@ -11,9 +11,6 @@ struct ContentView: View {
     /// 各页共用同一组档位，切换页面时高度保持不变。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
     /// 导航面板的两个档位：和首页同一个 sheet，收起 140、展开 250。
-    private static let navigationPanelDetents: Set<PresentationDetent> = [
-        .height(NavigationPanelLayout.collapsedHeight), .height(NavigationPanelLayout.expandedHeight)
-    ]
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -46,6 +43,8 @@ struct ContentView: View {
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
+    /// 根视图高度：窗口高度取不到时的兜底。
+    @State private var windowHeight: CGFloat = 0
     /// 地图顶边在屏幕坐标里的位置；和面板顶边同一个坐标系，用来算浮层按钮的位置。
     @State private var mapTopGlobal: CGFloat = 0
     /// 面板卡片露在屏幕上的顶边（屏幕坐标）。由面板自己量，比推 `sheetHeight` 准。
@@ -57,6 +56,9 @@ struct ContentView: View {
     /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
     @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
+    /// 面板内容量出来的自然高（设计 §3.1：两档取基准与内容高的较大者）。
+    @State private var panelReadingsHeight: CGFloat = 0
+    @State private var panelActionsHeight: CGFloat = 0
     /// 导航面板当前档位：收起 / 展开。
     @State private var navigationPanelDetent: PresentationDetent
         = .height(NavigationPanelLayout.collapsedHeight)
@@ -242,6 +244,7 @@ struct ContentView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeInset = $0 }
         // 首次启动直接显示首页；定位授权只在实际需要当前位置时请求。
@@ -528,17 +531,110 @@ struct ContentView: View {
         reminder.skipExplaining()
     }
 
-    /// 导航底部面板：和首页同一个 sheet，档位只有收起 140 与展开 250，把手交给系统。
+    /// 收起档：基准值与内容高取较大者，按屏高与转向卡封顶。
+    private var panelCollapsedHeight: CGFloat {
+        NavigationPanelLayout.detentHeight(
+            isExpanded: false,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight,
+            screenHeight: panelScreenHeight,
+            bottomSafeArea: bottomSafeInset,
+            cardBottom: navigationCardLimit
+        )
+    }
+
+    private var panelExpandedHeight: CGFloat {
+        NavigationPanelLayout.detentHeight(
+            isExpanded: true,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight,
+            screenHeight: panelScreenHeight,
+            bottomSafeArea: bottomSafeInset,
+            cardBottom: navigationCardLimit
+        )
+    }
+
+    /// 屏高（点）。设计写的是「面板封顶到屏幕四成半」，所以按屏幕算，
+    /// 不按地图或根视图的高度——那两个都比屏矮一截（少了状态栏和指示条）。
+    private var panelScreenHeight: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen.bounds.height ?? windowHeight
+    }
+
+    /// 转向卡下沿：面板长上去别盖住正在走的那一步；隐藏地图和卡片不在时按 nil。
+    private var navigationCardLimit: CGFloat? {
+        guard navigation.isActive, navigationMapMode != .hidesMap, navigationCardBottom > 0 else { return nil }
+        return navigationCardBottom
+    }
+
+    /// 量出来的高写回档位：变化超过 1 点才写，且不带隐式动画——
+    /// 否则「写回档位 → 布局变 → 又量出新高」会自己抖。
+    private func storePanelReadingsHeight(_ height: CGFloat) {
+        guard abs(height - panelReadingsHeight) > 1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { panelReadingsHeight = height }
+    }
+
+    private func storePanelActionsHeight(_ height: CGFloat) {
+        guard abs(height - panelActionsHeight) > 1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { panelActionsHeight = height }
+    }
+
+    private var isNavigationPanelExpanded: Bool {
+        navigationPanelDetent == .height(panelExpandedHeight)
+    }
+
+    private var navigationPanelDetents: Set<PresentationDetent> {
+        [.height(panelCollapsedHeight), .height(panelExpandedHeight)]
+    }
+
+    /// 档位跟着重算后的高度走，也不带动画：第一次量到就位，别滑一下。
+    private func setPanelDetent(from old: CGFloat, to new: CGFloat) {
+        guard navigationPanelDetent == .height(old) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { navigationPanelDetent = .height(new) }
+    }
+
+    /// 读数区能滚的高度：封顶之后剩下的那一截；没封顶就是 nil（不滚）。
+    private var panelReadingsLimit: CGFloat? {
+        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
+        let natural = NavigationPanelLayout.naturalHeight(
+            isExpanded: isNavigationPanelExpanded,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight
+        )
+        guard panelReadingsHeight > 0, natural > detent + 0.5 else { return nil }
+        return NavigationPanelLayout.readingsScrollHeight(
+            detent: detent, isExpanded: isNavigationPanelExpanded, actionsHeight: panelActionsHeight
+        )
+    }
+
+    /// 导航底部面板：和首页同一个 sheet，收起与展开两档，把手交给系统。
     private var navigationPanelSheet: some View {
         NavigationPanelContent(
             navigation: navigation,
             finish: finishNavigation,
-            isExpanded: navigationPanelDetent == .height(NavigationPanelLayout.expandedHeight)
+            isExpanded: isNavigationPanelExpanded,
+            onReadingsHeight: { storePanelReadingsHeight($0) },
+            onActionsHeight: { storePanelActionsHeight($0) },
+            readingsHeightLimit: panelReadingsLimit
         )
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { navigationPanelTopGlobal = $0.minY }
         // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
         .background(SheetTopReporter { navigationPanelTopWindow = $0 })
-        .presentationDetents(Self.navigationPanelDetents, selection: $navigationPanelDetent)
+        .presentationDetents(navigationPanelDetents, selection: $navigationPanelDetent)
+        // 量出来的高度变了，当前档位跟着新值走，别停在一个已经不在档位集合里的旧值。
+        .onChange(of: panelCollapsedHeight) { old, new in
+            setPanelDetent(from: old, to: new)
+        }
+        .onChange(of: panelExpandedHeight) { old, new in
+            setPanelDetent(from: old, to: new)
+        }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color.panelBackground)
         .presentationBackgroundInteraction(.enabled)
@@ -789,7 +885,7 @@ struct ContentView: View {
     private var navigationObscuredBottom: CGFloat {
         guard navigation.isActive else { return 0 }
         let collapsedVisible = NavigationPanelLayout.visibleHeight(
-            NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeInset
+            panelCollapsedHeight, bottomSafeArea: bottomSafeInset
         )
         guard let top = navigationPanelTop else { return collapsedVisible }
         return max(0, mapHeight - top)
@@ -950,7 +1046,7 @@ struct ContentView: View {
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
-        navigationPanelDetent = .height(NavigationPanelLayout.collapsedHeight)
+        navigationPanelDetent = .height(panelCollapsedHeight)
         navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
 

@@ -193,33 +193,169 @@ struct NavigationPanelContent: View {
     let finish: () -> Void
     /// 收起 / 展开由 sheet 的档位决定，这里只决定多显示什么。
     let isExpanded: Bool
+    /// 读数区自然高：量出来交给外层算档位（设计 §3.1 两档取较大者）。
+    var onReadingsHeight: (CGFloat) -> Void = { _ in }
+    /// 按钮区自然高：「换一条」+「结束」，展开时才有。
+    var onActionsHeight: (CGFloat) -> Void = { _ in }
+    /// 封顶之后读数区能滚的高度；nil 表示不用滚。
+    var readingsHeightLimit: CGFloat?
 
     /// 底部内边距：sheet 已经让出 Home 指示条，这里再加 12。
-    static let bottomInset: CGFloat = 12
+    static let bottomInset: CGFloat = NavigationPanelLayout.bottomPadding
+    static let topInset: CGFloat = NavigationPanelLayout.topPadding
+    static let itemSpacing: CGFloat = NavigationPanelLayout.itemSpacing
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// 读数区滚到底了没有：到底就不再提示「下面还有」。
+    @State private var readingsAtBottom = false
+
+    /// 辅助档起三列改三行：一列数字在超大字号下会挤成两个字一行。
+    private var usesRows: Bool { typeSize.isAccessibilitySize }
 
     private var showsRefresh: Bool {
         NavigationPanelPolicy.showsRefresh(isExpanded: isExpanded, state: navigation.state)
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                stats(now: context.date)
-            }
+        VStack(spacing: Self.itemSpacing) {
+            readings
 
             if isExpanded {
-                refreshRow
-
-                // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖。
-                HoldToEndButton(action: finish)
+                actions
             }
 
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.top, Self.topInset)
         .padding(.bottom, Self.bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// 读数区：能滚就只滚这一块，「换一条」和「结束」钉在下面不动。
+    @ViewBuilder
+    private var readings: some View {
+        let block = TimelineView(.periodic(from: .now, by: 1)) { context in
+            statsBlock(now: context.date)
+                // 版面被压短时仍按自然高报尺寸，档位才不会被自己的约束越压越矮。
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(
+                    for: CGFloat.self,
+                    of: { $0.size.height },
+                    action: { onReadingsHeight($0) }
+                )
+        }
+
+        if let limit = readingsHeightLimit {
+            ScrollView(.vertical) {
+                block
+            }
+            .frame(maxHeight: limit)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.visible)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height
+                    >= geometry.contentSize.height - 2
+            } action: { _, atBottom in readingsAtBottom = atBottom }
+            // 能滚的时候给一点暗示，别让人以为下面没了；滚到底就把提示收掉。
+            .overlay(alignment: .bottom) {
+                if !readingsAtBottom {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [Color.panelBackground.opacity(0), Color.panelBackground],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 18)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(height: 12)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.panelBackground)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+        } else {
+            block
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: Self.itemSpacing) {
+            refreshRow
+
+            // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖。
+            HoldToEndButton(action: finish)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(
+            for: CGFloat.self,
+            of: { $0.size.height },
+            action: { onActionsHeight($0) }
+        )
+    }
+
+    @ViewBuilder
+    private func statsBlock(now: Date) -> some View {
+        if usesRows {
+            statsRows(now: now)
+        } else {
+            stats(now: now)
+        }
+    }
+
+    /// 辅助档起的读数：三行，左标签右值。值右对齐、不换行、不缩字，标签最多折两行。
+    private func statsRows(now: Date) -> some View {
+        let remainingSeconds = remainingSeconds()
+        return VStack(spacing: 0) {
+            row(
+                title: "到达时刻",
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds),
+                accessibility: "到达时刻 \(NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds))"
+            )
+            row(
+                title: "分钟",
+                value: "\(NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds))",
+                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
+            )
+            row(
+                title: "公里",
+                value: NavigationPanelMetrics.kilometersText(meters: navigation.distanceRemaining),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: navigation.distanceRemaining)
+            )
+        }
+    }
+
+    /// 一行读数：标签在左、值在右，行高不少于 44；整行一个读屏元素，按视觉顺序念一句。
+    private func row(title: String, value: String, accessibility: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.title3.bold())
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibility)
+    }
+
+    /// 剩余秒数：按剩余距离占全程的比例换算；没有路线时为 0。
+    private func remainingSeconds() -> TimeInterval {
+        navigation.route.map {
+            NavigationPanelMetrics.remainingSeconds(
+                routeDuration: $0.durationSeconds,
+                distanceRemaining: navigation.distanceRemaining,
+                routeDistance: $0.distanceMeters
+            )
+        } ?? 0
     }
 
     private func stats(now: Date) -> some View {

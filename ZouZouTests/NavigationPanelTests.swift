@@ -409,3 +409,92 @@ struct NavigationButtonColumnLayoutTests {
         #expect(buttonBottom(panelTop: 900) == mapHeight - NavigationButtonColumnLayout.gap)
     }
 }
+
+/// 设计 §3.1：超大字号下面板自长，两档取基准与内容高的较大者，按屏高四成半封顶。
+@MainActor
+@Suite("面板自长与封顶")
+struct NavigationPanelGrowthTests {
+    /// 内容自然高 = 内边距 + 读数 +（展开时）按钮区。
+    @Test func naturalHeightAddsPaddingsAndActions() {
+        #expect(NavigationPanelLayout.naturalHeight(isExpanded: false, readingsHeight: 196, actionsHeight: 0)
+                == NavigationPanelLayout.topPadding + 196 + NavigationPanelLayout.bottomPadding)
+        #expect(NavigationPanelLayout.naturalHeight(isExpanded: true, readingsHeight: 196, actionsHeight: 182)
+                == NavigationPanelLayout.topPadding + 196 + NavigationPanelLayout.bottomPadding
+                    + NavigationPanelLayout.itemSpacing + 182)
+    }
+
+    /// 还没量到读数就用基准值：别让档位先缩一下再长。
+    @Test func unknownReadingsFallBackToBaseline() {
+        #expect(NavigationPanelLayout.naturalHeight(isExpanded: false, readingsHeight: 0, actionsHeight: 0)
+                == NavigationPanelLayout.collapsedHeight)
+        #expect(NavigationPanelLayout.naturalHeight(isExpanded: true, readingsHeight: 0, actionsHeight: 0)
+                == NavigationPanelLayout.expandedHeight)
+    }
+
+    /// 内容矮过基准：还是基准，三列读数不能挤在一条缝里。
+    @Test func baselineWinsWhenContentIsShorter() {
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: false, readingsHeight: 40, actionsHeight: 0, screenHeight: 874
+        ) == NavigationPanelLayout.collapsedHeight)
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 40, actionsHeight: 40, screenHeight: 874
+        ) == NavigationPanelLayout.expandedHeight)
+    }
+
+    /// 内容高过基准：档位跟着内容长。AX5 真机量到收起 219、展开 412 按 393 封顶。
+    @Test func contentWinsOverBaseline() {
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: false, readingsHeight: 196, actionsHeight: 0, screenHeight: 874
+        ) == NavigationPanelLayout.topPadding + 196 + NavigationPanelLayout.bottomPadding)
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 196, actionsHeight: 182, screenHeight: 874
+        ) == 393)
+    }
+
+    /// 封顶是按屏高四成半，量的是屏幕上看得见的高度：874 高就是 393（内容 359 加 34 安全区）。
+    @Test func capIsFortyFivePercentOfScreen() {
+        #expect(NavigationPanelLayout.maxHeight(screenHeight: 874, bottomSafeArea: 34) == 874 * 0.45 - 34)
+        // 没有安全区的设备（如 iPad 全屏）就不要减。
+        #expect(NavigationPanelLayout.maxHeight(screenHeight: 874) == 874 * 0.45)
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 600, actionsHeight: 300,
+            screenHeight: 874, bottomSafeArea: 34
+        ) == 359)
+    }
+
+    /// 转向卡在场时让位：面板顶到卡片下沿往上 12 点就不长了，宁可读数区滚。
+    @Test func cardLowersTheCap() {
+        #expect(NavigationPanelLayout.maxHeight(screenHeight: 874, bottomSafeArea: 34, cardBottom: 500)
+                == 874 - 500 - NavigationPanelLayout.cardClearance - 34)
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 600, actionsHeight: 300,
+            screenHeight: 874, bottomSafeArea: 34, cardBottom: 500
+        ) == 328)
+        // 卡片靠上时不影响四成半那条。
+        #expect(NavigationPanelLayout.maxHeight(screenHeight: 874, bottomSafeArea: 34, cardBottom: 170)
+                == 874 * 0.45 - 34)
+    }
+
+    /// 上限不会低过收起档的基准：屏幕再矮也留得下三列读数。
+    @Test func capNeverGoesBelowTheBaseline() {
+        #expect(NavigationPanelLayout.maxHeight(screenHeight: 200, bottomSafeArea: 34, cardBottom: 190)
+                == NavigationPanelLayout.collapsedHeight)
+    }
+
+    /// 屏高还量不到（第一帧）就不封顶，按内容来。
+    @Test func unknownScreenHeightDoesNotCap() {
+        #expect(NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 196, actionsHeight: 182, screenHeight: 0
+        ) == 412)
+    }
+
+    /// 封顶之后读数区滚多高：档位扣掉内边距和按钮区（393 档、182 按钮区 → 177）。
+    @Test func readingsScrollHeightLeavesRoomForTheActions() {
+        #expect(NavigationPanelLayout.readingsScrollHeight(detent: 359, isExpanded: true, actionsHeight: 182)
+                == 359 - NavigationPanelLayout.topPadding - NavigationPanelLayout.bottomPadding
+                    - NavigationPanelLayout.itemSpacing - 182)
+        #expect(NavigationPanelLayout.readingsScrollHeight(detent: 219, isExpanded: false, actionsHeight: 0) == 197)
+        // 扣穿了就是 0，不给负高度。
+        #expect(NavigationPanelLayout.readingsScrollHeight(detent: 120, isExpanded: true, actionsHeight: 182) == 0)
+    }
+}
