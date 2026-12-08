@@ -9,6 +9,7 @@ struct DestinationPickerView: View {
     /// 点一项地点：进运动设置。
     let choose: (Place) -> Void
     /// 点一条最近使用：先把地图移到该地点，再进运动设置。
+    var choosePin: () -> Void = {}
     var chooseRecent: (Place) -> Void = { _ in }
     /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
     var focus: (Place) -> Void = { _ in }
@@ -170,12 +171,13 @@ struct DestinationPickerView: View {
                     .accessibilityElement(children: .combine)
             } else {
                 Button {
-                    choose(model.pinPlace)
+                    choosePin()
                 } label: {
                     rowContent(icon: PlaceIcon.pin, title: pinTitle, detail: "去这里")
                 }
                 .buttonStyle(.plain)
-                .disabled(!model.canChoosePin)
+                // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
+                .disabled(!model.canAimAtDestination)
             }
         }
         .background(Color.cardBackground, in: .rect(cornerRadius: 16))

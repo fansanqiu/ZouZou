@@ -74,6 +74,8 @@ final class PlannerModel {
     }
 
     var canChoosePin: Bool { !isPinMoving && lastMapCenter != nil && canChooseDestination }
+    /// 大头针这一行能不能点：地图停稳、有落点，就能点（位置没到手时点了先要授权）。
+    var canAimAtDestination: Bool { !isPinMoving && lastMapCenter != nil }
     var canSetManualOrigin: Bool { !isPinMoving && lastMapCenter != nil && preciseOrigin == nil }
 
     func setManualOriginAtPin() {

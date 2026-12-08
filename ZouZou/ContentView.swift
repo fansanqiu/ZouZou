@@ -71,6 +71,10 @@ struct ContentView: View {
     @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
     /// 本轮已点「回到原位」几次；手动动地图、按钮隐藏或失败时归零。
     @State private var recenterTaps = 0
+    /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
+    /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
+    @State private var choiceAwaitingAuthorization: AwaitingChoice?
+    @State private var awaitingAuthorizationTask: Task<Void, Never>?
     @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
@@ -235,8 +239,12 @@ struct ContentView: View {
         }
         .onChange(of: location.authorizationStatus) { _, status in
             if status != .denied, status != .restricted { plannerLocationFailed = false }
+            if status == .denied || status == .restricted { clearAwaitingAuthorization() }
             continuePlannerLocation()
         }
+        // 授权通过、位置到手后，把刚才那一按接着做完，只做一次。
+        .onChange(of: model.canChooseDestination) { _, _ in resumeAwaitingChoice() }
+        .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
             if phase == .active { continuePlannerLocation() }
@@ -372,6 +380,7 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                choosePin: choosePinDestination,
                 chooseRecent: chooseDestinationRecent,
                 focus: focusSearchResult,
                 showAccount: showUserCenter,
@@ -852,10 +861,58 @@ struct ContentView: View {
     private func chooseDestination(_ place: Place) {
         guard model.canChooseDestination else {
             // 起点要用当前位置时，第一次点「去这里」才弹系统定位授权。
-            if model.manualOrigin == nil { location.requestAuthorizationIfNeeded() }
+            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
+                awaitAuthorization(for: .place(place))
+                location.requestAuthorizationIfNeeded()
+            }
             return
         }
         choose(place)
+    }
+
+    /// 大头针下的「去这里」：位置还没到手时先要授权，允许后接着把这一按做完。
+    private func choosePinDestination() {
+        guard model.canChoosePin else {
+            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
+                awaitAuthorization(for: .pin)
+                location.requestAuthorizationIfNeeded()
+            }
+            return
+        }
+        choose(model.pinPlace)
+    }
+
+    /// 授权回来、位置就绪（大头针选点还要等地图停稳）才执行；条件没齐就继续等，由超时丢弃。
+    private func resumeAwaitingChoice() {
+        guard let choice = choiceAwaitingAuthorization, model.page == .home, model.canChooseDestination else { return }
+        switch choice {
+        case .place(let place):
+            clearAwaitingAuthorization()
+            choose(place)
+        case .pin:
+            guard model.canChoosePin else { return }
+            clearAwaitingAuthorization()
+            choose(model.pinPlace)
+        }
+    }
+
+    private func awaitAuthorization(for choice: AwaitingChoice) {
+        choiceAwaitingAuthorization = choice
+        // 位置一到，地图不要自己跳走：用户点的是眼前这根大头针。
+        didClaimInitialCamera = true
+        awaitingAuthorizationTask?.cancel()
+        // 用户一直不答、或只给了模糊位置：不无限挂着，到点丢弃。
+        awaitingAuthorizationTask = Task {
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            choiceAwaitingAuthorization = nil
+        }
+    }
+
+    private func clearAwaitingAuthorization() {
+        awaitingAuthorizationTask?.cancel()
+        awaitingAuthorizationTask = nil
+        choiceAwaitingAuthorization = nil
     }
 
     /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
@@ -1026,6 +1083,12 @@ private struct SearchKey: Equatable {
 }
 
 /// 按钮底：系统玻璃，和导航里那两颗圆钮同一套；开启「减弱透明度」时退回实底，保住对比度。
+/// 触发系统定位授权的那一按：允许后执行一次就清掉。
+private enum AwaitingChoice {
+    case place(Place)
+    case pin
+}
+
 private struct RecenterButtonSurface: ViewModifier {
     let reduceTransparency: Bool
 
