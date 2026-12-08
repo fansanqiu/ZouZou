@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | R1 首页顶行与针下地址 | `r1-home/design-address-entry.md` | 定稿 |
 | R1 运动方式胶囊 | `r1-home/design-sport-pills.md` | 定稿 |
+| R1 去掉同意卡后的首屏 | `r1-home/consent-removal-1208.md` | 定稿（12-08 23:40） |
 | R1 面板间距与空状态 | `r1-home/panel-tuning-1208.md` | 定稿（12-08 走查后） |
 | R1 回到当前位置（位置、状态、动画） | `r1-home/design-recenter-button.md` | **第一节作废**，见下方 `recenter/glass-button.md`；其余有效 |
 | 回到当前位置：玻璃、间距、常显 | `recenter/glass-button.md` | 定稿（12-08 22:15 版）；距右 20、距面板 20、去掉自动隐藏 |
