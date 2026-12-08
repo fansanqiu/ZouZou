@@ -154,6 +154,85 @@ struct HistoryStore: Sendable {
     }
 }
 
+/// 历史详情要画什么、写什么：纯函数，视图只按结果画。
+enum HistoryDetail {
+    /// 详情地图上的一条线。
+    enum Line: Hashable, Sendable {
+        /// 导航中逐点累积的实际轨迹。
+        case travelled
+        /// 规划时的整条路线。
+        case planned
+    }
+
+    struct DrawnLine: Equatable, Sendable {
+        let line: Line
+        let coordinates: [Coordinate]
+    }
+
+    /// 实际轨迹先画、规划路线后画：后加的压在上面，两条重合时仍看得出规划路线在哪。
+    /// 缺一条就只给另一条；不足两个点连不成线，当作没有。
+    static func lines(travelled: [Coordinate], planned: [Coordinate]) -> [DrawnLine] {
+        [(Line.travelled, travelled), (.planned, planned)].compactMap { line, coordinates in
+            coordinates.count >= 2 ? DrawnLine(line: line, coordinates: coordinates) : nil
+        }
+    }
+
+    /// 图例的一行：哪种线，写什么。
+    struct LegendRow: Equatable, Sendable {
+        let line: Line
+        let title: String
+    }
+
+    /// 图例只说明真的画出来的线，顺序与 `lines` 一致；一条线都没有时是空数组，视图不出图例。
+    static func legend(travelled: [Coordinate], planned: [Coordinate]) -> [LegendRow] {
+        lines(travelled: travelled, planned: planned).map { drawn in
+            LegendRow(line: drawn.line, title: drawn.line.title)
+        }
+    }
+
+    /// 地图上的起点与终点。绕圈时两点重合，由终点标记盖住起点。
+    struct Endpoints: Equatable, Sendable {
+        let origin: Coordinate?
+        let destination: Coordinate?
+    }
+
+    /// 起终点取规划路线的首尾（旧记录也只有它）；没有规划路线时退回实际轨迹；都没有就一个标记也不给。
+    static func endpoints(travelled: [Coordinate], planned: [Coordinate]) -> Endpoints {
+        let reference = planned.isEmpty ? travelled : planned
+        return Endpoints(origin: reference.first, destination: reference.last)
+    }
+
+    /// 详情页下半屏的一行读数。
+    struct Reading: Equatable, Sendable {
+        let title: String
+        let value: String
+    }
+
+    /// 距离、时长两列，加一行平均速度（公里/时，一位小数）。格式化沿用结束卡片那一套，不另写。
+    static func readings(_ record: HistoryRecord) -> [Reading] {
+        [
+            Reading(title: "距离", value: EndCardFormatting.distance(meters: record.meters)),
+            Reading(
+                title: "时长",
+                value: EndCardFormatting.duration(seconds: record.elapsedSeconds, variant: .success)
+            ),
+            Reading(
+                title: "平均速度",
+                value: EndCardFormatting.speed(kilometersPerHour: record.averageKilometersPerHour)
+            ),
+        ]
+    }
+}
+
+private extension HistoryDetail.Line {
+    var title: String {
+        switch self {
+        case .travelled: "实际轨迹"
+        case .planned: "规划路线"
+        }
+    }
+}
+
 /// 历史列表的分组与每行文案：纯函数，日历和「现在」都由外面传入。
 enum HistoryList {
     struct Section: Equatable {

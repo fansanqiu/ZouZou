@@ -1,4 +1,6 @@
+import MapKit
 import SwiftUI
+import UIKit
 
 /// 历史：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
 struct HistorySheet: View {
@@ -37,7 +39,13 @@ struct HistoryView: View {
                     List {
                         ForEach(sections, id: \.title) { section in
                             Section(section.title) {
-                                ForEach(section.rows) { HistoryRowView(row: $0) }
+                                ForEach(section.rows) { row in
+                                    NavigationLink {
+                                        HistoryDetailView(row: row)
+                                    } label: {
+                                        HistoryRowView(row: row)
+                                    }
+                                }
                             }
                         }
                     }
@@ -54,7 +62,7 @@ struct HistoryView: View {
 }
 
 /// 一行：左边折线缩略图（自绘，不用地图快照），中间日期时间与「公里 · 分钟」，右边箭头。
-/// 详情页在下一张票（#71）接上；在那之前这一行不可点。
+/// 点进去是这一趟的历史详情。
 private struct HistoryRowView: View {
     let row: HistoryList.Row
 
@@ -78,5 +86,213 @@ private struct HistoryRowView: View {
         .accessibilityElement(children: .ignore)
         // 读屏不念中点：「12月7日 07:05，3.7 公里，32 分钟」。
         .accessibilityLabel("\(row.title)，\(row.subtitle.replacingOccurrences(of: " · ", with: "，"))")
+    }
+}
+
+// MARK: - 历史详情
+
+/// 一趟的历史详情：上半屏地图画当次的线，下半屏距离、时长与平均速度。
+/// 没有底部动作按钮；下拉与右上关闭都走 `secondaryPage` 那一套。
+/// 只有规划路线、没有实际轨迹的旧记录照常打开，地图只画那一条。
+struct HistoryDetailView: View {
+    let row: HistoryList.Row
+
+    private var record: HistoryRecord { row.record }
+
+    private var lines: [HistoryDetail.DrawnLine] {
+        HistoryDetail.lines(travelled: record.travelledCoordinates, planned: record.plannedCoordinates)
+    }
+
+    private var endpoints: HistoryDetail.Endpoints {
+        HistoryDetail.endpoints(travelled: record.travelledCoordinates, planned: record.plannedCoordinates)
+    }
+
+    private var legendRows: [HistoryDetail.LegendRow] {
+        HistoryDetail.legend(travelled: record.travelledCoordinates, planned: record.plannedCoordinates)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HistoryMapView(lines: lines, endpoints: endpoints)
+                .overlay(alignment: .bottomLeading) { legend }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 静态图：地图不吃手势，下拉关闭在整块地图上都能用。
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            readings
+        }
+        .navigationTitle(row.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .secondaryPage(.historyDetail)
+    }
+
+    /// 图例只说明真的画出来的线：两条线都有两行，只有一条时一行，一条都没有就不出现。
+    @ViewBuilder
+    private var legend: some View {
+        if !legendRows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(legendRows, id: \.line) { legendRow in
+                    HStack(spacing: 8) {
+                        LegendSwatch(line: legendRow.line)
+                        Text(legendRow.title)
+                            .font(.caption)
+                    }
+                }
+            }
+            .padding(10)
+            .background(.regularMaterial, in: .rect(cornerRadius: 10, style: .continuous))
+            .padding(12)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("图例：" + legendRows.map(\.title).joined(separator: "、"))
+        }
+    }
+
+    /// 距离、时长两列，平均速度一行。读数的文案与顺序由 `HistoryDetail.readings` 定。
+    private var readings: some View {
+        let readings = HistoryDetail.readings(record)
+        return VStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                statTile(readings[0])
+                statTile(readings[1])
+            }
+            speedRow(readings[2])
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
+    }
+
+    private func statTile(_ reading: HistoryDetail.Reading) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(reading.title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(reading.value)
+                .font(.title2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(reading.title)，\(reading.value)")
+    }
+
+    private func speedRow(_ reading: HistoryDetail.Reading) -> some View {
+        HStack(spacing: 8) {
+            Text(reading.title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(reading.value)
+                .font(.headline)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        // 读屏把「公里/时」念成「公里每小时」。
+        .accessibilityLabel(
+            "\(reading.title)，\(reading.value.replacingOccurrences(of: EndCardCopy.speedUnit, with: EndCardCopy.speedSpokenUnit))"
+        )
+    }
+}
+
+/// 图例里的一小段线：样式与地图上的线一致，读屏不念。
+private struct LegendSwatch: View {
+    let line: HistoryDetail.Line
+
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            path.move(to: CGPoint(x: 0, y: size.height / 2))
+            path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+            context.stroke(path, with: .color(HistoryLineStyle.color(line)), style: HistoryLineStyle.strokeStyle(line))
+        }
+        .frame(width: 22, height: 6)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 两条线各自的画法：实际轨迹是主色实线；规划路线更细、虚线、更低透明度，压在上面，
+/// 因此两条重合时仍看得出规划路线落在哪。
+private enum HistoryLineStyle {
+    static let travelledWidth: CGFloat = 5
+    static let plannedWidth: CGFloat = 2
+    static let plannedDash: [CGFloat] = [5, 4]
+    static let plannedAlpha: CGFloat = 0.6
+
+    static func color(_ line: HistoryDetail.Line) -> Color {
+        switch line {
+        case .travelled: .accentColor
+        case .planned: Color(uiColor: UIColor.label.withAlphaComponent(plannedAlpha))
+        }
+    }
+
+    static func strokeStyle(_ line: HistoryDetail.Line) -> StrokeStyle {
+        switch line {
+        case .travelled:
+            StrokeStyle(lineWidth: travelledWidth, lineCap: .round, lineJoin: .round)
+        case .planned:
+            StrokeStyle(lineWidth: plannedWidth, lineCap: .butt, lineJoin: .round, dash: plannedDash)
+        }
+    }
+}
+
+/// 历史详情的地图：只画这一趟的线（顺序由 `HistoryDetail.lines` 定，后画的在上）与起终点标记。
+/// 没有线时不画，地图照常出现，不崩。
+struct HistoryMapView: View {
+    let lines: [HistoryDetail.DrawnLine]
+    let endpoints: HistoryDetail.Endpoints
+
+    var body: some View {
+        Map(initialPosition: position, interactionModes: []) {
+            ForEach(lines, id: \.line) { drawn in
+                MapPolyline(coordinates: drawn.coordinates.map(\.clLocationCoordinate))
+                    .stroke(HistoryLineStyle.color(drawn.line), style: HistoryLineStyle.strokeStyle(drawn.line))
+            }
+            if let origin = endpoints.origin {
+                Annotation("起点", coordinate: origin.clLocationCoordinate) {
+                    EndpointDot(isOrigin: true)
+                }
+            }
+            if let destination = endpoints.destination {
+                Annotation("终点", coordinate: destination.clLocationCoordinate) {
+                    EndpointDot(isOrigin: false)
+                }
+            }
+        }
+    }
+
+    private var position: MapCameraPosition {
+        let points = lines.flatMap(\.coordinates) + [endpoints.origin, endpoints.destination].compactMap { $0 }
+        guard let rect = HistoryMapView.boundingRect(points) else { return .automatic }
+        return .rect(rect)
+    }
+
+    /// 所有点的包围盒，四周留出余量，起终点标记不被边缘裁掉。
+    private static func boundingRect(_ coordinates: [Coordinate]) -> MKMapRect? {
+        guard let first = coordinates.first else { return nil }
+        let rect = coordinates.reduce(MKMapRect.null) { result, coordinate in
+            result.union(MKMapRect(origin: MKMapPoint(coordinate.clLocationCoordinate), size: MKMapSize(width: 1, height: 1)))
+        }
+        // 极短的路线（或只有一个点）至少给方圆 100 米。
+        let minimum = 100 / MKMetersPerMapPointAtLatitude(first.latitude)
+        let padX = max(rect.width * 0.12, minimum)
+        let padY = max(rect.height * 0.12, minimum)
+        return rect.insetBy(dx: -padX, dy: -padY)
+    }
+}
+
+/// 起终点标记：18pt 圆点、白边 3，起点蓝、终点绿；与选点页地图上的两个点一致。
+private struct EndpointDot: View {
+    let isOrigin: Bool
+
+    var body: some View {
+        Circle()
+            .fill(isOrigin ? Color.originBlue : Color.accentColor)
+            .overlay(Circle().stroke(.white, lineWidth: 3))
+            .frame(width: 18, height: 18)
     }
 }

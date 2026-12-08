@@ -362,3 +362,82 @@ struct HistoryListTests {
         #expect(sections[0].rows.map(\.title) == ["11月20日 08:00", "11月2日 08:00"])
     }
 }
+
+/// 历史详情：画哪几条线、图例写哪几行、读数写什么、起终点在哪。纯函数，地图只按结果画。
+struct HistoryDetailTests {
+    private let start = Coordinate(latitude: 31.2, longitude: 121.4)
+
+    private func track(_ meters: [Double]) -> [Coordinate] {
+        meters.map { start.point(bearingDegrees: 90, distanceMeters: $0) }
+    }
+
+    /// 两条线都在时两条都画：实际轨迹先画，规划路线后画（后画的压在上面，重合时也看得见）。
+    @Test func bothLinesAreDrawnTravelledFirstThenPlanned() {
+        let travelled = track([0, 100, 200])
+        let planned = track([0, 100, 300])
+        let lines = HistoryDetail.lines(travelled: travelled, planned: planned)
+        #expect(lines.map(\.line) == [.travelled, .planned])
+        #expect(lines.map(\.coordinates) == [travelled, planned])
+    }
+
+    /// 图例只说明真的画出来的线：两条都有两行，只有一条只一行，都没有就不出图例。
+    @Test func legendListsOnlyTheLinesThatAreDrawn() {
+        let travelled = track([0, 100])
+        let planned = track([0, 100, 300])
+        #expect(HistoryDetail.legend(travelled: travelled, planned: planned).map(\.title) == ["实际轨迹", "规划路线"])
+        #expect(HistoryDetail.legend(travelled: [], planned: planned).map(\.title) == ["规划路线"])
+        #expect(HistoryDetail.legend(travelled: travelled, planned: []).map(\.title) == ["实际轨迹"])
+        #expect(HistoryDetail.legend(travelled: [], planned: []).isEmpty)
+    }
+
+    /// 一个点连不成线：不画也不进图例；只有规划路线的旧记录只画那一条。
+    @Test func aSinglePointIsNotDrawnAndAPlannedOnlyRecordStillDrawsOneLine() {
+        #expect(HistoryDetail.lines(travelled: [start], planned: []).isEmpty)
+        #expect(HistoryDetail.legend(travelled: [start], planned: []).isEmpty)
+        let planned = track([0, 100, 200])
+        #expect(HistoryDetail.lines(travelled: [], planned: planned)
+            == [HistoryDetail.DrawnLine(line: .planned, coordinates: planned)])
+        #expect(HistoryDetail.legend(travelled: [start], planned: planned).map(\.title) == ["规划路线"])
+    }
+
+    private func record(meters: Double, seconds: TimeInterval = 1_925, speed: Double?) -> HistoryRecord {
+        let startedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        return HistoryRecord(
+            id: UUID(),
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(seconds),
+            activity: .walking,
+            elapsedSeconds: seconds,
+            meters: meters,
+            averageKilometersPerHour: speed,
+            plannedCoordinates: [],
+            travelledCoordinates: [],
+            destinationName: "外滩"
+        )
+    }
+
+    /// 读数：距离、时长两列，加一行平均速度（公里/时，一位小数），不出现配速。
+    @Test func readingsShowDistanceDurationAndAverageSpeed() {
+        let readings = HistoryDetail.readings(record(meters: 3_712, speed: 6.9))
+        #expect(readings.map(\.title) == ["距离", "时长", "平均速度"])
+        #expect(readings.map(\.value) == ["3.7 公里", "32 分钟", "6.9 公里/时"])
+    }
+
+    /// 距离太短没算出速度时写「—」，不写 0，也不换成配速。
+    @Test func readingsShowADashWhenNoAverageSpeedCouldBeWorkedOut() {
+        #expect(HistoryDetail.readings(record(meters: 40, seconds: 300, speed: nil)).map(\.value)
+            == ["0.0 公里", "5 分钟", "—"])
+    }
+
+    /// 起终点标记取规划路线的首尾；没有规划路线时退回实际轨迹；两条都没有就一个标记也不给。
+    @Test func markersFollowThePlannedRouteAndFallBackToTheTrack() {
+        let planned = track([0, 100, 300])
+        #expect(HistoryDetail.endpoints(travelled: track([50, 200]), planned: planned)
+            == HistoryDetail.Endpoints(origin: planned.first, destination: planned.last))
+        let travelled = track([50, 200])
+        #expect(HistoryDetail.endpoints(travelled: travelled, planned: [])
+            == HistoryDetail.Endpoints(origin: travelled.first, destination: travelled.last))
+        #expect(HistoryDetail.endpoints(travelled: [], planned: [])
+            == HistoryDetail.Endpoints(origin: nil, destination: nil))
+    }
+}
