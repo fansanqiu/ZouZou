@@ -390,6 +390,11 @@ struct PlannerMapPreviewFitKey: Equatable {
     let geometry: Geometry
 }
 
+/// 起终点标记画谁。导航中位置点由系统画在脚下，再画自己的起点蓝点，走动时就并排两个蓝点。
+enum RouteEndpointVisibility {
+    static func showsOrigin(followsUser: Bool) -> Bool { !followsUser }
+}
+
 struct RouteMapView: UIViewRepresentable {
     let routes: [RouteCandidate]
     let selectedRouteID: UUID?
@@ -534,6 +539,8 @@ struct RouteMapView: UIViewRepresentable {
         private var fitPoints: [Coordinate] = []
         private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
+        /// 导航进出会改「画不画起点」：位置点由系统画，自己的起点蓝点要让开。
+        private var lastFollowsUser: Bool?
         private var layoutTask: Task<Void, Never>?
         private var idleTask: Task<Void, Never>?
         private var needsInitialCamera = true
@@ -1607,9 +1614,11 @@ struct RouteMapView: UIViewRepresentable {
         private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
             let geometry = PlannerMapPreviewFitKey.Geometry(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
             let changed = geometry != lastGeometry
-            guard changed || lastSelection != input.selectedRouteID else { return false }
+            let followChanged = lastFollowsUser != input.followsUser
+            guard changed || followChanged || lastSelection != input.selectedRouteID else { return false }
             lastGeometry = geometry
             lastSelection = input.selectedRouteID
+            lastFollowsUser = input.followsUser
             map.removeOverlays(lines)
             lines = (input.routes.filter { $0.id != input.selectedRouteID } + input.routes.filter { $0.id == input.selectedRouteID }).compactMap { route in
                 let points = route.coordinates.map(MapKitCoordinates.toMap)
@@ -1620,10 +1629,11 @@ struct RouteMapView: UIViewRepresentable {
                 return line
             }
             map.addOverlays(lines, level: .aboveRoads)
-            if changed {
+            if changed || followChanged {
                 map.removeAnnotations(endpoints)
                 endpoints = [(input.origin, true), (input.destination, false)].compactMap { coordinate, isOrigin in
                     guard let coordinate else { return nil }
+                    if isOrigin, !RouteEndpointVisibility.showsOrigin(followsUser: input.followsUser) { return nil }
                     let annotation = Endpoint()
                     annotation.coordinate = MapKitCoordinates.toMap(coordinate)
                     annotation.title = isOrigin ? "起点" : "终点"
