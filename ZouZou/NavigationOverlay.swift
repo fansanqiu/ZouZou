@@ -1,32 +1,26 @@
 import SwiftUI
 
-/// 导航浮层顶部的转向卡（Apple 地图式两段）：上段黑底白字，大号距离加转向动作；
-/// 下段更暗一条，放路名与「然后」的下一个动作图标。
+/// 导航浮层顶部的转向卡：一块黑底白字，大号距离加转向动作。
+/// 路名与「然后」的下一条指令不再显示——真走错时靠地图和下一次指令认。
 /// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 三行字号都跟随系统放大，但各自有上限：走的时候最该看清的是「往哪拐、还有多远」，
-    /// 不能让下面「然后 …」那行涨到比主指令还大（AX5 原来就是这样）。
+    /// 字号跟随系统放大，但有上限：走的时候最该看清的是「往哪拐、还有多远」。
     @ScaledMetric(relativeTo: .title) private var distanceSize: CGFloat = 30
     @ScaledMetric(relativeTo: .title2) private var actionSize: CGFloat = 18
-    @ScaledMetric(relativeTo: .subheadline) private var secondarySize: CGFloat = 15
     @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 40
 
     /// 上限按倍数钉住：主指令最多涨到 1.5 倍，下段再低两档以上。
     private var scaledDistanceSize: CGFloat { min(distanceSize, 30 * 1.4) }
     private var scaledActionSize: CGFloat { min(actionSize, 18 * 1.45) }
-    private var scaledSecondarySize: CGFloat { min(secondarySize, scaledActionSize * 0.7) }
     private var scaledSymbolSize: CGFloat { min(symbolSize, 40 * 1.3) }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            primaryRow
-            if showsSecondaryRow { secondaryRow }
-        }
+        primaryRow
         .foregroundStyle(.white)
         .background(Self.primaryBackground)
         .clipShape(shape)
@@ -40,9 +34,8 @@ struct NavigationCard: View {
         .animation(motion, value: navigation.currentInstruction)
     }
 
-    /// 上段近黑、下段纯黑：两段在浅色与深色下都是同一套黑卡。
+    /// 近黑一块：浅色与深色下都是同一套黑卡。
     static let primaryBackground = Color(white: 0.12)
-    static let secondaryBackground = Color.black
 
     private var primaryRow: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -79,30 +72,6 @@ struct NavigationCard: View {
         .padding(.horizontal, 16)
     }
 
-    private var secondaryRow: some View {
-        HStack(spacing: 8) {
-            if let road = turnText.road {
-                Text(road)
-                    .font(.system(size: scaledSecondarySize, weight: .semibold))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if let upcomingSymbol {
-                HStack(spacing: 4) {
-                    Text("然后")
-                        .font(.system(size: scaledSecondarySize))
-                    Image(systemName: upcomingSymbol)
-                        .font(.system(size: scaledSecondarySize, weight: .semibold))
-                }
-                .opacity(0.85)
-            }
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .background(Self.secondaryBackground)
-    }
-
     private var displayedDistance: Double? {
         switch navigation.state {
         case .guidingBack: navigation.distanceFromRoute
@@ -121,25 +90,20 @@ struct NavigationCard: View {
 
     private var turnText: NavigationTurnText { NavigationTurnText(instruction: instruction) }
 
-    /// 正常导航时才给下一个动作；引导返回、重算时下段只留路名。
-    private var upcomingSymbol: String? {
-        navigation.upcomingInstruction.map(NavigationTurnText.symbol(for:))
-    }
-
-    private var showsSecondaryRow: Bool { turnText.road != nil || upcomingSymbol != nil }
-
     private var accessibilityText: String {
-        [
-            displayedDistance.map(Formatting.distance),
-            turnText.action,
-            turnText.road,
-            navigation.upcomingInstruction.map { "然后\($0)" }
-        ].compactMap { $0 }.joined(separator: "，")
+        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: turnText.action)
     }
 
     private var turnSymbol: String {
         if navigation.state == .guidingBack { return "arrow.uturn.backward" }
         return NavigationTurnText.symbol(for: instruction)
+    }
+}
+
+/// 转向卡的读屏文本：只念距离和动作。屏幕上没有路名和「然后」，念白里也不能多出来。
+enum NavigationCardCopy {
+    static func accessibilityText(distance: Double?, action: String) -> String {
+        [distance.map(Formatting.distance), action].compactMap { $0 }.joined(separator: "，")
     }
 }
 

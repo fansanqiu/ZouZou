@@ -319,9 +319,9 @@ struct NavigationPanelTests {
         #expect(NavigationOverview.remainingBox(route: [], passedShapeIndex: 0, current: nil) == nil)
     }
 
-    // MARK: - 转向卡两段
+    // MARK: - 转向卡
 
-    @Test func roadNameMovesToTheLowerSection() {
+    @Test func roadNameIsParsedOutOfTheInstruction() {
         #expect(NavigationTurnText(instruction: "右转进入福州路")
                 == NavigationTurnText(action: "右转", road: "福州路"))
         #expect(NavigationTurnText(instruction: "左转，进入南京东路。")
@@ -605,5 +605,39 @@ struct NavigationFollowZoomTests {
         #expect(range.upperBound <= 650)
         #expect(abs(range.lowerBound - 282) < 5)
         #expect(abs(range.upperBound - 471) < 5)
+    }
+}
+
+/// 转向卡删掉「然后」那行之后的读屏文本：屏幕上和念白里都只剩距离与动作。
+struct NavigationCardCopyTests {
+    // MARK: - 删「然后」行之后
+
+    @Test("屏幕上没有路名和「然后」，念白里也只念距离和动作")
+    func cardAccessibilityHasNoUpcomingStep() {
+        #expect(NavigationCardCopy.accessibilityText(distance: 78, action: "右转") == "78 米，右转")
+        #expect(NavigationCardCopy.accessibilityText(distance: 1200, action: "左转，进入南京东路") == "1.2 公里，左转，进入南京东路")
+        // 没有任何一步指令含「然后」。
+        for text in [
+            NavigationCardCopy.accessibilityText(distance: 78, action: "右转"),
+            NavigationCardCopy.accessibilityText(distance: nil, action: "请返回原路线"),
+            NavigationCardCopy.accessibilityText(distance: 5, action: "已到达目的地")
+        ] {
+            #expect(!text.contains("然后"))
+        }
+    }
+
+    @Test("路名不再进念白：拆出来的路名不出现在读屏里")
+    func cardAccessibilityDropsTheRoadName() {
+        let turn = NavigationTurnText(instruction: "右转进入福州路")
+        #expect(turn.road == "福州路")
+        let text = NavigationCardCopy.accessibilityText(distance: 20, action: turn.action)
+        #expect(text == "20 米，右转")
+        #expect(!text.contains("福州路"))
+    }
+
+    @Test("没有距离时只念动作，不留前导逗号")
+    func cardAccessibilityWithoutDistance() {
+        #expect(NavigationCardCopy.accessibilityText(distance: nil, action: "请返回原路线") == "请返回原路线")
+        #expect(NavigationCardCopy.accessibilityText(distance: 0, action: "右转") == "0 米，右转")
     }
 }
