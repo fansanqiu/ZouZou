@@ -71,12 +71,21 @@ enum RecenterOverlayLayout {
     static var compassBottom: CGFloat { PlannerMapViewport.locationTop + compassSize }
 
     /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 `gap`；宽屏没有浮起的面板，改排在指南针下方。
-    /// 12-08 三球：按钮常在，不再有隐藏一档。贴面板会压到指南针时，钉在指南针下方那条线上，取两者里更靠下的位置。
+    ///
+    /// 12-09 三球：拖动时按钮一抖一抖。根子是这里原来有一道「压到指南针就钉住」的钳位：
+    /// 面板拖过那条线的瞬间按钮从跟手变成不动，跨过去又追上，位移断了就是抖。
+    /// 现在不再钉按钮，按钮一直跟面板；只留安全区顶这一道，让它不出屏。
+    /// 撞到指南针时由指南针让位（见 `compassYields`），不回头压按钮。
     static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat {
         if wideLayout { return compassBottom + PlannerMapViewport.controlGap }
-        let lowest = safeTop + compassBottom + gap
-        guard let panelTop else { return lowest }
-        return max(panelTop - gap - buttonSize, lowest)
+        let floor = safeTop
+        guard let panelTop else { return safeTop + compassBottom + gap }
+        return max(panelTop - gap - buttonSize, floor)
+    }
+
+    /// 指南针让位：按钮顶到指南针这一格时，指南针不画，按钮照旧跟着面板走。
+    static func compassYields(recenterTop: CGFloat, safeTop: CGFloat) -> Bool {
+        recenterTop < safeTop + compassBottom + PlannerMapViewport.controlGap
     }
 }
 
@@ -422,6 +431,8 @@ struct RouteMapView: UIViewRepresentable {
     /// Each change returns the picker to the default scale about the pin.
     let scaleResetRequest: Int
     let plannerTransitionDetentFraction: CGFloat?
+    /// 「回到原位」浮层上边缘在地图坐标里的位置；按钮不显示时为 nil。
+    let plannerRecenterTop: CGFloat?
     let navigationObscuredTop: CGFloat
     let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool
@@ -791,7 +802,11 @@ struct RouteMapView: UIViewRepresentable {
                 ? safeBounds.minX + PlannerMapViewport.locationTrailing + (PlannerMapViewport.locationSize - width) / 2
                 : safeBounds.maxX - PlannerMapViewport.locationTrailing - (PlannerMapViewport.locationSize + width) / 2
             compass.frame = CGRect(x: x, y: y, width: width, height: height)
-            compass.isHidden = compass.frame.maxY > visible.maxY
+            // 右上角那颗「回到原位」顶到这一格时，指南针让开，不把按钮钉住（12-09 三球）。
+            let yields = input.plannerRecenterTop.map {
+                RecenterOverlayLayout.compassYields(recenterTop: $0, safeTop: safeBounds.minY)
+            } ?? false
+            compass.isHidden = yields || compass.frame.maxY > visible.maxY
         }
 
         private func plannerOcclusion(_ input: RouteMapView, viewport: PlannerMapViewport) -> CGFloat {

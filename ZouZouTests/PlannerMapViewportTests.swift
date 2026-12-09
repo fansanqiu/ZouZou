@@ -369,12 +369,30 @@ struct RecenterOverlayLayoutTests {
         #expect(top + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap == 700)
     }
 
-    @Test func compactNeverGoesAboveTheCompass() {
-        // 指南针占安全区顶起的 56 点，按钮压不上去，就钉在它下面那条线上，不再隐藏。
-        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 136)
-        #expect(RecenterOverlayLayout.topInset(panelTop: 200, safeTop: safeTop, wideLayout: false) == 136)
+    @Test func compactFollowsThePanelAllTheWayUp() {
+        // 12-09 三球：不再有「压到指南针就钉住」那道钳位，按钮一直跟着面板走，只在安全区顶停住。
         #expect(RecenterOverlayLayout.topInset(panelTop: 220, safeTop: safeTop, wideLayout: false) == 156)
-        #expect(RecenterOverlayLayout.topInset(panelTop: 0, safeTop: safeTop, wideLayout: false) == 136)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 200, safeTop: safeTop, wideLayout: false) == 136)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 120)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 100, safeTop: safeTop, wideLayout: false) == 60)
+    }
+
+    @Test func movesStrictlyWithThePanelWhileAboveTheSafeTop() {
+        // 逐点拖：每多往上 1 点，按钮就跟着多往上 1 点，没有断点。
+        var previous = RecenterOverlayLayout.topInset(panelTop: 400, safeTop: safeTop, wideLayout: false)
+        for top in stride(from: 399.0, through: 130.0, by: -1.0) {
+            let next = RecenterOverlayLayout.topInset(panelTop: top, safeTop: safeTop, wideLayout: false)
+            #expect(previous - next == 1)
+            previous = next
+        }
+    }
+
+    @Test func compassYieldsInsteadOfPinningTheButton() {
+        // 按钮顶到指南针那一格（安全区顶 + 56 + 8）以内，指南针让开；够远就留着。
+        #expect(!RecenterOverlayLayout.compassYields(recenterTop: 136, safeTop: safeTop))
+        #expect(!RecenterOverlayLayout.compassYields(recenterTop: 124, safeTop: safeTop))
+        #expect(RecenterOverlayLayout.compassYields(recenterTop: 123, safeTop: safeTop))
+        #expect(RecenterOverlayLayout.compassYields(recenterTop: 60, safeTop: safeTop))
     }
 
     @Test func compactWithoutAPanelPinsBelowTheCompass() {

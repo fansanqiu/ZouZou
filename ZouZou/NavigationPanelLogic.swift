@@ -276,6 +276,9 @@ enum NavigationOverview {
 
     /// 被遮住区域之外再留的边距。
     static let margin: Double = 30
+    /// 终点圆点的半径（外径 18）。底边距要多留这一截，否则南北向长路线按高凑满时，
+    /// 圆点的下半 9 点会压进面板里——只剩 21 点可见，设计下限是 30。
+    static let endDotRadius: Double = 9
     static let sideMargin: Double = 32
 
     /// `passedShapeIndex` 是已走到的路线点下标；越界时按最后一点算。
@@ -293,7 +296,7 @@ enum NavigationOverview {
 
     static func padding(obscuredTop: Double, obscuredBottom: Double) -> Padding {
         Padding(top: obscuredTop + margin, leading: sideMargin,
-                bottom: obscuredBottom + margin, trailing: sideMargin)
+                bottom: obscuredBottom + margin + endDotRadius, trailing: sideMargin)
     }
 }
 

@@ -266,6 +266,10 @@ struct ContentView: View {
             if phase == .background { cancelPlannerLocation() }
             if phase == .active { continuePlannerLocation() }
         }
+        // 面板收走再回来：丢掉旧的窗口位置，第一帧不拿过期的值。
+        .onChange(of: isPlannerSheetPresented) { _, presented in
+            if !presented { sheetTopWindow = nil }
+        }
         .onChange(of: plannerLocationAvailable) { _, available in
             if !available { cancelPlannerLocation() }
         }
@@ -487,7 +491,12 @@ struct ContentView: View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
-            .background(SheetTopReporter { sheetTopWindow = $0 })
+            // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
+            .background(SheetTopReporter { top in
+                // 读到 0 或读不到：面板换容器的两三帧会这样，保持上一次的值，别拿它去算按钮位置。
+                guard let top, top > 0 else { return }
+                sheetTopWindow = top
+            })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             // 玻璃 + 面板底压一层：要压着地图读数字（v2 §3）。
@@ -785,6 +794,7 @@ struct ContentView: View {
             plannerLocationRequest: plannerLocation,
             scaleResetRequest: scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
+            plannerRecenterTop: showsRecenterButton && !showsRecenterInsidePanel ? recenterOverlayTop : nil,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
@@ -842,6 +852,7 @@ struct ContentView: View {
     /// 拖动中改用每帧的 presentation 位置，`onGeometryChange` 只当读不到时的兜底。
     private var plannerPanelTop: CGFloat? {
         guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
+        // 第一次读到窗口里的位置之前用布局值兜一下；读到之后只认它，读不到就停在上一次的值。
         let top = sheetTopWindow ?? panelTopGlobal
         guard top > 0 else { return nil }
         return top - mapTopGlobal

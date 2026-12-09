@@ -360,7 +360,16 @@ struct NavigationPanelTests {
 
     @Test func overviewPaddingClearsTheCardAndThePanel() {
         let padding = NavigationOverview.padding(obscuredTop: 180, obscuredBottom: 140)
-        #expect(padding == NavigationOverview.Padding(top: 210, leading: 32, bottom: 170, trailing: 32))
+        #expect(padding == NavigationOverview.Padding(top: 210, leading: 32, bottom: 179, trailing: 32))
+    }
+
+    @Test func overviewBottomAlsoClearsTheDestinationDot() {
+        // 12-09 实测：东西向路线偷不到紧的时候，圆点底离面板顶 174；南北向长路线按高凑满时只剩 21。
+        // 底边距补上圆点半径，圆点底到面板顶才回到设计下限 30。
+        let padding = NavigationOverview.padding(obscuredTop: 0, obscuredBottom: 700)
+        #expect(padding.bottom - 700 - NavigationOverview.endDotRadius == NavigationOverview.margin)
+        #expect(NavigationOverview.endDotRadius == 9)
+        #expect(NavigationOverview.margin == 30)
     }
 }
 
