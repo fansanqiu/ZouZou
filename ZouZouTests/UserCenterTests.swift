@@ -11,6 +11,24 @@ struct UserCenterTests {
         #expect(UserCenterRow.allCases.map(\.title) == ["历史", "用户条款", "隐私政策", "关于"])
     }
 
+    // MARK: - 行内图标与值（v2 §2.3）
+
+    @Test func rowSymbolsMatchTheSpec() {
+        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text", "hand.raised", "info.circle"])
+    }
+
+    @Test func onlyAboutShowsAValueAndItIsTheVersion() {
+        let about = AppAbout(infoDictionary: ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "2"])
+        #expect(UserCenterRow.history.value(about: about) == nil)
+        #expect(UserCenterRow.terms.value(about: about) == nil)
+        #expect(UserCenterRow.privacy.value(about: about) == nil)
+        #expect(UserCenterRow.about.value(about: about) == "1.1（2）")
+    }
+
+    @Test func versionValueFallsBackToPlaceholders() {
+        #expect(AppAbout(infoDictionary: nil).versionValue == "—（—）")
+    }
+
     // MARK: - 关闭
 
     /// 四行都以 sheet 打开各自的页面；关于不再 push。

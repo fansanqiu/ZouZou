@@ -209,3 +209,190 @@ struct ProfileStoreTests {
         #expect(store.avatar == nil)
     }
 }
+
+/// 草稿只在 commit 时写盘；和已存值一样就不算未保存修改。
+@MainActor
+struct ProfileDraftTests {
+    private func makeStore(name: String? = nil, withAvatar: Bool = false) throws -> (ProfileStore, UserDefaults) {
+        let suite = "draft-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("draft-tests-\(UUID().uuidString)", isDirectory: true)
+        let store = ProfileStore(defaults: defaults, directory: directory)
+        if let name { store.setName(name) }
+        if withAvatar { try store.setAvatar(squareJPEG: try jpeg()) }
+        return (store, defaults)
+    }
+
+    private func jpeg(_ color: UIColor = .systemTeal) throws -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        return try #require(image.jpegData(compressionQuality: 0.9))
+    }
+
+    @Test func freshDraftIsNotDirty() throws {
+        let (store, _) = try makeStore(name: "小跑", withAvatar: true)
+        let draft = ProfileDraft(store: store)
+        #expect(draft.name == "小跑")
+        #expect(!draft.isDirty)
+        #expect(draft.avatar != nil)
+    }
+
+    @Test func typingOnlyChangesTheDraft() throws {
+        let (store, defaults) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        draft.name = "大跑"
+        #expect(draft.isDirty)
+        #expect(store.name == "小跑")
+        #expect(defaults.string(forKey: ProfileStore.nameKey) == "小跑")
+    }
+
+    @Test func whitespaceOnlyDifferenceIsNotDirty() throws {
+        let (store, _) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        draft.name = "  小跑 "
+        #expect(!draft.isDirty)
+    }
+
+    @Test func typingBackToTheSavedNameIsNotDirty() throws {
+        let (store, _) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        draft.name = "大跑"
+        draft.name = "小跑"
+        #expect(!draft.isDirty)
+    }
+
+    @Test func pickingAnAvatarIsDirtyButNotWritten() throws {
+        let (store, defaults) = try makeStore()
+        let draft = ProfileDraft(store: store)
+        #expect(draft.replaceAvatar(squareJPEG: try jpeg()))
+        #expect(draft.isDirty)
+        #expect(draft.avatar != nil)
+        #expect(store.avatar == nil)
+        #expect(defaults.string(forKey: ProfileStore.avatarFileKey) == nil)
+    }
+
+    @Test func unreadableImageLeavesTheDraftAlone() throws {
+        let (store, _) = try makeStore()
+        let draft = ProfileDraft(store: store)
+        #expect(!draft.replaceAvatar(squareJPEG: Data([0, 1, 2])))
+        #expect(!draft.isDirty)
+    }
+
+    @Test func removingASavedAvatarIsDirtyButNotWritten() throws {
+        let (store, _) = try makeStore(withAvatar: true)
+        let draft = ProfileDraft(store: store)
+        draft.removeAvatar()
+        #expect(draft.isDirty)
+        #expect(draft.avatar == nil)
+        #expect(store.avatar != nil)
+    }
+
+    @Test func pickingThenRemovingWithNoSavedAvatarIsNotDirty() throws {
+        let (store, _) = try makeStore()
+        let draft = ProfileDraft(store: store)
+        draft.replaceAvatar(squareJPEG: try jpeg())
+        draft.removeAvatar()
+        #expect(!draft.isDirty)
+        #expect(draft.avatar == nil)
+    }
+
+    @Test func commitWritesNameAndAvatar() throws {
+        let (store, defaults) = try makeStore()
+        let draft = ProfileDraft(store: store)
+        draft.name = "小跑"
+        draft.replaceAvatar(squareJPEG: try jpeg())
+        try draft.commit(to: store)
+        #expect(store.name == "小跑")
+        #expect(defaults.string(forKey: ProfileStore.nameKey) == "小跑")
+        #expect(store.avatar != nil)
+        #expect(defaults.string(forKey: ProfileStore.avatarFileKey) != nil)
+    }
+
+    @Test func commitRemovesTheSavedAvatar() throws {
+        let (store, defaults) = try makeStore(name: "小跑", withAvatar: true)
+        let draft = ProfileDraft(store: store)
+        draft.removeAvatar()
+        try draft.commit(to: store)
+        #expect(store.avatar == nil)
+        #expect(defaults.string(forKey: ProfileStore.avatarFileKey) == nil)
+        #expect(store.name == "小跑")
+    }
+
+    @Test func commitClearsTheNameWhenEmptied() throws {
+        let (store, defaults) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        draft.name = "   "
+        try draft.commit(to: store)
+        #expect(store.name == nil)
+        #expect(defaults.string(forKey: ProfileStore.nameKey) == nil)
+    }
+
+    @Test func avatarVersionChangesWhenTheDraftChanges() throws {
+        let (store, _) = try makeStore(withAvatar: true)
+        let draft = ProfileDraft(store: store)
+        let before = draft.avatarVersion
+        draft.replaceAvatar(squareJPEG: try jpeg(.systemOrange))
+        #expect(draft.avatarVersion != before)
+    }
+
+    // MARK: - 关闭决策（v2 §5.3：下拉和左上关闭共用）
+
+    @Test func cleanDraftClosesWithoutAsking() throws {
+        let (store, _) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        #expect(draft.closeDecision == .close)
+        draft.name = " 小跑 "
+        #expect(draft.closeDecision == .close)
+    }
+
+    @Test func dirtyDraftAsksBeforeClosing() throws {
+        let (store, _) = try makeStore(name: "小跑")
+        let draft = ProfileDraft(store: store)
+        draft.name = "大跑"
+        #expect(draft.closeDecision == .confirmDiscard)
+        draft.name = "小跑"
+        draft.replaceAvatar(squareJPEG: try jpeg())
+        #expect(draft.closeDecision == .confirmDiscard)
+    }
+
+    @Test func closeDecisionIsAPureFunctionOfDirtiness() {
+        #expect(ProfileDraft.closeDecision(isDirty: false) == .close)
+        #expect(ProfileDraft.closeDecision(isDirty: true) == .confirmDiscard)
+    }
+
+    @Test func discardingLeavesTheStoreUntouched() throws {
+        let (store, defaults) = try makeStore(name: "小跑", withAvatar: true)
+        let savedFile = store.avatarFile
+        let draft = ProfileDraft(store: store)
+        draft.name = "大跑"
+        draft.removeAvatar()
+        // 放弃 = 不 commit，草稿丢掉。
+        #expect(store.name == "小跑")
+        #expect(store.avatarFile == savedFile)
+        #expect(defaults.string(forKey: ProfileStore.nameKey) == "小跑")
+    }
+
+    @Test func failedCommitKeepsTheDraftAndWritesNothing() throws {
+        // 头像目录被一个同名文件占住，写盘必然失败。
+        let suite = "draft-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let blocker = FileManager.default.temporaryDirectory
+            .appendingPathComponent("draft-blocker-\(UUID().uuidString)")
+        try Data().write(to: blocker)
+        let store = ProfileStore(defaults: defaults, directory: blocker.appendingPathComponent("Profile"))
+        let draft = ProfileDraft(store: store)
+        draft.name = "小跑"
+        draft.replaceAvatar(squareJPEG: try jpeg())
+        #expect(throws: ProfileStore.AvatarError.self) { try draft.commit(to: store) }
+        #expect(store.name == nil)
+        #expect(draft.isDirty)
+        #expect(draft.name == "小跑")
+    }
+}

@@ -159,3 +159,100 @@ final class ProfileStore {
         return UIImage(cgImage: square).jpegData(compressionQuality: 0.85)
     }
 }
+
+/// 名字和头像编辑页的草稿（用户中心 v2 §5.2）。
+/// 打字、选图、不用头像都只改草稿；`commit(to:)` 才写盘。草稿和已存值一样就不算未保存修改。
+@MainActor
+@Observable
+final class ProfileDraft {
+    enum AvatarChange: Equatable {
+        /// 头像不动。
+        case keep
+        /// 换成 `pendingJPEG`。
+        case replace
+        /// 已存的头像要删掉。
+        case remove
+    }
+
+    /// 输入框里的名字（最多 10 个字由编辑页截断）。
+    var name: String
+    private(set) var avatarChange: AvatarChange = .keep
+    /// 选好、还没写盘的方形 JPEG。
+    private(set) var pendingJPEG: Data?
+    /// 头像换了几次，用来让头像淡入。
+    private(set) var avatarRevision = 0
+
+    private let savedName: String?
+    private let savedAvatar: UIImage?
+    private let savedAvatarFile: String?
+    private var pendingImage: UIImage?
+
+    init(store: ProfileStore) {
+        savedName = store.name
+        savedAvatar = store.avatar
+        savedAvatarFile = store.avatarFile
+        name = store.name ?? ""
+    }
+
+    /// 页面上现在该显示的头像。
+    var avatar: UIImage? {
+        switch avatarChange {
+        case .keep: savedAvatar
+        case .replace: pendingImage
+        case .remove: nil
+        }
+    }
+
+    /// 头像淡入的触发值：草稿改过头像就用草稿的版本号，否则用已存文件名。
+    var avatarVersion: String? {
+        avatarChange == .keep ? savedAvatarFile : "draft-\(avatarRevision)"
+    }
+
+    /// 名字或头像和已存的不一样。名字只差首尾空白不算。
+    var isDirty: Bool {
+        ProfileStore.normalizedName(name) != savedName || avatarChange != .keep
+    }
+
+    /// 下拉或点左上关闭时怎么办：脏就先问，不脏直接关（v2 §5.3）。两条退出路径共用这一个判断。
+    enum CloseDecision: Equatable {
+        case close
+        case confirmDiscard
+    }
+
+    var closeDecision: CloseDecision { Self.closeDecision(isDirty: isDirty) }
+
+    nonisolated static func closeDecision(isDirty: Bool) -> CloseDecision {
+        isDirty ? .confirmDiscard : .close
+    }
+
+    /// 选了新头像（已处理成方形 JPEG）。读不出图返回 false，草稿不变。
+    @discardableResult
+    func replaceAvatar(squareJPEG jpeg: Data) -> Bool {
+        guard let image = UIImage(data: jpeg) else { return false }
+        pendingJPEG = jpeg
+        pendingImage = image
+        avatarChange = .replace
+        avatarRevision += 1
+        return true
+    }
+
+    /// 点「不用头像」。已存的没有头像时，等于撤销刚选的那张，回到不动。
+    func removeAvatar() {
+        pendingJPEG = nil
+        pendingImage = nil
+        avatarChange = savedAvatar == nil ? .keep : .remove
+        avatarRevision += 1
+    }
+
+    /// 写盘：先头像后名字，头像写失败就抛出，名字也不写，草稿原样保留。
+    func commit(to store: ProfileStore) throws {
+        switch avatarChange {
+        case .keep: break
+        case .replace:
+            if let pendingJPEG { try store.setAvatar(squareJPEG: pendingJPEG) }
+        case .remove:
+            store.removeAvatar()
+        }
+        store.setName(String(name.prefix(ProfileStore.nameLimit)))
+    }
+}

@@ -186,6 +186,9 @@ struct ContentView: View {
         sensoryContent
         .sheet(isPresented: $showingUserCenter) {
             UserCenterSheet()
+                .presentationDetents([.height(UserCenterSheet.detentHeight)])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(.regularMaterial)
         }
         .overlay {
             if let startTransition {
@@ -487,7 +490,13 @@ struct ContentView: View {
             .background(SheetTopReporter { sheetTopWindow = $0 })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
-            .presentationBackground(Color.panelBackground)
+            // 玻璃 + 面板底压一层：要压着地图读数字（v2 §3）。
+            .presentationBackground {
+                ZStack {
+                    Rectangle().fill(.regularMaterial)
+                    Color.panelBackground.opacity(0.6)
+                }
+            }
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             // Hint toward the outcome: reveal the map when there is something new on it.
@@ -504,6 +513,9 @@ struct ContentView: View {
             // 面板本身已经是一层 sheet：用户中心必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingUserCenterFromSheet) {
                 UserCenterSheet()
+                    .presentationDetents([.height(UserCenterSheet.detentHeight)])
+                    .presentationDragIndicator(.visible)
+                    .presentationBackground(.regularMaterial)
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
@@ -636,7 +648,13 @@ struct ContentView: View {
             setPanelDetent(from: old, to: new)
         }
         .presentationDragIndicator(.visible)
-        .presentationBackground(Color.panelBackground)
+        // 玻璃 + 面板底压一层：要压着地图读数字（v2 §3）。
+        .presentationBackground {
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                Color.panelBackground.opacity(0.6)
+            }
+        }
         .presentationBackgroundInteraction(.enabled)
         .interactiveDismissDisabled(true)
         // 权限说明必须从面板这一层弹：它是最上面的 sheet，系统 alert 才压得住，
