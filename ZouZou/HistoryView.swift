@@ -27,24 +27,26 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            if let records {
-                let sections = HistoryList.sections(records, now: .now, calendar: Self.calendar)
-                if sections.isEmpty {
-                    ContentUnavailableView(
-                        "还没有历史",
-                        systemImage: "figure.walk",
-                        description: Text("满 5 分钟的一次会记在这里")
-                    )
-                } else {
-                    List {
-                        ForEach(sections, id: \.title) { section in
-                            Section(section.title) {
-                                ForEach(section.rows) { row in
-                                    NavigationLink {
-                                        HistoryDetailView(row: row)
-                                    } label: {
-                                        HistoryRowView(row: row)
-                                    }
+            switch HistoryList.content(records, now: .now, calendar: Self.calendar) {
+            case .loading:
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在读取历史")
+            case .empty:
+                ContentUnavailableView(
+                    "还没有历史",
+                    systemImage: "figure.walk",
+                    description: Text("满 5 分钟的一次会记在这里")
+                )
+            case .list(let sections):
+                List {
+                    ForEach(sections, id: \.title) { section in
+                        Section(section.title) {
+                            ForEach(section.rows) { row in
+                                NavigationLink {
+                                    HistoryDetailView(row: row)
+                                } label: {
+                                    HistoryRowView(row: row)
                                 }
                             }
                         }
@@ -55,8 +57,8 @@ struct HistoryView: View {
         .navigationTitle("历史")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            // 500 条带折线可能有几 MB，放到后台读。
-            records = await Task.detached(priority: .userInitiated) { HistoryStore().all() }.value
+            // 500 条带折线可能有几 MB，放到后台读。读不出来当作没有：落到空态，不无限转圈。
+            records = await Task.detached(priority: .userInitiated) { (try? HistoryStore().load()) ?? [] }.value
         }
     }
 }

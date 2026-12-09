@@ -131,11 +131,17 @@ struct HistoryStore: Sendable {
 
     private var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
 
-    /// 全部记录，最早写入的在前。
+    /// 全部记录，最早写入的在前。读不出来的当没有：调用方只看得到「空」。
     func all() -> [HistoryRecord] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let records = try? JSONDecoder().decode([HistoryRecord].self, from: data) else { return [] }
-        return records
+        (try? load()) ?? []
+    }
+
+    /// 全部记录，最早写入的在前。文件不存在给空数组；读不出、解码失败会抛，
+    /// 界面用它在「读失败」和「本来就没有」之间分开处理。
+    func load() throws -> [HistoryRecord] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
+        let data = try Data(contentsOf: fileURL)
+        return try JSONDecoder().decode([HistoryRecord].self, from: data)
     }
 
     /// 追加一条；超过 500 条时丢掉最早的。
@@ -235,6 +241,24 @@ private extension HistoryDetail.Line {
 
 /// 历史列表的分组与每行文案：纯函数，日历和「现在」都由外面传入。
 enum HistoryList {
+    /// 列表这一刻该画什么。`nil` 是「还没读完」，必须有可见内容：
+    /// 早先 nil 时整个 body 是空的，`.task` 于是挂不上、永远不读，白板卡死。
+    enum Content: Equatable {
+        /// 文件还在读：给转圈，同时让导航栏出来。
+        case loading
+        /// 读完了，一条也没有。
+        case empty
+        /// 读完了，有记录。
+        case list([Section])
+    }
+
+    /// 记录为 nil（还没读完）给 `.loading`，读完但一条没有给 `.empty`，其余按周分组。
+    static func content(_ records: [HistoryRecord]?, now: Date, calendar: Calendar) -> Content {
+        guard let records else { return .loading }
+        let sections = sections(records, now: now, calendar: calendar)
+        return sections.isEmpty ? .empty : .list(sections)
+    }
+
     struct Section: Equatable {
         /// 「本周」或「更早」。
         let title: String
