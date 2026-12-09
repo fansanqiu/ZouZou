@@ -49,8 +49,8 @@ struct ContentView: View {
     @State private var mapTopGlobal: CGFloat = 0
     /// 面板卡片露在屏幕上的顶边（屏幕坐标）。由面板自己量，比推 `sheetHeight` 准。
     @State private var panelTopGlobal: CGFloat = 0
-    /// 面板顶边在窗口里的位置，拖动时每帧读 presentation layer；读不到时用 `panelTopGlobal`。
-    @State private var sheetTopWindow: CGFloat?
+    /// 面板 reporter 每 tick 直接写按钮 hosting view 的 frame；这里只存弱引用，不做 @State 中转。
+    @State private var recenterPlacement = RecenterButtonPlacement()
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
     /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
@@ -265,10 +265,6 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
             if phase == .active { continuePlannerLocation() }
-        }
-        // 面板收走再回来：丢掉旧的窗口位置，第一帧不拿过期的值。
-        .onChange(of: isPlannerSheetPresented) { _, presented in
-            if !presented { sheetTopWindow = nil }
         }
         .onChange(of: plannerLocationAvailable) { _, available in
             if !available { cancelPlannerLocation() }
@@ -493,9 +489,9 @@ struct ContentView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
             // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
             .background(SheetTopReporter { top in
-                // 读到 0 或读不到：面板换容器的两三帧会这样，保持上一次的值，别拿它去算按钮位置。
+                // 读到 0 或读不到：面板换容器的两三帧会这样，跳过这一次，按钮留在上一次的位置。
                 guard let top, top > 0 else { return }
-                sheetTopWindow = top
+                placeRecenterButton(panelTopWindow: top)
             })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
@@ -763,9 +759,17 @@ struct ContentView: View {
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
             settingsNeedsLargeDetent = $0.height > 0 && $0.height < 700
         }
-        // 浮在地图上的「回到原位」：贴面板右上角外侧，显隐时不改变面板高度与内容位置。
-        .overlay(alignment: .topTrailing) {
-            recenterOverlay
+        // 浮在地图上的「回到原位」：贴面板右上角外侧。按钮位置由面板 reporter 每 tick
+        // 直接写它的 hosting view frame，不经过这里是 SwiftUI 布局（见 placeRecenterButton）。
+        .overlay {
+            if showsRecenterButton, !showsRecenterInsidePanel {
+                RecenterButtonLayer(
+                    state: recenterButtonState,
+                    reduceTransparency: reduceTransparency,
+                    action: tapRecenter,
+                    placement: recenterPlacement
+                )
+            }
         }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
@@ -848,20 +852,43 @@ struct ContentView: View {
     }
 
     /// 底部面板卡片露在屏幕上那条边在「map」坐标系里的位置：浮层按钮贴它上方 `gap`。
-    /// 直接量面板顶边，不推 `sheetHeight`——那份不含底部安全区也会被重复相加，按钮会离面板远几十点；
-    /// 拖动中改用每帧的 presentation 位置，`onGeometryChange` 只当读不到时的兜底。
+    /// 只给「地图让指南针」（`plannerRecenterTop`）算重叠用，量到的布局值就够，
+    /// 不需要每帧 presentation 值——按钮本身的定位在 `placeRecenterButton` 里每 tick 直写。
     private var plannerPanelTop: CGFloat? {
         guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
-        // 第一次读到窗口里的位置之前用布局值兜一下；读到之后只认它，读不到就停在上一次的值。
-        let top = sheetTopWindow ?? panelTopGlobal
+        let top = panelTopGlobal
         guard top > 0 else { return nil }
         return top - mapTopGlobal
     }
 
     /// 浮层上边缘距地图顶的距离。按钮常在，压到指南针时钉在指南针下方，不再有隐藏一档。
+    /// 这个数从地图顶起算，用来给「地图让指南针」刷 Compass 的位置；按钮本身由
+    /// `placeRecenterButton` 每 tick 直写 frame，不经这里的布局。
     private var recenterOverlayTop: CGFloat {
         RecenterOverlayLayout.topInset(panelTop: plannerPanelTop, safeTop: plannerViewport?.safeArea.top ?? 0,
                                        wideLayout: isWideLayout)
+    }
+
+    /// 面板 reporter 同一 tick 里读面板 presentation top（窗口坐标）后调用：把按钮的 hosting
+    /// view 的 frame 写到地图坐标系的同一位置，读和写同频、不经 @State。
+    /// 这就修了 120Hz 真机上按钮一读一写慢半拍追面板的抖（模拟器 19fps 看不出来）。
+    private func placeRecenterButton(panelTopWindow: CGFloat) {
+        guard !isWideLayout, isPlannerSheetPresented,
+              let container = recenterPlacement.container, let host = recenterPlacement.host,
+              mapTopGlobal > 0 else { return }
+        let panelTop = panelTopWindow - mapTopGlobal
+        let inset = RecenterOverlayLayout.topInset(
+            panelTop: panelTop,
+            safeTop: plannerViewport?.safeArea.top ?? 0,
+            wideLayout: isWideLayout
+        )
+        let size = RecenterOverlayLayout.buttonSize
+        let trailing = RecenterOverlayLayout.trailing
+        // hosting view 的 container 铺满地图，frame 就是地图坐标；按钮贴地图右上角外侧。
+        let width = container.bounds.width
+        let x = width > 0 ? width - trailing - size : 0
+        guard host.frame.origin != CGPoint(x: x, y: inset) else { return }
+        host.frame = CGRect(x: x, y: inset, width: size, height: size)
     }
 
     /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
@@ -873,16 +900,6 @@ struct ContentView: View {
         return AnyView(plannerLocationButton)
     }
 
-    /// 浮在地图上的「回到原位」：贴面板右上角外侧，出现或隐藏都不参与面板布局。
-    private var recenterOverlay: some View {
-        ZStack(alignment: .topTrailing) {
-            if showsRecenterButton, !showsRecenterInsidePanel {
-                plannerLocationButton
-                    .padding(.trailing, RecenterOverlayLayout.trailing)
-                    .offset(y: recenterOverlayTop)
-            }
-        }
-    }
 
     /// 导航右侧三颗按钮：从下往上「回到当前位置」「地图模式」「音量」，整列贴面板上沿。
     private var navigationButtonColumn: some View {
