@@ -567,3 +567,43 @@ struct NavigationPanelGrowthTests {
         #expect(NavigationPanelLayout.readingsScrollHeight(detent: 120, isExpanded: true, actionsHeight: 182) == 0)
     }
 }
+
+@Suite("跟随缩放区间")
+struct NavigationFollowZoomTests {
+    @Test("区间下限小于上限，且都是正数")
+    func rangeIsOrdered() {
+        #expect(NavigationFollowZoom.minDistance > 0)
+        #expect(NavigationFollowZoom.minDistance < NavigationFollowZoom.maxDistance)
+    }
+
+    @Test("原来想要的 400 米落在区间里，且在中间一档")
+    func targetIsInsideRange() {
+        let target = NavigationFollowZoom.targetDistance
+        #expect(NavigationFollowZoom.contains(distance: target))
+        #expect(abs(target - 1700) < 1)
+        // 距离两端都至少留 10% 的余地，不贴边。
+        let span = NavigationFollowZoom.maxDistance - NavigationFollowZoom.minDistance
+        #expect(target - NavigationFollowZoom.minDistance > span * 0.1)
+        #expect(NavigationFollowZoom.maxDistance - target > span * 0.1)
+    }
+
+    @Test("日志里苹果自己跟随的距离 1690 米在区间内，不会被夹动")
+    func nativeFollowDistanceIsKept() {
+        #expect(NavigationFollowZoom.contains(distance: 1690))
+    }
+
+    @Test("日志里 6635 米那个远距离在区间外，会被夹回来；总览那种 15000 米同理")
+    func farDistancesAreClamped() {
+        #expect(!NavigationFollowZoom.contains(distance: 6635))
+        #expect(!NavigationFollowZoom.contains(distance: 15049))
+    }
+
+    @Test("区间换成可见宽度：约 285–475 米，比原来 200–650 的容差窄但不更宽")
+    func visibleWidthRange() {
+        let range = NavigationFollowZoom.visibleWidthRange
+        #expect(range.lowerBound >= 200)
+        #expect(range.upperBound <= 650)
+        #expect(abs(range.lowerBound - 282) < 5)
+        #expect(abs(range.upperBound - 471) < 5)
+    }
+}

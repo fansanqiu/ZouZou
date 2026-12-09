@@ -521,6 +521,8 @@ struct RouteMapView: UIViewRepresentable {
         private var tweenToken = 0
         private var tweenCompletion: (() -> Void)?
         private var following = false
+        /// 跟随缩放区间设在了哪个地图上；地图重建或换实例时要重设。
+        private weak var zoomRangeMap: LayoutMap?
         private var pinLifted = false
         private var gestureMove = false
         private var moving = false
@@ -648,6 +650,7 @@ struct RouteMapView: UIViewRepresentable {
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
             if !next.followsUser, previous?.followsUser == true {
                 following = false
+                clearFollowZoomRange(on: map)
                 setTracking(.none, animated: false, on: map)
             }
             let cameraChanged = next.followsUser
@@ -657,9 +660,10 @@ struct RouteMapView: UIViewRepresentable {
                 case .following:
                     following = true
                     setTracking(.followWithHeading, animated: !next.reduceMotion, on: map)
-                    applyNavigationZoom(on: map)
+                    applyFollowZoomRange(on: map)
                 case .overview, .manual:
                     following = false
+                    clearFollowZoomRange(on: map)
                     setTracking(.none, animated: false, on: map)
                 }
             }
@@ -683,7 +687,7 @@ struct RouteMapView: UIViewRepresentable {
                 guard !Task.isCancelled, let self, let map, let input = self.input, !map.bounds.isEmpty else { return }
                 if input.followsUser {
                     _ = self.updateNavigationInsets(input, on: map)
-                    if self.following { self.applyNavigationZoom(on: map) }
+                    if self.following { self.applyFollowZoomRange(on: map) }
                     else if input.navigationCamera == .overview { self.fitNavigationOverview(input, on: map) }
                 } else {
                     self.updatePlannerViewport(input, on: map)
@@ -1574,27 +1578,30 @@ struct RouteMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
             guard let map = mapView as? LayoutMap else { return }
             if following, map.userTrackingMode != .none {
-                applyNavigationZoom(on: map)
+                // 跟随中不写镜头，只保证区间还在：距离交给 MapKit 自己在区间里调整。
+                // 以前这里每秒 setCamera 一次，会和跟随镜头自己的距离来回抢，人站着不动屏幕也一秒缩一下。
+                applyFollowZoomRange(on: map)
             } else {
                 schedulePlannerCommand(on: map)
                 reportRecenterNeed(on: map)
             }
         }
 
-        private func applyNavigationZoom(on map: LayoutMap) {
-            guard let location = map.userLocation.location,
-                  CLLocationCoordinate2DIsValid(location.coordinate), !map.bounds.isEmpty else { return }
-            let point = MapKitCoordinates.toMap(Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
-            // Preserve Apple's native tracking/heading; changing the visible rect would turn it off.
-            let camera = map.camera
-            let metersPerPoint = MKMetersPerMapPointAtLatitude(point.latitude)
-            let width = map.visibleMapRect.width * metersPerPoint
-            guard width.isFinite, width > 0, width > 650 || width < 200 else { return }
-            camera.centerCoordinateDistance *= 400 / width
-            transitioningTrackingMode = true
-            map.setCamera(camera, animated: false)
-            if map.userTrackingMode == .none { map.setUserTrackingMode(.followWithHeading, animated: false) }
-            transitioningTrackingMode = false
+        /// 跟随时的缩放区间交给 MapKit 自己夹紧：可见宽度约 285–475 米（相机距离 1200–2000 米），
+        /// 中间那档就是原来想要的「眼前约 400 米」。只设一次，之后不再碰镜头。
+        private func applyFollowZoomRange(on map: LayoutMap) {
+            guard zoomRangeMap !== map else { return }
+            map.cameraZoomRange = MKMapView.CameraZoomRange(
+                minCenterCoordinateDistance: NavigationFollowZoom.minDistance,
+                maxCenterCoordinateDistance: NavigationFollowZoom.maxDistance)
+            zoomRangeMap = map
+        }
+
+        /// 离开跟随（总览、手动、结束导航）时放开区间，否则总览拉不远。
+        private func clearFollowZoomRange(on map: LayoutMap) {
+            guard zoomRangeMap === map else { zoomRangeMap = nil; return }
+            map.cameraZoomRange = nil
+            zoomRangeMap = nil
         }
 
         private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {

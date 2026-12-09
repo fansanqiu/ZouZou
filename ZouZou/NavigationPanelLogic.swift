@@ -74,6 +74,37 @@ enum NavigationPanelMetrics {
     }
 }
 
+/// 跟随镜头的缩放区间。
+///
+/// 以前每次定位回调用 `setCamera` 把相机距离写成「眼前约 400 米」，
+/// 苹果的跟随镜头随即动画回它自己的距离（实测 1690 ↔ 6635 米一秒来回一次），
+/// 人站着不动屏幕也一秒缩一下。现在改成给跟随一个区间，由 MapKit 自己在里面调。
+enum NavigationFollowZoom {
+    /// 相机到地面的距离（米）。可见宽度约 285–475 米，中段就是原来想要的 400 米。
+    static let minDistance: Double = 1200
+    static let maxDistance: Double = 2000
+
+    /// 实测换算：相机距离 ≈ 可见宽度 × 4.25（1690 米 ↔ 400 米宽）。
+    static let distancePerVisibleMeter: Double = 4.25
+
+    /// 原来那个「眼前约 400 米」的意图，换算成相机距离。
+    static let targetVisibleWidth: Double = 400
+    static var targetDistance: Double { targetVisibleWidth * distancePerVisibleMeter }
+
+    static func visibleWidth(forDistance distance: Double) -> Double {
+        distance / distancePerVisibleMeter
+    }
+
+    /// 区间夹出来的可见宽度范围。
+    static var visibleWidthRange: ClosedRange<Double> {
+        visibleWidth(forDistance: minDistance)...visibleWidth(forDistance: maxDistance)
+    }
+
+    static func contains(distance: Double) -> Bool {
+        distance >= minDistance && distance <= maxDistance
+    }
+}
+
 /// 导航面板的收起 / 展开：点抓手切换，拖动够远或甩得够快才切换。
 enum NavigationPanelState: Equatable, Sendable {
     case collapsed
