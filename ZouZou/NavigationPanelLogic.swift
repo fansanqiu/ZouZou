@@ -202,7 +202,7 @@ struct NavigationCameraMachine: Equatable, Sendable {
 
         /// 按钮图标显示「点了会去哪」：跟随时是路线总览，其余时候是定位箭头。
         var locateSymbol: String {
-            self == .following ? "point.topleft.down.to.point.bottomright.curvepath" : "location.fill"
+            self == .following ? "point.topleft.down.to.point.bottomright.curvepath" : "location.north.fill"
         }
 
         /// 旁白读按钮要做的事。
@@ -221,7 +221,7 @@ struct NavigationCameraMachine: Equatable, Sendable {
     }
 
     /// 停手多久回到跟随。
-    static let idleSeconds: TimeInterval = 8
+    static let idleSeconds: TimeInterval = 5
 
     private(set) var mode: Mode = .following
     /// 手动模式下最后一次松手的时刻；手指还在地图上时为 nil。
@@ -239,13 +239,13 @@ struct NavigationCameraMachine: Equatable, Sendable {
         lastGestureEnd = nil
     }
 
-    /// 松手：从这一刻起重新数 8 秒。
+    /// 松手：从这一刻起重新数 5 秒。
     mutating func endGesture(at date: Date) {
         guard mode == .manual else { return }
         lastGestureEnd = date
     }
 
-    /// 手动且停手满 8 秒时回到跟随，返回是否切换了。
+    /// 手动且停手满 5 秒时回到跟随，返回是否切换了。
     @discardableResult
     mutating func returnToFollowIfIdle(at date: Date) -> Bool {
         guard mode == .manual, let lastGestureEnd,

@@ -303,7 +303,7 @@ struct ContentView: View {
             if !isActive { navigationMapMode = .showsMap }
             syncHiddenMap()
         }
-        // 导航地图松手后数 8 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
+        // 导航地图松手后数 5 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
         .task(id: navigationGestureEnds) {
             guard navigationGestureEnds > 0 else { return }
             try? await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds))

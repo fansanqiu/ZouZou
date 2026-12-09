@@ -228,19 +228,19 @@ struct NavigationPanelTests {
         #expect(camera.mode == .following)
     }
 
-    @Test func draggingLeavesFollowAndReturnsAfterEightIdleSeconds() {
+    @Test func draggingLeavesFollowAndReturnsAfterFiveIdleSeconds() {
         var camera = NavigationCameraMachine()
         let start = time(10, 0)
         camera.beginGesture()
         #expect(camera.mode == .manual)
         camera.endGesture(at: start)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(7.9))
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(4.9))
         #expect(camera.mode == .manual)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(8))
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(5))
         #expect(camera.mode == .following)
     }
 
-    @Test func touchingAgainRestartsTheEightSecondWait() {
+    @Test func touchingAgainRestartsTheFiveSecondWait() {
         var camera = NavigationCameraMachine()
         let start = time(10, 0)
         camera.beginGesture()
@@ -250,10 +250,10 @@ struct NavigationPanelTests {
         camera.returnToFollowIfIdle(at: start.addingTimeInterval(9))
         #expect(camera.mode == .manual)
         camera.endGesture(at: start.addingTimeInterval(10))
-        // 从第二次松手重新数：17 秒（距第二次松手 7 秒）仍是手动。
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(17))
+        // 从第二次松手重新数：14 秒（距第二次松手 4 秒）仍是手动。
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(14))
         #expect(camera.mode == .manual)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(18))
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(15))
         #expect(camera.mode == .following)
     }
 
@@ -273,7 +273,7 @@ struct NavigationPanelTests {
         camera.tapLocate()
         camera.beginGesture()
         camera.endGesture(at: start)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(8))
+        camera.returnToFollowIfIdle(at: start.addingTimeInterval(5))
         #expect(camera.mode == .following)
     }
 
@@ -287,7 +287,9 @@ struct NavigationPanelTests {
 
     @Test func followAndOverviewShowDifferentIcons() {
         #expect(NavigationCameraMachine.Mode.following.locateSymbol
-                != NavigationCameraMachine.Mode.overview.locateSymbol)
+                == "point.topleft.down.to.point.bottomright.curvepath")
+        #expect(NavigationCameraMachine.Mode.overview.locateSymbol == "location.north.fill")
+        #expect(NavigationCameraMachine.Mode.manual.locateSymbol == "location.north.fill")
         #expect(NavigationCameraMachine.Mode.following.locateLabel == "全路段总览")
         #expect(NavigationCameraMachine.Mode.overview.locateLabel == "回到跟随")
         #expect(NavigationCameraMachine.Mode.manual.locateLabel == "回到跟随")
