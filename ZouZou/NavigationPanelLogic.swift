@@ -294,6 +294,12 @@ enum NavigationOverview {
         )
     }
 
+    /// 终点圆点底到面板顶的净空。总览拟合把终点贴到内边距下沿，圆点半径再占 9，
+    /// 剩下的就是这个数——纯排版，跟瓦片加不加载无关。
+    static func destinationGap(obscuredBottom: Double) -> Double {
+        padding(obscuredTop: 0, obscuredBottom: obscuredBottom).bottom - obscuredBottom - endDotRadius
+    }
+
     static func padding(obscuredTop: Double, obscuredBottom: Double) -> Padding {
         Padding(top: obscuredTop + margin, leading: sideMargin,
                 bottom: obscuredBottom + margin + endDotRadius, trailing: sideMargin)
@@ -348,9 +354,10 @@ enum EndpointDotStyle {
     static let originBorder: Double = 3
     /// 终点是导航里的目的地，描边细一点，跟位置点的蓝点同一档。
     static let destinationBorder: Double = 1.5
-    /// 白描边压在白色路面或浅绿地上会消失，垫一层极轻的外阴影。
-    static let shadowRadius: Double = 0.5
-    static let shadowOpacity: Double = 0.2
+    /// 白描边压在白色路面上对比只有 1.34:1，等于看不见（12-09 Colo 实测），
+    /// 这件事交给阴影：半径 0.5 在图上量不出来，改 2.5、黑 12%。
+    static let shadowRadius: Double = 2.5
+    static let shadowOpacity: Double = 0.12
     static let shadowOffsetY: Double = 1
     static let destinationHasShadow = true
     static let originHasShadow = false

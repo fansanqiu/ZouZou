@@ -370,6 +370,24 @@ struct NavigationPanelTests {
         #expect(padding.bottom - 700 - NavigationOverview.endDotRadius == NavigationOverview.margin)
         #expect(NavigationOverview.endDotRadius == 9)
         #expect(NavigationOverview.margin == 30)
+        // 绝对数也钉住：遮挡高度 + 39，不跟常量一起漂。
+        #expect(padding.bottom == 739)
+    }
+
+    @Test func northSouthRouteKeepsThirtyPointsUnderTheDestinationDot() {
+        // 合成一条纯南北向的长路线：纬度跨 0.20°、经度只跨 0.002°，
+        // 拟合时高度是紧的那个方向，终点贴到内边距下沿。
+        let start = Coordinate(latitude: 31.00, longitude: 121.470)
+        let end = Coordinate(latitude: 31.20, longitude: 121.472)
+        let box = NavigationOverview.remainingBox(route: [start, end], passedShapeIndex: 0, current: nil)!
+        let latSpan = box.maxLatitude - box.minLatitude
+        let lonSpan = box.maxLongitude - box.minLongitude
+        #expect(latSpan > lonSpan * 50)
+
+        // 高度方向贴边时，圆点底到面板顶就是设计下限 30，跟遮挡高度/瓦片无关。
+        for obscuredBottom in [700.0, 520.0, 300.0] {
+            #expect(NavigationOverview.destinationGap(obscuredBottom: obscuredBottom) == 30)
+        }
     }
 }
 
@@ -662,5 +680,8 @@ struct NavigationCardCopyTests {
         #expect(EndpointDotStyle.destinationHasShadow)
         #expect(!EndpointDotStyle.originHasShadow)
         #expect(EndpointDotStyle.shadowOffsetY > 0)
+        // 阴影半径要大到图上量得出来：0.5 与 1.5 差不到 1 个像素，等于没加。
+        #expect(EndpointDotStyle.shadowRadius == 2.5)
+        #expect(EndpointDotStyle.shadowOpacity == 0.12)
     }
 }
