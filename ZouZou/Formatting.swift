@@ -49,24 +49,45 @@ enum Formatting {
 
 }
 
-/// 主色：浅色 #23704F，深色 #5BC08E（Assets 里的 AccentColor）。
-enum Theme {
-    static let accent = UIColor(named: "AccentColor") ?? UIColor(red: 35 / 255, green: 112 / 255, blue: 79 / 255, alpha: 1)
-    /// 主色上的文字：浅色为白，深色为深绿 #06281A。
-    static let onAccentUIColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 6 / 255, green: 40 / 255, blue: 26 / 255, alpha: 1) : .white
-    }
-    /// 首页头像里的人形：浅色白（深绿底约 6:1），深色改用系统背景色（近黑，浅绿底约 9:1）。
+/// 主题：现在只有内置一套（系统蓝主色）。收拢成 struct 以便后续扩展多主题；
+/// 色值用系统语义色（随深浅自动适配），不写死自定义 hex。
+struct AppTheme {
+    /// 主色：系统蓝，浅 #007AFF / 深 #0A84FF（Assets 里的 AccentColor）。
+    var accent: UIColor
+    /// 主色上的文字：蓝底白字，深浅都是白。
+    var onAccentUIColor: UIColor
+    /// 首页头像里的人形：浅色白，深色改用系统背景色（近黑）。
     /// 只给 `HomeAvatar` 用；用户中心的无图头像用 secondaryLabel 叠 tertiarySystemFill，不走这里。
-    static let avatarGlyphUIColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor.systemBackground.resolvedColor(with: traits)
-            : .white
-    }
-    /// 备选路线：灰绿 #8FA79A。
-    static let alternateRoute = UIColor(red: 143 / 255, green: 167 / 255, blue: 154 / 255, alpha: 1)
-    /// 起点：蓝色 #0A84FF。
-    static let origin = UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 1)
+    var avatarGlyphUIColor: UIColor
+    /// 备选路线：灰蓝 #8A9BA8。
+    var alternateRoute: UIColor
+    /// 起点：青蓝 systemCyan，浅 #32ADE6 / 深 #64D2FF。
+    var origin: UIColor
+
+    /// 内置主题：系统蓝。
+    static let system = AppTheme(
+        accent: UIColor(named: "AccentColor") ?? .systemBlue,
+        onAccentUIColor: .white,
+        avatarGlyphUIColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.systemBackground.resolvedColor(with: traits)
+                : .white
+        },
+        alternateRoute: UIColor(red: 138 / 255, green: 155 / 255, blue: 168 / 255, alpha: 1),
+        origin: .systemCyan
+    )
+}
+
+enum Theme {
+    /// 当前主题。以后加主题是换这个 `current`，引用面不用改。
+    /// 用 let（现只内置一套、不露切换入口）；真要做切换再改成 nonisolated(unsafe) var。
+    static let current: AppTheme = .system
+
+    static var accent: UIColor { current.accent }
+    static var onAccentUIColor: UIColor { current.onAccentUIColor }
+    static var avatarGlyphUIColor: UIColor { current.avatarGlyphUIColor }
+    static var alternateRoute: UIColor { current.alternateRoute }
+    static var origin: UIColor { current.origin }
 
     /// 选点大头针与运动设置页的终点针：主色圆（直径 20，白边 3，投影）+ 3×14 细杆，杆底就是落点。
     static let centerPinImage: UIImage = {

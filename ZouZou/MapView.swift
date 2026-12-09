@@ -458,7 +458,8 @@ struct RouteMapView: UIViewRepresentable {
         map.isPitchEnabled = false
         map.showsCompass = true
         map.showsScale = true
-        map.tintColor = Theme.origin
+        // 当前位置蓝点保持系统蓝（区别于转青蓝的起点）；不复用 Theme.origin。
+        map.tintColor = .systemBlue
         let coordinator = context.coordinator
         coordinator.install(on: map)
         map.delegate = coordinator

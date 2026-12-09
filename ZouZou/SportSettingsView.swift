@@ -408,7 +408,7 @@ private struct DurationDial: View {
                     Capsule().frame(width: 1.6, height: 6)
                     Capsule().frame(width: 1.6, height: 6)
                 }
-                .foregroundStyle(Self.rgb(0x23704F))
+                .foregroundStyle(Color.accentColor)
             }
             .frame(width: 28, height: 28)
             .frame(width: 44, height: 44)

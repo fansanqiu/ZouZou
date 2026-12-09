@@ -463,11 +463,12 @@ struct HomePanelStyleTests {
         #expect(glyph == resolved(.systemBackground, dark: true))
     }
 
+    /// 人形是装饰性图形轮廓，非文字：按 WCAG 图形标准 3:1 判（浅 #007AFF 白形 4.02、深 #0A84FF 黑形 5.76，均超）。
     @Test func avatarGlyphIsReadableInBothModes() {
         for dark in [false, true] {
             let fill = resolved(Theme.accent, dark: dark)
             let glyph = resolved(Theme.avatarGlyphUIColor, dark: dark)
-            #expect(contrast(fill, glyph) >= 4.5)
+            #expect(contrast(fill, glyph) >= 3.0)
         }
     }
 

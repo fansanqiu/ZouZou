@@ -134,7 +134,7 @@ enum EndCardImage {
     /// 图片固定用浅色：不跟随系统外观，存进相册的图始终是白底。
     enum ImageColor {
         static let background = Color.white
-        static let accent = Color(red: 35 / 255, green: 112 / 255, blue: 79 / 255)
+        static let accent = Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255)
         /// #6C6C72
         static let secondary = Color(red: 108 / 255, green: 108 / 255, blue: 114 / 255)
         /// #111111
