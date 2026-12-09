@@ -881,14 +881,21 @@ struct ContentView: View {
         )
     }
 
-    /// 总览取景要让出的底部高度：面板顶边到屏幕底。
+    /// 总览取景要让出的底部高度：面板在地图里挡住多高。
+    ///
+    /// 用档位高度算的稳定值，不用每帧读到的面板上沿。面板是 sheet，进场那 0.4 秒
+    /// 它一路滑上来，每帧读数都不一样，跟着改边距等于每帧让跟随模式重新居中一次——
+    /// 屏幕上是地图在抖（12-09 三球报的就是这个）。按钮列仍然读每帧值，它要跟手。
     private var navigationObscuredBottom: CGFloat {
         guard navigation.isActive else { return 0 }
-        let collapsedVisible = NavigationPanelLayout.visibleHeight(
-            panelCollapsedHeight, bottomSafeArea: bottomSafeInset
+        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
+        return NavigationPanelLayout.obscuredBottom(
+            detentHeight: detent,
+            bottomSafeArea: bottomSafeInset,
+            screenHeight: panelScreenHeight,
+            mapTop: mapTopGlobal,
+            mapHeight: mapHeight
         )
-        guard let top = navigationPanelTop else { return collapsedVisible }
-        return max(0, mapHeight - top)
     }
 
     /// 12-08 三球：按钮常在，不再因为「位置和比例尺都对得上」自动隐藏。

@@ -411,6 +411,43 @@ struct NavigationButtonColumnLayoutTests {
         ) == CGFloat(284))
     }
 
+    @Test func obscuredBottomIsTheVisibleDetentHeightAndNeverReadsTheMovingPanel() {
+        // 地图全屏贴到屏幕底（mapTop 0、地图高 874、屏高 874）：收起 174、展开 284，和面板在不在滑无关。
+        func obscured(_ detent: CGFloat) -> CGFloat {
+            NavigationPanelLayout.obscuredBottom(
+                detentHeight: detent, bottomSafeArea: bottomSafeArea,
+                screenHeight: 874, mapTop: 0, mapHeight: mapHeight
+            )
+        }
+        #expect(obscured(NavigationPanelLayout.collapsedHeight) == 174)
+        #expect(obscured(NavigationPanelLayout.expandedHeight) == 284)
+    }
+
+    @Test func obscuredBottomAccountsForAMapThatStopsShortOfTheScreenBottom() {
+        // 地图底边比屏幕底高 20：面板只有 174 - 20 = 154 压在地图上。
+        let value = NavigationPanelLayout.obscuredBottom(
+            detentHeight: 140, bottomSafeArea: bottomSafeArea,
+            screenHeight: 874, mapTop: 0, mapHeight: 854
+        )
+        #expect(value == 154)
+    }
+
+    @Test func obscuredBottomFallsBackToTheVisibleHeightBeforeTheMapIsMeasured() {
+        let value = NavigationPanelLayout.obscuredBottom(
+            detentHeight: 140, bottomSafeArea: bottomSafeArea,
+            screenHeight: 874, mapTop: 0, mapHeight: 0
+        )
+        #expect(value == 174)
+    }
+
+    @Test func obscuredBottomIsClampedToTheMap() {
+        let value = NavigationPanelLayout.obscuredBottom(
+            detentHeight: 900, bottomSafeArea: bottomSafeArea,
+            screenHeight: 874, mapTop: 0, mapHeight: 300
+        )
+        #expect(value == 300)
+    }
+
     @Test func unknownPanelTopUsesTheVisibleCollapsedHeightWithSafeArea() {
         // 兜底按屏幕上的收起高（174），不是内容高（140），否则第一帧低 34 点、闪一下被面板盖住的按钮。
         let visible = NavigationPanelLayout.visibleHeight(

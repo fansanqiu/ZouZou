@@ -17,6 +17,23 @@ enum NavigationPanelLayout {
         contentHeight + bottomSafeArea
     }
 
+    /// 面板在地图里挡住的高度，按档位算，不读面板此刻的位置。
+    /// 面板进场、拖动时位置每帧都在变，拿它去改地图边距，跟随模式每帧重新居中一次，看着就是地图在抖。
+    /// 档位高度只在换档或内容高度变时才变，边距一次到位。
+    /// 地图底边可能比屏幕底高一截（状态栏、指示条那种），所以按屏幕位置换算到地图里。
+    static func obscuredBottom(
+        detentHeight: CGFloat,
+        bottomSafeArea: CGFloat,
+        screenHeight: CGFloat,
+        mapTop: CGFloat,
+        mapHeight: CGFloat
+    ) -> CGFloat {
+        let visible = visibleHeight(detentHeight, bottomSafeArea: bottomSafeArea)
+        guard mapHeight > 0, screenHeight > 0 else { return visible }
+        let panelTopOnScreen = screenHeight - visible
+        return max(0, min(mapHeight, mapHeight - (panelTopOnScreen - mapTop)))
+    }
+
     // MARK: - 超大字号那一套（设计 §3.1）
 
     /// 内容内边距，与面板里的实际 padding 同一个数。
