@@ -642,4 +642,16 @@ struct NavigationCardCopyTests {
         #expect(NavigationCardCopy.accessibilityText(distance: nil, action: "请返回原路线") == "请返回原路线")
         #expect(NavigationCardCopy.accessibilityText(distance: 0, action: "右转") == "0 米，右转")
     }
+
+    @Test func endpointDotKeepsItsOuterDiameterWhenTheBorderIsAdded() {
+        // 描边算在外径里：加了白描边，点不该变大。
+        #expect(EndpointDotStyle.diameter == 18)
+        #expect(EndpointDotStyle.originBorder * 2 < EndpointDotStyle.diameter)
+        #expect(EndpointDotStyle.destinationBorder * 2 < EndpointDotStyle.diameter)
+        // 终点白描边更细，起点更粗；只有终点带外阴影，白路面上才不糊。
+        #expect(EndpointDotStyle.destinationBorder < EndpointDotStyle.originBorder)
+        #expect(EndpointDotStyle.destinationHasShadow)
+        #expect(!EndpointDotStyle.originHasShadow)
+        #expect(EndpointDotStyle.shadowOffsetY > 0)
+    }
 }

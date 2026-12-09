@@ -1729,11 +1729,17 @@ struct RouteMapView: UIViewRepresentable {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
                 ?? MKAnnotationView(annotation: endpoint, reuseIdentifier: identifier)
             view.annotation = endpoint
-            view.frame.size = CGSize(width: 18, height: 18)
-            view.layer.cornerRadius = 9
-            view.layer.borderWidth = 3
+            let dot = EndpointDotStyle.self
+            view.frame.size = CGSize(width: dot.diameter, height: dot.diameter)
+            view.layer.cornerRadius = dot.cornerRadius(for: dot.diameter)
+            view.layer.borderWidth = endpoint.isOrigin ? dot.originBorder : dot.destinationBorder
             view.layer.borderColor = UIColor.white.cgColor
             view.backgroundColor = endpoint.isOrigin ? Theme.origin : Theme.accent
+            let hasShadow = endpoint.isOrigin ? dot.originHasShadow : dot.destinationHasShadow
+            view.layer.shadowColor = hasShadow ? UIColor.black.cgColor : nil
+            view.layer.shadowOpacity = hasShadow ? Float(dot.shadowOpacity) : 0
+            view.layer.shadowRadius = dot.shadowRadius
+            view.layer.shadowOffset = CGSize(width: 0, height: dot.shadowOffsetY)
             view.isAccessibilityElement = true
             view.accessibilityLabel = endpoint.title
             return view

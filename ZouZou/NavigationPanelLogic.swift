@@ -337,3 +337,20 @@ struct NavigationTurnText: Equatable, Sendable {
         return "arrow.up"
     }
 }
+
+/// 地图上的起点和终点圆点。外径固定 18，白描边算在外径里，加描边点不会变大。
+enum EndpointDotStyle {
+    static let diameter: Double = 18
+    /// 起点在规划页当中心图钉的落点用，描边粗一点才压得住。
+    static let originBorder: Double = 3
+    /// 终点是导航里的目的地，描边细一点，跟位置点的蓝点同一档。
+    static let destinationBorder: Double = 1.5
+    /// 白描边压在白色路面或浅绿地上会消失，垫一层极轻的外阴影。
+    static let shadowRadius: Double = 0.5
+    static let shadowOpacity: Double = 0.2
+    static let shadowOffsetY: Double = 1
+    static let destinationHasShadow = true
+    static let originHasShadow = false
+
+    static func cornerRadius(for diameter: Double) -> Double { diameter / 2 }
+}
