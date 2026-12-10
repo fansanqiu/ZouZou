@@ -18,6 +18,7 @@ struct DestinationPickerView: View {
     /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
     var closeSearch: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
 
@@ -113,7 +114,7 @@ struct DestinationPickerView: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
-        .background(Color(.tertiarySystemFill), in: .capsule)
+        .modifier(SearchFieldSurface(reduceTransparency: reduceTransparency))
     }
 
     // MARK: - 内容
@@ -399,17 +400,32 @@ enum PickerLayout {
     }
 }
 
-/// 首页 44pt 设置入口：圆形主色底加白色齿轮。浅色深色都是白（主色底上面），
-/// 来自 `Theme.onAccentUIColor`。首页用 44pt。
+/// 搜索框玻璃底：和导航「长按结束」提示那粒同套（`.regular in: .capsule`）；
+/// 开启「减弱透明度」时退回实底胶囊，保住对比度。
+private struct SearchFieldSurface: ViewModifier {
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color(.tertiarySystemFill), in: .capsule)
+        } else {
+            content.glassEffect(.regular, in: .capsule)
+        }
+    }
+}
+
+/// 首页 44pt 设置入口：系统玻璃圆钮加 Label 色齿轮，和「回到当前位置」圆钮同一套；
+/// 开启「减弱透明度」时退回实底圆（systemBackground），保住对比度。首页用 44pt。
 struct SettingsGlyph: View {
     var size: CGFloat = 44
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Image(systemName: "gearshape.fill")
             .font(.system(size: size * 0.46))
-            .foregroundStyle(Color(uiColor: Theme.onAccentUIColor))
+            .foregroundStyle(Color(.label))
             .frame(width: size, height: size)
-            .background(Color.accentColor, in: .circle)
+            .modifier(RecenterButtonSurface(reduceTransparency: reduceTransparency))
             .accessibilityHidden(true)
     }
 }

@@ -1334,7 +1334,7 @@ private enum AwaitingChoice {
     case pin
 }
 
-private struct RecenterButtonSurface: ViewModifier {
+struct RecenterButtonSurface: ViewModifier {
     let reduceTransparency: Bool
 
     func body(content: Content) -> some View {
