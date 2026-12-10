@@ -286,7 +286,7 @@ struct MapKitPlaceService: PlaceSearching {
         var cityName: String?
     }
 
-    /// 大头针所在位置的名称：优先用道路或地点名；取不到时为"地图上的位置"。
+    /// 大头针所在位置的名称：优先用道路、POI 或地点名；取不到时为"地图上的位置"。
     static func pinName(geocoded: GeocodedName?) -> String {
         if let geocoded, let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
            isStreetLevel(geocoded) {
@@ -295,10 +295,12 @@ struct MapKitPlaceService: PlaceSearching {
         return Place.unnamedPinName
     }
 
-    /// 单行地址里含有该名称、且比城市名多出一段（道路、门牌）时，名称才比区县更具体。
+    /// 名称可用判定：非空、不是纯城市名（name != cityName）、且有单行地址时即可用。
+    /// POI/地标名（如「外滩」「人民广场」）地址里不含它，不该被丢（Colo 规格三）。
     private static func isStreetLevel(_ geocoded: GeocodedName) -> Bool {
-        guard let address = geocoded.singleLineAddress, let name = geocoded.name else { return false }
-        return address.contains(name) && address != geocoded.cityName
+        guard let address = geocoded.singleLineAddress?.trimmingCharacters(in: .whitespaces), !address.isEmpty,
+              let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return false }
+        return name != geocoded.cityName
     }
 
     /// 搜索结果的类别：由地图服务的兴趣点类别得到；没有对应图标的类别为 nil。

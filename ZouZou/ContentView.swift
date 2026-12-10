@@ -503,13 +503,7 @@ struct ContentView: View {
             })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
-            // 玻璃 + 面板底压一层：要压着地图读数字（v2 §3）。
-            .presentationBackground {
-                ZStack {
-                    Rectangle().fill(.regularMaterial)
-                    Color.panelBackground.opacity(0.6)
-                }
-            }
+            // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             // Hint toward the outcome: reveal the map when there is something new on it.
@@ -661,13 +655,7 @@ struct ContentView: View {
             setPanelDetent(from: old, to: new)
         }
         .presentationDragIndicator(.visible)
-        // 玻璃 + 面板底压一层：要压着地图读数字（v2 §3）。
-        .presentationBackground {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                Color.panelBackground.opacity(0.6)
-            }
-        }
+        // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
         .presentationBackgroundInteraction(.enabled)
         .interactiveDismissDisabled(true)
         // 权限说明必须从面板这一层弹：它是最上面的 sheet，系统 alert 才压得住，

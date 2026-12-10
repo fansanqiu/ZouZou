@@ -1435,10 +1435,25 @@ struct MapKitPlaceServiceTests {
         #expect(MapKitPlaceService.pinName(geocoded: geocoded) == "Niudun Road")
     }
 
+    @Test func pinKeepsPointOfInterestNameEvenWhenAddressDoesNotContainIt() {
+        // POI/地标名（如「外滩」）地址里不含它，不应被丢（Colo 规格三）。
+        let geocoded = MapKitPlaceService.GeocodedName(name: "外滩", singleLineAddress: "中山东一路, 上海市", cityName: "上海市")
+        #expect(MapKitPlaceService.pinName(geocoded: geocoded) == "外滩")
+    }
+
     @Test func pinFallsBackToUnnamedWhenNothingSpecificIsClose() {
-        let geocoded = MapKitPlaceService.GeocodedName(name: "Pudong", singleLineAddress: "Shanghai", cityName: "Shanghai")
-        #expect(MapKitPlaceService.pinName(geocoded: geocoded) == "地图上的位置")
+        // 纯城市名（name == cityName）或没有单行地址时退回占位名。
+        let cityOnly = MapKitPlaceService.GeocodedName(name: "Shanghai", singleLineAddress: "Shanghai, China", cityName: "Shanghai")
+        #expect(MapKitPlaceService.pinName(geocoded: cityOnly) == "地图上的位置")
+        let noAddress = MapKitPlaceService.GeocodedName(name: "Pudong", singleLineAddress: nil, cityName: "Shanghai")
+        #expect(MapKitPlaceService.pinName(geocoded: noAddress) == "地图上的位置")
         #expect(MapKitPlaceService.pinName(geocoded: nil) == "地图上的位置")
+    }
+
+    @Test func pinIsStreetLevelUsesNameWhenItDiffersFromCity() {
+        // 区县名比城市名更具体，可用；纯城市名退回。
+        let district = MapKitPlaceService.GeocodedName(name: "浦东新区", singleLineAddress: "浦东新区, 上海市", cityName: "上海市")
+        #expect(MapKitPlaceService.pinName(geocoded: district) == "浦东新区")
     }
 
     @Test func searchResultCategoryComesFromPointOfInterestCategory() {

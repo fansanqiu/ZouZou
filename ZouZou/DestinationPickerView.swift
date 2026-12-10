@@ -189,7 +189,8 @@ struct DestinationPickerView: View {
         switch model.pinAddress {
         case .resolving: "正在找这个位置…"
         case .resolved(let name): name
-        case .failed(let coordinate): Formatting.coordinate(coordinate)
+        // 裸坐标永远不当用户可见主标题：失败时显示占位名（Colo 规格三）。
+        case .failed: Place.unnamedPinName
         }
     }
 
