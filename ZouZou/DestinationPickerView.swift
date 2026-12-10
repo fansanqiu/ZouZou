@@ -113,7 +113,7 @@ struct DestinationPickerView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 44)
+        .frame(height: 44)
         .modifier(SearchFieldSurface(reduceTransparency: reduceTransparency))
     }
 
