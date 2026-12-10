@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		1000000000000000000A40B1 /* EndCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A40F1 /* EndCardTests.swift */; };
-		1000000000000000000A30B1 /* EndCardImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A30F1 /* EndCardImage.swift */; };
 		1000000000000000000A50B1 /* EndCardProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A50F1 /* EndCardProfile.swift */; };
 		1000000000000000000A20B1 /* EndCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A20F1 /* EndCardModel.swift */; };
 		1000000000000000000A10B1 /* EndCardCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A10F1 /* EndCardCopy.swift */; };
@@ -74,7 +73,6 @@
 
 /* Begin PBXFileReference section */
 		2000000000000000000A40F1 /* EndCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardTests.swift; sourceTree = "<group>"; };
-		2000000000000000000A30F1 /* EndCardImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardImage.swift; sourceTree = "<group>"; };
 		2000000000000000000A50F1 /* EndCardProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardProfile.swift; sourceTree = "<group>"; };
 		2000000000000000000A20F1 /* EndCardModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardModel.swift; sourceTree = "<group>"; };
 		2000000000000000000A10F1 /* EndCardCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardCopy.swift; sourceTree = "<group>"; };
@@ -176,7 +174,6 @@
 				200000000000000000000011 /* CalculatingCardView.swift */,
 				2000000000000000000000F1 /* SportSettingsView.swift */,
 				2000000000000000000000F2 /* SummaryView.swift */,
-				2000000000000000000A30F1 /* EndCardImage.swift */,
 				2000000000000000000A50F1 /* EndCardProfile.swift */,
 				2000000000000000000A20F1 /* EndCardModel.swift */,
 				2000000000000000000A10F1 /* EndCardCopy.swift */,
@@ -351,7 +348,6 @@
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
-				1000000000000000000A30B1 /* EndCardImage.swift in Sources */,
 				1000000000000000000A50B1 /* EndCardProfile.swift in Sources */,
 				1000000000000000000A20B1 /* EndCardModel.swift in Sources */,
 				1000000000000000000A10B1 /* EndCardCopy.swift in Sources */,
