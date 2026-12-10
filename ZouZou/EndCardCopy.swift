@@ -106,29 +106,16 @@ enum EndCardCopy {
 
     // MARK: - 按钮
 
-    static let saveImageButton = "保存成图片"
     static let doneButton = "完成"
     static let retryButton = "再来一次"
-    static let settingsButton = "去设置"
-
-    // MARK: - 存图提示
-
-    static let savedToast = "已存到相册"
-    static let failedToast = "没存上，再试一次"
-    static let saveDeniedLine = "没存成，要在设置里允许保存到相册。"
 
     // MARK: - 读屏
 
-    static let saveImageAccessibilityLabel = "保存成图片，存到相册"
     static let doneAccessibilityLabel = "完成，回到首页"
     static let retryAccessibilityLabel = "再来一次，按同样的运动方式和时长重新规划"
-    static let settingsAccessibilityLabel = "去设置"
-    static let deniedRowAccessibilityLabel = "没存成，要在设置里允许保存到相册。去设置，按钮"
 
-    // MARK: - 存下来的图
+    // MARK: - 数据标签
 
-    /// 图片底部只放这两个字，不放网址。
-    static let imageFooter = "走走"
     static let distanceLabel = "距离"
     static let durationLabel = "时长"
     static let speedLabel = "平均速度"

@@ -92,10 +92,7 @@ struct SummaryView: View {
     /// 数据卡之后的日期行和名字行，随数据卡一起淡入。
     @State private var showsDetails = false
 
-    @State private var saver = EndCardSaveController(library: SystemPhotoLibrary())
-    @State private var showsToast = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var summary: WorkoutSummary { session.summary }
@@ -166,20 +163,12 @@ struct SummaryView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
 
-            if saver.showsDeniedRow { deniedRow }
-
             buttons
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 12)
         }
         .background(Color(.systemGroupedBackground))
-        .overlay(alignment: .bottom) { toast }
-        .sensoryFeedback(.success, trigger: saver.savedCount) { _, count in count > 0 }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { saver.refreshAuthorization() }
-        }
-        .task(id: saver.toastID) { await showToast() }
         .task { await showDetails() }
     }
 
@@ -203,10 +192,6 @@ struct SummaryView: View {
         switch variant {
         case .success:
             VStack(spacing: 10) {
-                Button(action: save) { Text(EndCardCopy.saveImageButton) }
-                    .buttonStyle(EndCardPrimaryButtonStyle())
-                    .disabled(saver.state == .saving)
-                    .accessibilityLabel(EndCardCopy.saveImageAccessibilityLabel)
                 Button(action: done) { Text(EndCardCopy.doneButton) }
                     .buttonStyle(SecondaryEndCardButtonStyle())
                     .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
@@ -225,90 +210,7 @@ struct SummaryView: View {
         }
     }
 
-    /// 被拒后的一整行：说明加「去设置」，不弹窗。
-    private var deniedRow: some View {
-        HStack(spacing: 8) {
-            Text(EndCardCopy.saveDeniedLine)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(EndCardCopy.settingsButton, action: openSettings)
-                .font(.system(size: 13, weight: .semibold))
-                .accessibilityLabel(EndCardCopy.settingsAccessibilityLabel)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(EndCardCopy.deniedRowAccessibilityLabel)
-    }
-
-    // MARK: - 提示条
-
-    @ViewBuilder
-    private var toast: some View {
-        if showsToast, let text = saver.toastText(at: .now) {
-            HStack(spacing: 6) {
-                if saver.state == .saved {
-                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
-                }
-                Text(text).font(.system(size: 15, weight: .medium))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
-            .background(Color.black.opacity(0.82), in: .capsule)
-            .padding(.bottom, 150)
-            .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    /// 出现后 2 秒收起；减弱动态效果时不做动画。
-    private func showToast() async {
-        guard saver.toastID > 0 else { return }
-        if let text = saver.toastText(at: .now) {
-            AccessibilityNotification.Announcement(text).post()
-        }
-        set(showing: true)
-        try? await Task.sleep(for: .seconds(EndCardSaveController.toastDuration))
-        guard !Task.isCancelled else { return }
-        set(showing: false)
-    }
-
-    private func set(showing: Bool) {
-        if reduceMotion {
-            showsToast = showing
-        } else {
-            withAnimation(.easeInOut(duration: 0.25)) { showsToast = showing }
-        }
-    }
-
     // MARK: - 动作
-
-    private func save() {
-        let content = EndCardImageContent(
-            title: session.line.title,
-            subtitle: session.line.subtitle,
-            distance: EndCardFormatting.distance(meters: summary.travelledMeters),
-            duration: EndCardFormatting.duration(seconds: summary.elapsedSeconds, variant: variant),
-            speed: EndCardFormatting.speed(seconds: summary.elapsedSeconds, meters: summary.travelledMeters),
-            dateLine: session.dateLine(),
-            coordinates: summary.coordinates,
-            isLoop: summary.isLoop,
-            profile: profile
-        )
-        guard let image = EndCardImage.render(content) else {
-            saver.renderFailed()
-            return
-        }
-        Task { await saver.save(image) }
-    }
-
-    private func openSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
-    }
 
     /// 名字行：头像 22 圆 + 间距 8 + 名字，单行最宽 200；都没填整块不画。
     /// 整行一个元素：名字念名字，头像念「头像」，没头像不念。
