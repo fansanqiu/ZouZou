@@ -432,7 +432,7 @@ struct RecenterAnchorTests {
     }
 }
 
-/// 首页头像配色与选点面板在最大字号下的排布（纯逻辑）。
+/// 首页设置图标配色与选点面板在最大字号下的排布（纯逻辑）。
 struct HomePanelStyleTests {
     private func resolved(_ color: UIColor, dark: Bool) -> UIColor {
         color.resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
@@ -453,32 +453,13 @@ struct HomePanelStyleTests {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    @Test func avatarGlyphIsWhiteInLightMode() {
-        let glyph = resolved(Theme.avatarGlyphUIColor, dark: false)
-        #expect(glyph == resolved(.white, dark: false))
-    }
-
-    @Test func avatarGlyphIsSystemBackgroundInDarkMode() {
-        let glyph = resolved(Theme.avatarGlyphUIColor, dark: true)
-        #expect(glyph == resolved(.systemBackground, dark: true))
-    }
-
-    /// 人形是装饰性图形轮廓，非文字：按 WCAG 图形标准 3:1 判（浅 #007AFF 白形 4.02、深 #0A84FF 黑形 5.76，均超）。
-    @Test func avatarGlyphIsReadableInBothModes() {
-        for dark in [false, true] {
-            let fill = resolved(Theme.accent, dark: dark)
-            let glyph = resolved(Theme.avatarGlyphUIColor, dark: dark)
-            #expect(contrast(fill, glyph) >= 3.0)
-        }
-    }
-
     @Test func headerStaysPinnedAtRegularSizes() {
         #expect(PickerLayout.pinsHeader(for: .large))
         #expect(PickerLayout.pinsHeader(for: .xxxLarge))
         #expect(PickerLayout.pinsHeader(for: .accessibility1) == false)
     }
 
-    /// 搜索态：输入框有焦点或关键词非空。搜索态下头像换成关闭，下拉即退出搜索。
+    /// 搜索态：输入框有焦点或关键词非空。搜索态下设置图标换成关闭，下拉即退出搜索。
     @Test func searchStateFollowsFocusOrNonEmptyQuery() {
         #expect(PickerLayout.isInSearch(isFocused: true, query: ""))
         #expect(PickerLayout.isInSearch(isFocused: false, query: "公园"))

@@ -25,7 +25,7 @@ struct ContentView: View {
     /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
     @State private var pickerFocusRequest = 0
     @State private var isWideLayout = false
-    /// 用户中心：面板在 sheet 里时从面板弹，否则从根视图弹。
+    /// 设置页：面板在 sheet 里时从面板弹，否则从根视图弹。
     @State private var showingUserCenter = false
     @State private var showingUserCenterFromSheet = false
     @FocusState private var isDestinationFocused: Bool
@@ -450,7 +450,7 @@ struct ContentView: View {
         }
     }
 
-    /// 首页 44pt 头像：打开用户中心。
+    /// 首页 44pt 设置图标：打开设置页。
     private func showUserCenter() {
         if isPlannerSheetPresented {
             showingUserCenterFromSheet = true
@@ -515,7 +515,7 @@ struct ContentView: View {
             .onChange(of: sheetDetent) { _, detent in
                 if model.page == .settings, detent == Self.peekDetent || detent == .medium { closeRoutePage() }
             }
-            // 面板本身已经是一层 sheet：用户中心必须从面板里弹，不能从外层再弹一层。
+            // 面板本身已经是一层 sheet：设置页必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingUserCenterFromSheet) {
                 UserCenterSheet()
                     .presentationDetents([.height(UserCenterSheet.detentHeight)])

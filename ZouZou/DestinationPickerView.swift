@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 首页底部面板：搜索框 + 头像、大头针下的地址行、「最近」。
+/// 首页底部面板：搜索框 + 设置图标、大头针下的地址行、「最近」。
 /// 搜索时搜索结果顶替地址行与最近使用；面板内容整体可滚动。
 struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
@@ -13,7 +13,7 @@ struct DestinationPickerView: View {
     var chooseRecent: (Place) -> Void = { _ in }
     /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
     var focus: (Place) -> Void = { _ in }
-    /// 点 44pt 头像：打开用户中心。
+    /// 点 44pt 设置图标：打开设置页。
     var showAccount: (() -> Void)? = nil
     /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
     var closeSearch: (() -> Void)? = nil
@@ -23,7 +23,7 @@ struct DestinationPickerView: View {
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
-    /// 常规字号把搜索框和头像钉在面板顶部；辅助功能字号下放进滚动区域，
+    /// 常规字号把搜索框和设置图标钉在面板顶部；辅助功能字号下放进滚动区域，
     /// 否则固定头部会挤掉下面的列表。
     private var pinsHeader: Bool { PickerLayout.pinsHeader(for: dynamicTypeSize) }
 
@@ -58,7 +58,7 @@ struct DestinationPickerView: View {
         .padding(.bottom, 18)
     }
 
-    /// 输入框有焦点或关键词非空：头像换成关闭。
+    /// 输入框有焦点或关键词非空：设置图标换成关闭。
     private var isInSearch: Bool {
         PickerLayout.isInSearch(isFocused: isDestinationFocused.wrappedValue, query: model.destinationQuery)
     }
@@ -79,13 +79,13 @@ struct DestinationPickerView: View {
                 .accessibilityLabel(SecondaryPage.search.closeLabel)
             } else if let showAccount {
                 Button(action: showAccount) {
-                    HomeAvatar(size: 44)
+                    SettingsGlyph(size: 44)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("用户中心")
+                .accessibilityLabel("设置")
                 .accessibilityAddTraits(.isButton)
             } else {
-                HomeAvatar(size: 44)
+                SettingsGlyph(size: 44)
             }
         }
     }
@@ -399,15 +399,15 @@ enum PickerLayout {
     }
 }
 
-/// 头像占位：圆形主色底加人形符号。浅色白、深色近黑，来自 `Theme.avatarGlyphUIColor`。
-/// 首页用 44pt。用户中心的无图头像样式不同（`AvatarView`），不要直接套用。
-struct HomeAvatar: View {
+/// 首页 44pt 设置入口：圆形主色底加白色齿轮。浅色深色都是白（主色底上面），
+/// 来自 `Theme.onAccentUIColor`。首页用 44pt。
+struct SettingsGlyph: View {
     var size: CGFloat = 44
 
     var body: some View {
-        Image(systemName: "person.fill")
+        Image(systemName: "gearshape.fill")
             .font(.system(size: size * 0.46))
-            .foregroundStyle(Color(uiColor: Theme.avatarGlyphUIColor))
+            .foregroundStyle(Color(uiColor: Theme.onAccentUIColor))
             .frame(width: size, height: size)
             .background(Color.accentColor, in: .circle)
             .accessibilityHidden(true)

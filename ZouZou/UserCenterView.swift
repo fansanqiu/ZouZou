@@ -1,10 +1,10 @@
 import SwiftUI
 import WebKit
 
-/// 用户中心入口页：顶部头像与名字，下面固定四行——历史、用户条款、隐私政策、关于。
-/// 入口：首页面板 44pt 头像。不碰选点页和地图。
+/// 设置页：固定四行——历史、用户条款、隐私政策、关于。
+/// 入口：首页面板的设置图标。不碰选点页和地图。
 struct UserCenterSheet: View {
-    /// 用户中心只有这一档，全机型同一个数（v2 §2.2）。530 是按最短的屏量的：
+    /// 设置页只有这一档，全机型同一个数（v2 §2.2）。530 是按最短的屏量的：
     /// 375×667 上「关于」下沿 646.0，离屏幕底 21.0，四行全在一屏里、不用上拉；
     /// 528 实测只剩 19.0，差一点没过「≥20」那条；500 会把「关于」切掉一截。
     /// 不按屏高比例换算，免得成两套版面。
@@ -47,19 +47,11 @@ private struct SecondaryPageChrome: ViewModifier {
 struct UserCenterView: View {
     /// 四行都以 sheet 打开，同一时间只有一张。
     @State private var presentedRow: UserCenterRow?
-    @State private var showingProfile = false
-    @State private var store = ProfileStore()
 
     private var about: AppAbout { .current }
 
     var body: some View {
         List {
-            Section {
-                header
-                    // 导航栏下 8、副标题到卡 24（v2 §2.2）。
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 24, trailing: 0))
-                    .listRowBackground(Color.clear)
-            }
             Section {
                 ForEach(UserCenterRow.allCases) { row in
                     Button {
@@ -85,14 +77,8 @@ struct UserCenterView: View {
         .listSectionSpacing(20)
         // 分组列表默认在顶部留 34；规格要导航栏下 8（v2 §2.2）。
         .contentMargins(.top, 8, for: .scrollContent)
-        .navigationTitle("用户中心")
+        .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingProfile) {
-            ProfileEditView(store: store)
-                .presentationDetents([.height(360), .large])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(.regularMaterial)
-        }
         .sheet(item: $presentedRow) { row in
             Group {
                 switch row {
@@ -105,44 +91,6 @@ struct UserCenterView: View {
             // 四个子页的 sheet 一律玻璃（v2 §3）。条款和隐私的网页自带底色，会盖住玻璃，这是预期。
             .presentationBackground(.regularMaterial)
         }
-    }
-
-    /// 头部（v2 §2.1/§2.2）：不是卡片，直接浮在玻璃上、水平居中。
-    /// 头像 88、名字 title2 semibold、副标题 footnote；整块可点进编辑页。
-    private var header: some View {
-        Button {
-            showingProfile = true
-        } label: {
-            VStack(spacing: 0) {
-                AvatarView(image: store.avatar, version: store.avatarFile, size: 88)
-                    // 圆实测只有 83.5–83.7（符号自带圆占 95%）：整个头像只放大绘制，布局高度不变。
-                    // 缩放必须放在裁切之外，放在里面会被 88 的圆裁回去（v2 §2.2.2，Ato/Colo 12-09）。
-                    .scaleEffect(88 / 83.6)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Text(store.name ?? "还没填名字")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(store.name == nil ? Color(.secondaryLabel) : Color(.label))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
-                Text("不设账号，数据只在这台手机上")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        // 读屏合成一个元素：「名字和头像，<名字>，按钮」（v2 §2.4）。
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("名字和头像")
-        .accessibilityValue(store.name ?? "还没填名字")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("打开编辑")
     }
 
     /// 一行：30pt 图标圆 + 标题 + 右侧值 + 箭头。整行可点（v2 §2.2/§2.3）。
@@ -177,41 +125,7 @@ struct UserCenterView: View {
     }
 }
 
-/// 头像：有图显示方形原图的圆形裁切（存的是方形，圆切只在显示层）；没图显示人形图标。
-/// 底是 tertiarySystemFill，人形用 secondaryLabel。图标本身作装饰，读屏不念。
-struct AvatarView: View {
-    var image: UIImage?
-    /// 头像文件名：换了头像它就变，用来触发 0.15 秒淡入。
-    var version: String?
-    var size: CGFloat = 72
-
-    var body: some View {
-        ZStack {
-            Group {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    // 半身人形在前，圆底在后：整圆的底色是 tertiarySystemFill。
-                    Image(systemName: "person.crop.circle.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color(.secondaryLabel), Color(.tertiarySystemFill))
-                }
-            }
-            .id(version)
-            .transition(.opacity)
-        }
-        .animation(.easeOut(duration: 0.15), value: version)
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .accessibilityHidden(true)
-    }
-}
-
-/// 关于：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
+/// 关于：从设置页以 sheet 打开，关闭方式与其他二级页一致。
 struct AboutSheet: View {
     var body: some View {
         NavigationStack {

@@ -2,7 +2,7 @@ import MapKit
 import SwiftUI
 import UIKit
 
-/// 历史：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
+/// 历史：从设置页以 sheet 打开，关闭方式与其他二级页一致。
 struct HistorySheet: View {
     var body: some View {
         NavigationStack {

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 用户中心的四行：顺序固定，测试里锁死。
+/// 设置页的四行：顺序固定，测试里锁死。
 enum UserCenterRow: CaseIterable, Identifiable {
     case history
     case terms
@@ -68,7 +68,7 @@ enum SecondaryPage {
     /// 关闭按钮的读屏标签：「关闭」加页名。
     var closeLabel: String {
         switch self {
-        case .userCenter: "关闭用户中心"
+        case .userCenter: "关闭设置"
         case .terms: "关闭用户条款"
         case .privacy: "关闭隐私政策"
         case .about: "关闭关于页"
@@ -97,7 +97,7 @@ enum LegalPage: String, Identifiable {
 
     var id: Self { self }
 
-    /// 行标题，与用户中心里的行一致。
+    /// 行标题，与设置页里的行一致。
     var title: String {
         switch self {
         case .terms: "用户条款"
@@ -161,7 +161,7 @@ struct AppAbout {
     /// 当前 App 的版本信息。
     static var current: AppAbout { AppAbout(infoDictionary: Bundle.main.infoDictionary) }
 
-    /// 「1.1（2）」：用户中心「关于」行右侧的值。
+    /// 「1.1（2）」：设置页「关于」行右侧的值。
     var versionValue: String { "\(version)（\(build)）" }
 
     /// 「版本 1.1（2）」。

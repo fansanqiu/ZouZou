@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import ZouZou
 
-/// 用户中心：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
+/// 设置页：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
 @MainActor
 struct UserCenterTests {
     // MARK: - 行
@@ -40,7 +40,7 @@ struct UserCenterTests {
 
     /// 右上角唯一的关闭按钮：读屏念「关闭」加页名，不只念「关闭」。
     @Test func closeButtonsHaveReadableLabels() {
-        #expect(SecondaryPage.userCenter.closeLabel == "关闭用户中心")
+        #expect(SecondaryPage.userCenter.closeLabel == "关闭设置")
         #expect(SecondaryPage.terms.closeLabel == "关闭用户条款")
         #expect(SecondaryPage.privacy.closeLabel == "关闭隐私政策")
         #expect(SecondaryPage.about.closeLabel == "关闭关于页")

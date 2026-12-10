@@ -56,9 +56,6 @@ struct AppTheme {
     var accent: UIColor
     /// 主色上的文字：蓝底白字，深浅都是白。
     var onAccentUIColor: UIColor
-    /// 首页头像里的人形：浅色白，深色改用系统背景色（近黑）。
-    /// 只给 `HomeAvatar` 用；用户中心的无图头像用 secondaryLabel 叠 tertiarySystemFill，不走这里。
-    var avatarGlyphUIColor: UIColor
     /// 备选路线：灰蓝 #8A9BA8。
     var alternateRoute: UIColor
     /// 起点：青蓝 systemCyan，浅 #32ADE6 / 深 #64D2FF。
@@ -68,11 +65,6 @@ struct AppTheme {
     static let system = AppTheme(
         accent: UIColor(named: "AccentColor") ?? .systemBlue,
         onAccentUIColor: .white,
-        avatarGlyphUIColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.systemBackground.resolvedColor(with: traits)
-                : .white
-        },
         alternateRoute: UIColor(red: 138 / 255, green: 155 / 255, blue: 168 / 255, alpha: 1),
         origin: .systemCyan
     )
@@ -85,7 +77,6 @@ enum Theme {
 
     static var accent: UIColor { current.accent }
     static var onAccentUIColor: UIColor { current.onAccentUIColor }
-    static var avatarGlyphUIColor: UIColor { current.avatarGlyphUIColor }
     static var alternateRoute: UIColor { current.alternateRoute }
     static var origin: UIColor { current.origin }
 

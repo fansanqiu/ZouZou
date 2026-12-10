@@ -86,10 +86,8 @@ struct SummaryView: View {
     let session: EndCardSession
     let done: () -> Void
     let again: () -> Void
-    /// 名字和头像：填了才显示。默认读本机设置，测试传自己的。
-    var profile: EndCardProfile = .current
 
-    /// 数据卡之后的日期行和名字行，随数据卡一起淡入。
+    /// 数据卡之后的日期行，随数据卡一起淡入。
     @State private var showsDetails = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -153,8 +151,6 @@ struct SummaryView: View {
                             .multilineTextAlignment(.center)
                             .padding(.top, 8)
                             .accessibilityLabel(session.dateSpoken())
-
-                        nameRow
                     }
                     .opacity(showsDetailsOrUnsuccessful ? 1 : 0)
                 }
@@ -175,7 +171,7 @@ struct SummaryView: View {
     /// 未成功卡整屏一次淡入，数据卡不再单独淡入（规格 §六）。
     private var showsDetailsOrUnsuccessful: Bool { showsDetails || variant == .unsuccessful }
 
-    /// 数据卡、日期、名字一起淡入；减少动态时直接出现。
+    /// 数据卡、日期一起淡入；减少动态时直接出现。
     private func showDetails() async {
         guard variant == .success, !showsDetails else { return }
         guard !reduceMotion else {
@@ -211,35 +207,6 @@ struct SummaryView: View {
     }
 
     // MARK: - 动作
-
-    /// 名字行：头像 22 圆 + 间距 8 + 名字，单行最宽 200；都没填整块不画。
-    /// 整行一个元素：名字念名字，头像念「头像」，没头像不念。
-    @ViewBuilder
-    private var nameRow: some View {
-        if profile.showsNameRow {
-            HStack(spacing: 8) {
-                if let avatar = profile.avatar {
-                    Image(uiImage: avatar)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 22, height: 22)
-                        .clipShape(Circle())
-                }
-                if let name = profile.name {
-                    CappedWidthLayout(maxWidth: 200) {
-                        Text(name)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-            }
-            .padding(.top, 6)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(profile.nameRowAccessibilityLabel)
-        }
-    }
 
     @ViewBuilder
     private var distanceAndDuration: some View {
