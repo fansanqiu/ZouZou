@@ -92,6 +92,7 @@ struct SummaryView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var summary: WorkoutSummary { session.summary }
     private var variant: EndCardVariant { session.variant }
@@ -250,7 +251,7 @@ struct SummaryView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
     }
 
     /// 数值用系统文字样式（常规字号下 34），随字号放大；不手写 pt。
@@ -297,6 +298,7 @@ struct EndCardPrimaryButtonStyle: ButtonStyle {
 /// 次要按钮：高 54 全宽，卡片底色，主色字；字号规则同主按钮。
 struct SecondaryEndCardButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -304,7 +306,7 @@ struct SecondaryEndCardButtonStyle: ButtonStyle {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(Color.accentColor)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(Color.cardBackground, in: .capsule)
+            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .capsule)
             .contentShape(.capsule)
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
     }

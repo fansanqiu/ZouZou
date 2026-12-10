@@ -88,8 +88,8 @@ struct UserCenterView: View {
                 case .about: AboutSheet()
                 }
             }
-            // 四个子页的 sheet 一律玻璃（v2 §3）。条款和隐私的网页自带底色，会盖住玻璃，这是预期。
-            .presentationBackground(.regularMaterial)
+            // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
+            // 条款和隐私的网页自带底色，会盖住玻璃，这是预期，和之前相同。
         }
     }
 

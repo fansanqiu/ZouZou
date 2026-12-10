@@ -188,7 +188,7 @@ struct ContentView: View {
             UserCenterSheet()
                 .presentationDetents([.height(UserCenterSheet.detentHeight)])
                 .presentationDragIndicator(.visible)
-                .presentationBackground(.regularMaterial)
+                // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
         }
         .overlay {
             if let startTransition {
@@ -522,7 +522,7 @@ struct ContentView: View {
                 UserCenterSheet()
                     .presentationDetents([.height(UserCenterSheet.detentHeight)])
                     .presentationDragIndicator(.visible)
-                    .presentationBackground(.regularMaterial)
+                    // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,

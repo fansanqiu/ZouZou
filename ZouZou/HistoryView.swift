@@ -99,6 +99,8 @@ private struct HistoryRowView: View {
 struct HistoryDetailView: View {
     let row: HistoryList.Row
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     private var record: HistoryRecord { row.record }
 
     private var lines: [HistoryDetail.DrawnLine] {
@@ -176,7 +178,7 @@ struct HistoryDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(reading.title)，\(reading.value)")
     }
@@ -192,7 +194,7 @@ struct HistoryDetailView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         // 读屏把「公里/时」念成「公里每小时」。
         .accessibilityLabel(

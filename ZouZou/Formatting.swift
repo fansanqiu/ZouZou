@@ -119,10 +119,18 @@ extension Color {
             .resolvedColor(with: traits)
             .withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.94 : 0.96)
     })
-    /// 面板里的卡片：浅色纯白，深色系统深灰，都不透明。
-    static let cardBackground = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : .white
-    })
+    /// 面板里的卡片：白浅色半透明，玻璃面板里透出层次（浅色 white 0.6、深色 white 0.17 0.6，Colo 规格四）；
+    /// 开启「减弱透明度」时退回不透明，保住可读性。
+    static func cardBackground(reduceTransparency: Bool) -> Color {
+        Color(uiColor: UIColor { traits in
+            if reduceTransparency {
+                return traits.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : .white
+            }
+            return traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0.17, alpha: 0.6)
+                : UIColor.white.withAlphaComponent(0.6)
+        })
+    }
     /// 地图页顶部渐变遮罩的起色：85% 的窗口底色。
     static let statusBarScrim = Color(uiColor: UIColor { traits in
         UIColor.systemBackground

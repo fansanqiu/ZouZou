@@ -181,7 +181,7 @@ struct DestinationPickerView: View {
                 .disabled(!model.canAimAtDestination)
             }
         }
-        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16)
     }
 
@@ -244,7 +244,7 @@ struct DestinationPickerView: View {
                     searchResultRow(place)
                 }
             }
-            .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             .padding(.horizontal, 16)
         }
     }
@@ -319,7 +319,7 @@ struct DestinationPickerView: View {
                         recentRow(place)
                     }
                 }
-                .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+                .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             }
             .padding(.horizontal, 16)
         }
