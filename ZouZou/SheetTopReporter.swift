@@ -35,7 +35,6 @@ struct SheetTopReporter: UIViewRepresentable {
             if window == nil {
                 stop()
             } else if link == nil {
-                sheet = Self.enclosingSheetController(from: self)
                 let link = CADisplayLink(target: self, selector: #selector(tick))
                 link.add(to: .main, forMode: .common)
                 self.link = link
@@ -62,6 +61,11 @@ struct SheetTopReporter: UIViewRepresentable {
         }
 
         @objc private func tick() {
+            // sheet 可能在首次挂载那几帧还没 present 完（首启引导切主界面时常见），
+            // 每帧重找，直到找到为止；只找一次的话从此永远读不到，按钮会停在初始位置。
+            if sheet == nil {
+                sheet = Self.enclosingSheetController(from: self)
+            }
             guard let sheet, let window, let presented = sheet.view.layer.presentation() else {
                 report(nil)
                 return

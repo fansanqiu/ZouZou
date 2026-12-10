@@ -489,7 +489,15 @@ struct ContentView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
             // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
             .background(SheetTopReporter { top in
-                // 读到 0 或读不到：面板换容器的两三帧会这样，跳过这一次，按钮留在上一次的位置。
+                // 首启引导切主界面的时序里，reporter 可能一直没找到 sheet（找不到就报 nil）：
+                // 按钮还没被放置过（frame 仍是初始 .zero）时，用布局读到的 panelTopGlobal
+                // 兜底放一次，别钉死在左上角。已放置过就维持原行为：读不到时留在上一次位置。
+                if let host = recenterPlacement.host, host.frame.origin == .zero {
+                    guard let fallback = top ?? (panelTopGlobal > 0 ? panelTopGlobal : nil),
+                          fallback > 0 else { return }
+                    placeRecenterButton(panelTopWindow: fallback)
+                    return
+                }
                 guard let top, top > 0 else { return }
                 placeRecenterButton(panelTopWindow: top)
             })
