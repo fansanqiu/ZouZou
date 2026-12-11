@@ -8,8 +8,9 @@ struct ContentView: View {
     /// 运动设置的常规面板高度。
     private static let settingsDetentFraction: CGFloat = 0.70
     private static let settingsDetent = PresentationDetent.fraction(settingsDetentFraction)
-    /// 各页共用同一组档位，切换页面时高度保持不变。
-    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
+    /// 三球最终需求（1817）：首页面板保留 3 档——200pt、0.7、全屏，只移除 medium。
+    /// 全屏正常可停靠，搜索态自动全屏、小屏兜底等行为照旧。
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, settingsDetent, .large]
     /// 导航面板的两个档位：和首页同一个 sheet，收起 140、展开 250。
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
@@ -40,7 +41,12 @@ struct ContentView: View {
     /// 隐藏地图到点提醒：通知排定 / 取消与权限说明卡。
     @State private var reminder: HiddenMapReminderCoordinator
 
-    @State private var sheetDetent: PresentationDetent = .medium
+    /// 全屏自动回落的档位：设置页回 0.70，选点页回 200 露出搜索（Colo 1813 规格点 3）。
+    private var fallbackDetent: PresentationDetent {
+        model.page == .settings ? Self.settingsDetent : Self.peekDetent
+    }
+
+    @State private var sheetDetent: PresentationDetent = Self.peekDetent
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
     /// 根视图高度：窗口高度取不到时的兜底。
@@ -459,11 +465,11 @@ struct ContentView: View {
         }
     }
 
-    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回到中等高度。
+    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回落到选点档。
     private func closeSearch() {
         isDestinationFocused = false
         model.exitSearch()
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
     }
 
     /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
@@ -508,14 +514,14 @@ struct ContentView: View {
             .interactiveDismissDisabled(true)
             // Hint toward the outcome: reveal the map when there is something new on it.
             .onChange(of: model.plan?.recommendedRouteID) { _, id in
-                if id != nil, sheetDetent == .large { sheetDetent = .medium }
+                if id != nil, sheetDetent == .large { sheetDetent = fallbackDetent }
             }
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
-            // 运动设置下拉到设置档以下：返回地图，与左上角返回相同。
+            // 运动设置下拉到 200 露出搜索：返回地图，与左上角返回相同。
             .onChange(of: sheetDetent) { _, detent in
-                if model.page == .settings, detent == Self.peekDetent || detent == .medium { closeRoutePage() }
+                if model.page == .settings, detent == Self.peekDetent { closeRoutePage() }
             }
             // 面板本身已经是一层 sheet：设置页必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingUserCenterFromSheet) {
@@ -753,7 +759,12 @@ struct ContentView: View {
             mapTopGlobal = $0.minY
             mapHeight = $0.height
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
-            settingsNeedsLargeDetent = $0.height > 0 && $0.height < 700
+            // 用窗口高度判断，别用地图高度——搜索时键盘会把地图高度压到 700 以下，
+            // 误判成小屏、设置页被迫全屏（搜索选点回归的根因）。窗口高度不受键盘影响。
+            let windowHeight =
+                (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.height
+                ?? $0.height
+            settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
         // 浮在地图上的「回到原位」：贴面板右上角外侧。按钮位置由面板 reporter 每 tick
         // 直接写它的 hosting view frame，不经过这里是 SwiftUI 布局（见 placeRecenterButton）。
@@ -1156,11 +1167,11 @@ struct ContentView: View {
         choiceAwaitingAuthorization = nil
     }
 
-    /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
+    /// 点搜索结果：收起键盘、面板回到 200 露出搜索，大头针移到该地点；不进运动设置。
     private func focusSearchResult(_ place: Place) {
         guard model.page == .home else { return }
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
         cancelPlannerLocation()
         didClaimInitialCamera = true
@@ -1177,7 +1188,7 @@ struct ContentView: View {
             return
         }
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
         cancelPlannerLocation()
         didClaimInitialCamera = true
@@ -1195,8 +1206,6 @@ struct ContentView: View {
 
     private func choose(_ place: Place) {
         isDestinationFocused = false
-        // 搜索时升到了全高：收起键盘后回到中等高度，露出地图上的终点；其余高度保持不变。
-        if sheetDetent == .large { sheetDetent = .medium }
         withAnimation(motion) { model.choose(place) }
     }
 
