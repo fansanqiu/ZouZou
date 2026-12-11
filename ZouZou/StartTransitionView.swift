@@ -142,6 +142,8 @@ struct StartTransitionView: View {
                 } revealed: {
                     Color.black.opacity(Self.dim).ignoresSafeArea()
                 }
+                // 快照留在着色器外作底，避免设置面板收起时暗场透出空白地图。
+                .background { waveMapContent(in: proxy.size) }
             }
             .ignoresSafeArea()
             // 暗场内容（呼吸圈 / 生长中的路线）盖在波浪之上：波浪盖满后才开始画。
