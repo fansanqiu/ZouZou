@@ -36,5 +36,4 @@ git config core.hooksPath .githooks
 
 ## Agent instructions
 
-Project rules for agents live in `AGENTS.md`; read it before changing code,
-branches, CI or merge settings.
+开工前先读根目录的 [AGENTS.md](AGENTS.md)，按 [Git 工作流](docs/agents/git-workflow.md) 开任务分支、推送和交接。不要用本机聊天记录替代项目规则或 Issue／PR 交接。

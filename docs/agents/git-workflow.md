@@ -2,28 +2,50 @@
 
 `main` 是唯一长期维护分支。走走只有一个 App、一条发布线，不区分比赛版和正式版，也不维护各自的分支或构建。远端 `develop` 已删除，不再用于开发、合并或发版。
 
-## 日常开发
+## 开工：新任务与继续任务
 
-从最新的 `origin/main` 切短分支，不直接向 `main` 推送：
+AirBuild 和其他 IDE 的 AI 先读根目录的 [AGENTS.md](../../AGENTS.md)。GitHub 同步已推送的提交，不同步聊天或本机草稿。首次克隆后，只有没配钩子时才运行 `git config --local core.hooksPath .githooks`，保留已有设置。
 
-```bash
-git fetch origin --prune
-git switch --no-track -c feat/<slug> origin/main    # 或 fix/ chore/ docs/
-# 完成改动、验证并提交后：
-git push -u origin HEAD
-gh pr create --base main --title 'feat: <摘要>' --body-file <file>
-gh pr merge --squash
-```
-
-常规标题前缀为 `feat:`、`fix:`、`chore:`、`docs:`、`test:`、`refactor:`，可带 `(scope)`。正文每个 issue 各用一整行 `Closes #N`；见 [issue tracker](issue-tracker.md)。
-
-GitHub 原生关闭合入默认分支 `main` 的已关联 issue。远端只自动删除本仓库合并后仍指向同一提交的短分支（`feat/`、`fix/`、`chore/`、`docs/`、`test/`、`refactor/`、`revert/`、`release/`）；fork、`main`、`develop` 和其他分支名不删。保留 `delete_branch_on_merge` 为关闭。合并后的本地清理见 `AGENTS.md`。
-
-首次克隆后启用本地守卫（它也拒绝删除 `main`、`develop`）：
+新任务从最新 `origin/main` 在独立目录开分支。下面以 `fix/route-preview` 为例：
 
 ```bash
-git config core.hooksPath .githooks
+git status --short --branch && git fetch origin --prune &&
+  git worktree add --no-track -b fix/route-preview .airbuild/worktree/route-preview origin/main
 ```
+
+命令从仓库根目录运行；替换为本次的分支和目录名。已有同名分支或目录就先核对，不强制覆盖。原目录有草稿不必动，将新工作目录单独在 IDE 打开。
+
+继续同一个任务就打开它已有的目录和分支。目录干净再取远端状态，用 `git rev-list --left-right --count HEAD...origin/<任务分支>` 核对两边各自领先多少。确认只有远端领先，再用 `git merge --ff-only origin/<任务分支>` 更新。如果该分支尚未出现在这台电脑，先取远端，再在独立目录用 `git worktree add --track -b fix/route-preview .airbuild/worktree/route-preview origin/fix/route-preview` 建跟踪分支。遇到未提交改动、两边分叉或预期版本不符，保留两边并说明，不自动暂存、覆盖或强推。
+
+## 交付：先推 Git，再等验收
+
+按 [AGENTS.md](../../AGENTS.md) 只提交本次文件并跑适用检查。由有写权限的编辑方推当前任务分支；AirBuild 的任务由 Pluso 推自己负责的分支。提交后在任务目录确认分支名正确，再推送并核对回读结果：
+
+```bash
+branch=$(git branch --show-current)
+case "$branch" in
+  feat/*|fix/*|chore/*|docs/*|test/*|refactor/*|revert/*)
+    git push -u origin "HEAD:refs/heads/$branch" &&
+      local_sha=$(git rev-parse HEAD) &&
+      remote_ref=$(git ls-remote --exit-code --heads origin "refs/heads/$branch") &&
+      if [ "$local_sha" = "$(printf '%s\n' "$remote_ref" | cut -f1)" ]; then
+        printf '%s %s\n' "$branch" "$local_sha"
+      else
+        printf '本机和远端的提交号不一致，停止交接。\n' >&2
+        false
+      fi
+    ;;
+  *) printf '不是日常任务分支，不推送。\n' >&2; false ;;
+esac
+```
+
+只有推送成功且本地与远端完整提交号一致，才算交接。分支或提交对不上先停，不当作已交付。Issue 或 PR 里留「分支｜已推送的提交号｜已验证／待验证｜下一步」，让下一套 IDE 核对后继续。需要真机验收的任务先推，并标注待验；不必等合并才让其他 IDE 拉取。
+
+一个任务一条 PR：推送后新开 PR，或更新已有 PR。首次创建用 `gh pr create --base main --title 'fix: <摘要>' --body-file <file>`，先把正文写进文件。常规标题前缀为 `feat:`、`fix:`、`chore:`、`docs:`、`test:`、`refactor:`，可带 `(scope)`。每个 issue 各用一整行 `Closes #N`，见 [issue tracker](issue-tracker.md)。
+
+## 合并和清理
+
+推送不触发合并或 TestFlight。按适用的验收、必需检查和三球对当前 PR 版本的明确确认来合并；有新提交就重新核对。GitHub 自动关闭关联 issue，且只清理本仓库合并后没再更新的远程短分支（`feat/`、`fix/`、`chore/`、`docs/`、`test/`、`refactor/`、`revert/`、`release/`）；fork、长期分支和其他分支名不删。保持 `delete_branch_on_merge` 关闭。本地只提示，不自动删除分支或切换正在使用的目录。
 
 ## 发版
 
