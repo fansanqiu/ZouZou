@@ -12,10 +12,17 @@ enum StartTransitionStyle: String, CaseIterable, Sendable {
 
 /// 开始过场的纯时序；由视图负责盖住旧界面、在下面挂载导航，再用波浪揭开。
 struct StartTransition: Equatable, Sendable {
+    struct WaveFrame: Equatable, Sendable {
+        /// 当前蓄力，从 0 到 1。
+        let gather: Double
+        /// 波前从原点到尾迹完全离场的缓动进度，从 0 到 1。
+        let travel: Double
+    }
+
     enum Phase: Equatable, Sendable {
         /// 蓄力 / 融成色块 / 淡入。
         case opening
-        /// 保持开场结束的画面；等待算路或让底下的导航先挂载。
+        /// 等待算路、导航面板就位或最后一段蓄力。
         case waiting
         /// 导航已在底下挂载，径向波浪揭开画面。
         case sweeping
@@ -30,8 +37,10 @@ struct StartTransition: Equatable, Sendable {
     /// 算路截止时间，不截断已经排定的成功波浪。
     static let capSeconds: TimeInterval = 2.5
     static let waveAnticipationSeconds: TimeInterval = 0.26
-    static let waveTravelSeconds: TimeInterval = 0.60
-    /// 成功波浪开始前，留一点时间让底下的实时导航挂载；可以和最后一段蓄力重叠。
+    static let waveTravelSeconds: TimeInterval = 0.48
+    static let waveStrikeSeconds: TimeInterval = 0.17
+    static let waveReleaseSeconds: TimeInterval = 0.25
+    /// 最快的路线也可以在初始开场结束前让底下的实时导航挂载。
     static let wavePreparationSeconds: TimeInterval = 0.15
     /// 若系统面板一直未就位，淡出而不揭露未就绪的导航。
     static let navigationPresentationLimit: TimeInterval = 1.4
@@ -103,7 +112,7 @@ struct StartTransition: Equatable, Sendable {
     /// 导航画面实际就位，且收拢走完之后，才开始揭幕。
     var waveStartElapsed: TimeInterval? {
         guard navigationStart != nil, let navigationPresentedAt else { return nil }
-        return max(Self.waveAnticipationSeconds, navigationPresentedAt.timeIntervalSince(startedAt))
+        return navigationPresentedAt.timeIntervalSince(startedAt) + Self.waveStrikeSeconds
     }
 
     /// 从 `startedAt` 算起几秒后撤掉过场。晚于截止的路线不播放波浪。
@@ -115,17 +124,33 @@ struct StartTransition: Equatable, Sendable {
         return max(shortest, routeReadyAt.timeIntervalSince(startedAt))
     }
 
-    /// 给波浪着色器的本地时钟：先蓄力一次，再保持在蓄力终点，最后只播放一次行程。
-    func waveElapsed(at now: Date) -> TimeInterval {
-        guard usesWave, !isCancelled else { return 0 }
-        if now < openingEndsAt { return max(0, now.timeIntervalSince(startedAt)) }
-        let anticipation = Self.waveAnticipationSeconds
-        guard let waveStartElapsed else { return anticipation }
-        let waveStartsAt = startedAt.addingTimeInterval(waveStartElapsed)
-        if now >= startedAt.addingTimeInterval(waveStartElapsed + Self.waveTravelSeconds) {
-            return anticipation + Self.waveTravelSeconds
+    /// 持续蓄力，面板就位后从当前值冲到峰值，再随波前释放。
+    func waveFrame(at now: Date, navigationMounted: Bool) -> WaveFrame {
+        guard usesWave, !isCancelled else { return WaveFrame(gather: 0, travel: 0) }
+        // 面板需要已经就位，且导航仍在快照底下，才能蓄到峰值并打开快照。
+        guard navigationMounted, let waveStartElapsed, let strikeAt = navigationPresentedAt, now >= strikeAt else {
+            return WaveFrame(gather: waitingGather(at: now), travel: 0)
         }
-        return anticipation + max(0, now.timeIntervalSince(waveStartsAt))
+        let launchAt = startedAt.addingTimeInterval(waveStartElapsed)
+        if now < launchAt {
+            let progress = now.timeIntervalSince(strikeAt) / launchAt.timeIntervalSince(strikeAt)
+            let strike = 1 - pow(1 - progress, 3)
+            let initial = waitingGather(at: strikeAt)
+            return WaveFrame(gather: initial + (1 - initial) * strike, travel: 0)
+        }
+        // 和相位使用同一个揭幕起点与结束点，边界帧恰好是 0 和 1。
+        let releaseEndsAt = startedAt.addingTimeInterval(waveStartElapsed + Self.waveReleaseSeconds)
+        let waveEndsAt = startedAt.addingTimeInterval(waveStartElapsed + Self.waveTravelSeconds)
+        let sinceLaunch = now.timeIntervalSince(launchAt)
+        let release = min(1, sinceLaunch / releaseEndsAt.timeIntervalSince(launchAt))
+        let progress = min(1, sinceLaunch / waveEndsAt.timeIntervalSince(launchAt))
+        return WaveFrame(gather: pow(1 - release, 2), travel: 1 - pow(1 - progress, 1.5))
+    }
+
+    private func waitingGather(at now: Date) -> Double {
+        let time = max(0, now.timeIntervalSince(startedAt))
+        // 平滑起步，之后快速蓄力并持续缓慢向 0.67 靠近。
+        return 0.67 * (1 - exp(-time / 0.55)) * (1 - exp(-time / 0.045))
     }
 
     func phase(at now: Date) -> Phase {
