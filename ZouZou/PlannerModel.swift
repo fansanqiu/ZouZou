@@ -284,7 +284,7 @@ final class PlannerModel {
     @ObservationIgnored private(set) var planTimeoutTask: Task<Void, Never>?
     /// 算路成功并可以直接进入导航的次数；界面观察它来开始导航。
     private(set) var departureCount = 0
-    private let planTimeout: Duration
+    private let planTimeout: Duration?
     private let locatingTimeout: Duration
     private let pinNameDelay: Duration
 
@@ -293,7 +293,7 @@ final class PlannerModel {
         placeSearch: any PlaceSearching = MapKitPlaceService(),
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined,
-        planTimeout: Duration = .seconds(8),
+        planTimeout: Duration? = .seconds(8),
         locatingTimeout: Duration = .seconds(10),
         pinNameDelay: Duration = .milliseconds(700)
     ) {
@@ -574,13 +574,15 @@ final class PlannerModel {
         planning = Task { await runPlan(generation: generation, changingBatch: changingBatch) }
     }
 
-    /// 开始 8 秒（可注入）倒计时：到点还在算路就取消规划，进入失败。
+    /// 开始算路倒计时（默认 8 秒，nil 不计时）：到点还在算路就取消规划，进入失败。
     private func armPlanTimeout() {
-        planTimeoutTask?.cancel()
-        let timeout = planTimeout
+        cancelPlanTimeout()
+        guard let timeout = planTimeout else { return }
         planTimeoutTask = Task {
             try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled, page == .calculating else { return }
+            guard !Task.isCancelled else { return }
+            planTimeoutTask = nil
+            guard page == .calculating else { return }
             cancelPlanning()
             clearPlan()
             errorMessage = AppError.planTimedOut.localizedDescription
@@ -590,6 +592,7 @@ final class PlannerModel {
 
     private func cancelPlanTimeout() {
         planTimeoutTask?.cancel()
+        planTimeoutTask = nil
     }
 
     /// 让进行中的规划失效：取消任务并推进代号，晚到的结果会被丢弃。
