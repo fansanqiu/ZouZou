@@ -81,7 +81,7 @@ struct WorkoutSummary: Identifiable, Equatable {
 }
 
 /// 结束卡片（全屏）：一句文案、路线小图、距离 / 时长 / 配速。
-/// 成功（≥ 5:00）：「保存成图片」「完成」；未成功：「完成」。
+/// 成功（≥ 5:00）与未成功都是：「完成」。
 struct SummaryView: View {
     let session: EndCardSession
     let done: () -> Void
