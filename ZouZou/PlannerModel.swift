@@ -459,45 +459,6 @@ final class PlannerModel {
         }
     }
 
-    /// 结束卡片「再来一次」：同样的运动方式、时长、配速和终点，直接重新规划。
-    /// 现在的位置离原出发点 500 米内（含）就从现在的位置出发；超过或拿不到位置，从原出发点出发（EndCardRetryStart）。
-    func retry(_ departure: LastDeparture, from origin: Coordinate) {
-        let resolved = EndCardRetryStart.resolve(original: origin, current: preciseOrigin)
-        manualOrigin = resolved.source == .current ? nil : resolved.origin
-        start(with: departure)
-    }
-
-    private func start(with last: LastDeparture) {
-        guard canChooseDestination else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
-        setMode(last.mode)
-        if activity != last.activity {
-            activity = last.activity
-            preferences.set(activity.rawValue, forKey: PreferenceKey.activity)
-        }
-        pace = Pace.initial(for: last.activity)
-        rememberedDuration = TargetDuration.sanitized(last.minutes)
-        preferences.set(rememberedDuration, forKey: PreferenceKey.duration)
-        switch last.mode {
-        case .destination:
-            guard let place = last.place else { return }
-            selectedPlace = place
-            isAwaitingOrigin = false
-            snapLoopDestination()
-            durationFloor = nil
-            page = .calculating
-            startPlanning()
-        case .loop:
-            selectedPlace = Place.pin(at: origin ?? Coordinate(latitude: 0, longitude: 0))
-            isAwaitingOrigin = origin == nil
-            durationFloor = nil
-            page = .calculating
-            startPlanning()
-        }
-    }
-
     // MARK: - 三选一模式（v25 §1）
 
     /// 记住模式选择。

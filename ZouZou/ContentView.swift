@@ -199,7 +199,7 @@ struct ContentView: View {
         }
         .overlay {
             if let endCard {
-                SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
+                SummaryView(session: endCard, done: { finishSummary() })
                     .transition(.opacity)
                     .zIndex(10)
             }
@@ -1264,7 +1264,7 @@ struct ContentView: View {
                 endedAt: .now,
                 startedAt: navigation.startedAt ?? .now
             )
-            endCard = makeEndCard(summary: summary, context: context)
+            endCard = makeEndCard(summary: summary)
             // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
             if let record = HistoryRecord(summary: summary) {
                 Task.detached(priority: .utility) { try? HistoryStore().append(record) }
@@ -1273,8 +1273,8 @@ struct ContentView: View {
         navigation.stop()
     }
 
-    /// 抽文案、判断节日；未成功时保留这次的出发数据，成功时不留。
-    private func makeEndCard(summary: WorkoutSummary, context: NavigationContext) -> EndCardSession {
+    /// 抽文案、判断节日。
+    private func makeEndCard(summary: WorkoutSummary) -> EndCardSession {
         let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = .current
@@ -1283,33 +1283,11 @@ struct ContentView: View {
         let holiday = EndCardHolidayDetector.holiday(on: summary.endedAt, gregorian: gregorian, lunar: lunar)
         var generator = SystemRandomNumberGenerator()
         let line = endCardPicker.draw(variant: variant, holiday: holiday, using: &generator)
-        let retry: EndCardRetry? = variant == .unsuccessful
-            ? EndCardRetry(
-                mode: context.isLoop ? .loop : .destination,
-                activity: context.activity,
-                minutes: summary.targetMinutes,
-                paceValue: context.pace.value,
-                place: context.isLoop ? nil : context.destination,
-                origin: context.origin
-            )
-            : nil
-        return EndCardSession(summary: summary, line: line, retry: retry)
-    }
-
-    /// 未成功卡点「再来一次」：清掉保留的数据，按同样的设置和出发点重新规划。
-    private func retryFromEndCard() {
-        guard let departure = endCard?.retry else { return }
-        endCard?.finish()
-        endCard = nil
-        activeContext = nil
-        withAnimation(motion) {
-            model.retry(departure.departure, from: departure.origin)
-        }
+        return EndCardSession(summary: summary, line: line)
     }
 
     /// 小结点"完成"：收起小结，回到选点页并清空已选地点，地图停在刚才的终点。
     private func finishSummary() {
-        endCard?.finish()
         endCard = nil
         activeContext = nil
         // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。

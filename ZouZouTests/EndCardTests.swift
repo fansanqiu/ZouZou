@@ -44,17 +44,6 @@ struct EndCardTests {
         )
     }
 
-    private func retryPlan() -> EndCardRetry {
-        EndCardRetry(
-            mode: .destination,
-            activity: .running,
-            minutes: 30,
-            paceValue: 6,
-            place: Place(id: "p", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 31.24, longitude: 121.48)),
-            origin: Coordinate(latitude: 31.23, longitude: 121.47)
-        )
-    }
-
     /// 固定种子：同一个测试每次抽到的序列一致，方便复现。
     private struct SeededRNG: RandomNumberGenerator {
         var state: UInt64
@@ -179,75 +168,6 @@ struct EndCardTests {
         #expect(EndCardHolidayDetector.holiday(on: day(2026, 2, 17, hour: 0), gregorian: gregorian, lunar: lunar) == .chunJie)
     }
 
-    // MARK: - 保留的出发数据
-
-    @Test func unsuccessfulCardRetainsDepartureUntilFinish() {
-        var session = EndCardSession(summary: summary(seconds: 299), line: EndCardCopy.unsuccessfulLines[0], retry: retryPlan())
-        #expect(session.variant == .unsuccessful)
-        #expect(session.retry == retryPlan())
-        session.finish()
-        #expect(session.retry == nil)
-    }
-
-    @Test func successCardNeverRetainsDeparture() {
-        var session = EndCardSession(summary: summary(seconds: 300), line: EndCardCopy.successLines[0], retry: retryPlan())
-        #expect(session.variant == .success)
-        #expect(session.retry == nil)
-        session.finish()
-        #expect(session.retry == nil)
-    }
-
-    // MARK: - 再来一次的起点
-
-    private var originalStart: Coordinate { Coordinate(latitude: 31.23, longitude: 121.47) }
-
-    @Test func retryWithoutCurrentLocationStartsFromOriginal() {
-        let resolved = EndCardRetryStart.resolve(original: originalStart, current: nil)
-        #expect(resolved.origin == originalStart)
-        #expect(resolved.source == .original)
-        #expect(resolved.fellBack)
-    }
-
-    @Test func retryAtExactlyFiveHundredMetersStartsFromCurrent() {
-        #expect(EndCardRetryStart.source(forDistance: 500) == .current)
-    }
-
-    @Test func retryJustBeyondFiveHundredMetersStartsFromOriginal() {
-        #expect(EndCardRetryStart.source(forDistance: 500.1) == .original)
-    }
-
-    @Test func retryFromTheSamePointStartsFromCurrent() {
-        let resolved = EndCardRetryStart.resolve(original: originalStart, current: originalStart)
-        #expect(resolved.origin == originalStart)
-        #expect(resolved.source == .current)
-        #expect(!resolved.fellBack)
-    }
-
-    @Test func retryWithInvalidCurrentLocationStartsFromOriginal() {
-        let invalid = Coordinate(latitude: .nan, longitude: 121.47)
-        let resolved = EndCardRetryStart.resolve(original: originalStart, current: invalid)
-        #expect(resolved.origin == originalStart)
-        #expect(resolved.source == .original)
-        #expect(resolved.fellBack)
-
-        let outOfRange = Coordinate(latitude: 95, longitude: 121.47)
-        #expect(EndCardRetryStart.resolve(original: originalStart, current: outOfRange).source == .original)
-    }
-
-    @Test func retryUsesStraightLineDistanceToOriginalStart() {
-        let near = originalStart.point(bearingDegrees: 90, distanceMeters: 450)
-        let nearResolved = EndCardRetryStart.resolve(original: originalStart, current: near)
-        #expect(nearResolved.origin == near)
-        #expect(nearResolved.source == .current)
-        #expect(!nearResolved.fellBack)
-
-        let far = originalStart.point(bearingDegrees: 90, distanceMeters: 550)
-        let farResolved = EndCardRetryStart.resolve(original: originalStart, current: far)
-        #expect(farResolved.origin == originalStart)
-        #expect(farResolved.source == .original)
-        #expect(!farResolved.fellBack)
-    }
-
     // MARK: - 日期行与数据格式
 
     @Test func dateLineIsDepartureDatePlusPeriodWithoutYearWeekdayOrClock() {
@@ -286,8 +206,7 @@ struct EndCardTests {
     @Test func cardDateLineUsesDepartureNotEndTime() {
         let session = EndCardSession(
             summary: summary(seconds: 299, startedAt: day(2026, 12, 7, hour: 12, minute: 30), endedAt: day(2026, 12, 7, hour: 20, minute: 30)),
-            line: EndCardCopy.unsuccessfulLines[0],
-            retry: retryPlan()
+            line: EndCardCopy.unsuccessfulLines[0]
         )
         #expect(session.dateLine(calendar: gregorian) == "12月7日 下午")
     }

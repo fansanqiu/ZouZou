@@ -107,12 +107,10 @@ enum EndCardCopy {
     // MARK: - 按钮
 
     static let doneButton = "完成"
-    static let retryButton = "再来一次"
 
     // MARK: - 读屏
 
     static let doneAccessibilityLabel = "完成，回到首页"
-    static let retryAccessibilityLabel = "再来一次，按同样的运动方式和时长重新规划"
 
     // MARK: - 数据标签
 

@@ -90,76 +90,17 @@ enum EndCardHolidayDetector {
     }
 }
 
-// MARK: - 再来一次需要保留的出发数据
-
-/// 未成功卡显示期间保留的出发数据：同样的运动方式、时长、配速、终点和出发点。
-struct EndCardRetry: Equatable, Sendable {
-    let mode: PlannerMode
-    let activity: Activity
-    let minutes: Int
-    let paceValue: Double
-    /// 去某地时的终点；绕圈为 nil。
-    let place: Place?
-    let origin: Coordinate
-
-    var departure: LastDeparture {
-        LastDeparture(mode: mode, activity: activity, minutes: minutes, paceValue: paceValue, place: place)
-    }
-}
-
-/// 「再来一次」从哪里出发：离原出发点 500 米内（含）从现在的位置，超过或拿不到现在的位置就从原出发点。
-struct EndCardRetryStart: Equatable, Sendable {
-    enum Source: Equatable, Sendable {
-        case current
-        case original
-    }
-
-    /// 用现在的位置的最大距离（米），恰好 500 米算在内。
-    static let currentRadius: Double = 500
-
-    let origin: Coordinate
-    let source: Source
-    /// 现在的位置没拿到（或坐标无效）而退回原出发点；离得远不算退回。静默处理，不提示。
-    let fellBack: Bool
-
-    static func resolve(original: Coordinate, current: Coordinate?) -> EndCardRetryStart {
-        guard let current, isValid(current) else {
-            return EndCardRetryStart(origin: original, source: .original, fellBack: true)
-        }
-        return source(forDistance: original.distance(to: current)) == .current
-            ? EndCardRetryStart(origin: current, source: .current, fellBack: false)
-            : EndCardRetryStart(origin: original, source: .original, fellBack: false)
-    }
-
-    /// 只看距离（米）：不超过 500 用现在的位置，其余用原出发点。
-    static func source(forDistance meters: Double) -> Source {
-        meters <= currentRadius ? .current : .original
-    }
-
-    private static func isValid(_ coordinate: Coordinate) -> Bool {
-        coordinate.latitude.isFinite && coordinate.longitude.isFinite
-            && (-90...90).contains(coordinate.latitude) && (-180...180).contains(coordinate.longitude)
-    }
-}
-
-/// 一次结束卡片：小结、抽到的文案，以及只在未成功卡存在的出发数据。
+/// 一次结束卡片：小结和抽到的文案。
 struct EndCardSession: Equatable {
     let summary: WorkoutSummary
     let line: EndCardLine
     let variant: EndCardVariant
-    /// 成功卡永远为 nil；未成功卡在完成 / 关闭后清空。
-    private(set) var retry: EndCardRetry?
 
-    init(summary: WorkoutSummary, line: EndCardLine, retry: EndCardRetry?) {
+    init(summary: WorkoutSummary, line: EndCardLine) {
         self.summary = summary
         self.line = line
-        let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
-        self.variant = variant
-        self.retry = variant == .unsuccessful ? retry : nil
+        self.variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
     }
-
-    /// 点「完成」或卡片被关闭：清掉保留的出发数据。
-    mutating func finish() { retry = nil }
 
     /// 卡片上的日期行：出发那天加时段，不按结束时间。
     func dateLine(calendar: Calendar = .current) -> String {
