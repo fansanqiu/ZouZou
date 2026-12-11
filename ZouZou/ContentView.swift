@@ -99,10 +99,9 @@ struct ContentView: View {
     @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
     @State private var recentChoiceTask: Task<Void, Never>?
-    /// 点「开始」到进导航之间的过场；进了导航、过了 2.5 秒兜底、取消或失败后为 nil。
-    @State private var startTransition: StartTransition?
-    /// 点「开始」那一刻的地图现场（按钮框、相机、路线）：波浪开场要卷走的旧屏。
-    @State private var startTransitionScene: StartTransitionScene?
+    /// 点「开始」到进导航之间的过场；结束时连同地图快照一起从状态移除。
+    @State private var startTransitionPresentation: StartTransitionPresentation?
+    private var startTransition: StartTransition? { startTransitionPresentation?.transition }
     /// 过场已经把整屏盖住（波浪盖满 / 模糊成形）：到这一步才撤面板、清候选路线。
     @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
@@ -198,8 +197,9 @@ struct ContentView: View {
                 // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
         }
         .overlay {
-            if let startTransition {
-                StartTransitionView(transition: startTransition, scene: startTransitionScene,
+            if let presentation = startTransitionPresentation {
+                StartTransitionView(transition: presentation.transition, source: presentation.source,
+                                    mapSnapshot: presentation.mapSnapshot,
                                     route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
@@ -290,7 +290,7 @@ struct ContentView: View {
         .onChange(of: model.page) { _, page in
             // 取消或失败：撤掉过场，露出运动设置或失败卡片。
             if page == .settings || page == .failed, let transition = startTransition {
-                withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+                withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
             }
             cancelPlannerLocation()
             didClaimInitialCamera = true
@@ -325,7 +325,7 @@ struct ContentView: View {
             guard let route = model.selectedRoute else { return }
             isDestinationFocused = false
             if startTransition != nil {
-                startTransition?.routeReady(at: .now)
+                startTransitionPresentation?.transition.routeReady(at: .now)
             } else {
                 depart(on: route)
             }
@@ -345,7 +345,7 @@ struct ContentView: View {
                     finishStartTransition()
                     return
                 case .fallback:
-                    withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+                    withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
                     return
                 case .cancelled:
                     return
@@ -1216,35 +1216,32 @@ struct ContentView: View {
     }
 
     /// 运动设置里点「开始」：进入算路中并起过场，过场决定何时进导航。
-    /// 先截取「开始」那一刻的地图现场（按钮框、相机、路线），波浪开场要卷走的旧屏就是这一帧。
+    /// 波浪只卷走「开始」那一刻的地图：在改变页面状态之前截取一帧。
     private func confirmSettings(source: CGRect?) {
-        let scene = StartTransitionScene(
-            source: source,
-            camera: RouteMapView.current?.camera,
-            routes: mapRoutes,
-            selectedRouteID: mapSelectedRouteID,
-            origin: mapOrigin,
-            destination: mapDestination,
-            destinationPin: model.destinationPinCoordinate,
-            centerFallback: mapCenter
-        )
+        // 旧面板的重复点按不必再截一帧；这里和模型接受开始的条件一致。
+        guard model.page == .settings, model.selectedPlace != nil else { return }
+        let style = StartTransitionStyle.standard
+        let reduceMotion = self.reduceMotion
+        let mapSnapshot = style == .ripple && !reduceMotion ? RouteMapView.snapshotForStartTransition() : nil
         withAnimation(motion) { model.confirmSettings() }
         guard model.page == .calculating else { return }
-        let style = StartTransitionStyle.standard
-        startTransitionScene = scene
-        startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
+        startTransitionPresentation = StartTransitionPresentation(
+            transition: StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now),
+            source: source,
+            mapSnapshot: mapSnapshot
+        )
     }
 
     /// 过场走完（或到 2.5 秒）：进导航，同时撤掉过场；导航面板沿用原来的从底部升起。
     private func finishStartTransition() {
         guard let transition = startTransition else { return }
         if let route = model.selectedRoute { depart(on: route) }
-        withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransition = nil }
+        withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
     }
 
     /// 过场里点「取消」：先让过场作废（之后不会再进导航），再回到运动设置；过场由页面变化撤掉。
     private func cancelStartTransition() {
-        startTransition?.cancel()
+        startTransitionPresentation?.transition.cancel()
         withAnimation(motion) { model.cancelCalculation() }
     }
 
@@ -1314,6 +1311,13 @@ struct ContentView: View {
         withAnimation(motion) { model.closeRoutePage() }
         if let origin { centerTarget = origin } else if let mapCenter { centerTarget = mapCenter }
     }
+}
+
+/// 画面数据随过场视图一起退场，不参与过场计时器的相等性判断。
+private struct StartTransitionPresentation {
+    var transition: StartTransition
+    let source: CGRect?
+    let mapSnapshot: UIImage?
 }
 
 private struct SearchKey: Equatable {

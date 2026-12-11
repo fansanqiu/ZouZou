@@ -1,5 +1,4 @@
 import SwiftUI
-import MapKit
 import DistortionWavesKit
 
 /// 点「开始」到进导航之间盖在整屏上的过场。什么时候结束由 `StartTransition` 决定，这里只按经过的秒数画。
@@ -8,8 +7,9 @@ import DistortionWavesKit
 /// 的相位机驱动（盖屏 / 进导航 / 兜底 / 取消），波浪只负责视觉层。
 struct StartTransitionView: View {
     let transition: StartTransition
-    /// 「开始」那一刻的地图现场：波浪的开场源（按钮框）与要卷走的旧屏内容。
-    let scene: StartTransitionScene?
+    /// 「开始」按钮的屏幕坐标；取不到时从屏幕下方中央起波。
+    let source: CGRect?
+    let mapSnapshot: UIImage?
     /// 算好的推荐路线；还没回来时为空。
     let route: [Coordinate]
     let cancel: () -> Void
@@ -102,32 +102,35 @@ struct StartTransitionView: View {
 
     /// 波浪的开场源：「开始」按钮的屏幕坐标；拿不到时取屏幕下方中央一段（过场可兜底）。
     private func waveSource(in size: CGSize) -> CGRect {
-        scene?.source ?? CGRect(x: size.width / 2 - 90, y: size.height - 170, width: 180, height: 60)
+        source ?? CGRect(x: size.width / 2 - 90, y: size.height - 170, width: 180, height: 60)
     }
 
     /// 波浪的 lean 点：按钮中心。
     private var waveFocus: CGPoint? {
-        guard let source = scene?.source else { return nil }
+        guard let source else { return nil }
         return CGPoint(x: source.midX, y: source.midY)
     }
 
-    private var waveMapContent: some View {
-        WaveContentMap(
-            camera: scene?.camera,
-            routes: scene?.routes ?? [],
-            selectedRouteID: scene?.selectedRouteID,
-            origin: scene?.origin,
-            destination: scene?.destination,
-            destinationPin: scene?.destinationPin,
-            centerFallback: scene?.centerFallback
-        )
+    // layerEffect 不能采样 UIKit 地图；快照不可用时留空，让底下的主地图透出来。
+    private func waveMapContent(in size: CGSize) -> some View {
+        Group {
+            if let mapSnapshot {
+                Image(uiImage: mapSnapshot)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     private func rippleStage(_ t: Double) -> some View {
         ZStack {
-            // 波浪层：content = 被卷走的旧屏（地图副本），revealed = 卷过后的暗场底。
+            // 波浪层：content = 被卷走的旧屏（地图快照），revealed = 卷过后的暗场底。
             GeometryReader { proxy in
                 DistortionWave(
                     isRevealed: waveSent,
@@ -135,7 +138,7 @@ struct StartTransitionView: View {
                     focus: waveFocus,
                     style: Self.waveStyle
                 ) {
-                    waveMapContent
+                    waveMapContent(in: proxy.size)
                 } revealed: {
                     Color.black.opacity(Self.dim).ignoresSafeArea()
                 }

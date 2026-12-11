@@ -1,5 +1,4 @@
 import Foundation
-import MapKit
 
 /// 点「开始」到进入导航之间的两套过场。
 enum StartTransitionStyle: String, CaseIterable, Sendable {
@@ -112,20 +111,4 @@ struct StartTransition: Equatable, Sendable {
         guard !isCancelled else { return false }
         return now.timeIntervalSince(startedAt) >= openingSeconds
     }
-}
-
-/// 点「开始」那一刻的地图现场：波浪开场要卷走的旧屏（相机、候选路线、起终点与终点针）。
-/// 在 `confirmSettings` 改变页面状态之前截取，保证画面和用户刚看到的一致。
-struct StartTransitionScene {
-    /// 「开始」按钮的屏幕坐标（全局）；拿不到时波浪从屏幕下方中央默认位置起。
-    var source: CGRect?
-    /// 当时的主地图相机；拿不到时用 `centerFallback` 配默认缩放。
-    var camera: MKMapCamera?
-    var routes: [RouteCandidate]
-    var selectedRouteID: UUID?
-    var origin: Coordinate?
-    var destination: Coordinate?
-    var destinationPin: Coordinate?
-    /// 主地图最后停下的中心（相机缺失时的兜底）。
-    var centerFallback: Coordinate?
 }
