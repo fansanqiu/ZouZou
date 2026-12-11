@@ -503,8 +503,7 @@ struct PlannerModelTests {
     }
 
     @Test func destinationPinLeavesWithSettingsPage() {
-        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
-                                 locationState: .precise(origin))
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
         model.choose(destination)
 
         model.backToHome()
@@ -515,6 +514,7 @@ struct PlannerModelTests {
         model.confirmSettings()
         #expect(model.page == .calculating)
         #expect(model.destinationPinCoordinate == nil)
+        model.cancelCalculation()
     }
 
     @Test func destinationPinWaitsForLoopOrigin() {
@@ -567,8 +567,7 @@ struct PlannerModelTests {
 
     @Test func deniedLocationCanPlanFromManualStartButCannotNavigate() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_500)))
-        let model = PlannerModel(planner: RoutePlanner(routing: routes), placeSearch: StubPlaceSearch(),
-                                 preferences: isolatedPreferences(), locationState: .denied)
+        let model = makeHomeModel(routes: routes, locationState: .denied)
         #expect(!model.canSetManualOrigin)
         model.mapDidStop(at: origin)
         model.setManualOriginAtPin()
@@ -859,7 +858,7 @@ struct PlannerModelTests {
         routes: any RouteProvider,
         locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
         search: any PlaceSearching = StubPlaceSearch(),
-        planTimeout: Duration = .seconds(8),
+        planTimeout: Duration? = nil,
         locatingTimeout: Duration = .seconds(10)
     ) -> PlannerModel {
         PlannerModel(
@@ -894,12 +893,14 @@ struct PlannerModelTests {
         #expect(model.plan != nil)
     }
 
-    @Test func successKeepsNavigationContextAndLeavesCalculating() async {
+    @Test func successKeepsNavigationContextAndLeavesCalculating() async throws {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeHomeModel(routes: routes)
         model.choose(destination)
         model.confirmSettings()
-        await model.planning?.value
+        #expect(model.planTimeoutTask == nil)
+        let planning = try #require(model.planning)
+        await planning.value
 
         #expect(model.page == .home)
         #expect(model.errorMessage == nil)
@@ -946,20 +947,22 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
-    @Test func planTimeoutMovesToFailedAndCancelsInFlightPlan() async {
+    @Test func planTimeoutMovesToFailedAndCancelsInFlightPlan() async throws {
         let model = makeHomeModel(routes: HangingRouteProvider(), planTimeout: .milliseconds(40))
         model.choose(destination)
         model.confirmSettings()
-        let inFlight = model.planning
+        let inFlight = try #require(model.planning)
+        let timeout = try #require(model.planTimeoutTask)
         #expect(model.page == .calculating)
 
-        await model.planTimeoutTask?.value
+        await timeout.value
 
         #expect(model.page == .failed)
         #expect(model.errorMessage == AppError.planTimedOut.localizedDescription)
-        #expect(inFlight?.isCancelled == true)
+        #expect(inFlight.isCancelled)
         #expect(model.isPlanning == false)
         #expect(model.plan == nil)
+        #expect(model.planTimeoutTask == nil)
     }
 
     @Test func backToHomeKeepsChosenPlaceAndDuration() {
@@ -1263,8 +1266,8 @@ struct PlannerModelTests {
             placeSearch: StubPlaceSearch(),
             preferences: UserDefaults(suiteName: suite)!,
             locationState: locationState ?? .precise(origin),
-            // 并行测试下主线程可能被数百个用例挤占，真实 8 秒倒计时会先于假算路完成而误判超时。
-            planTimeout: .seconds(60),
+            // 假算路不与真实时间竞速，超时行为由专门的用例验证。
+            planTimeout: nil,
             locatingTimeout: .seconds(60)
         )
         model.chooseActivity(.running)
