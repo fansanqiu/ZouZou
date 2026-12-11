@@ -18,25 +18,22 @@ struct RouteRefreshTests {
 
     // MARK: - 面板
 
-    /// 规则 1：「换一条」只在展开的面板里出现；收起、定时往返、已到达都没有。
+    /// 规则 1：「换一条」只在展开的面板里出现；收起、已到达都没有。
     @Test func refreshOnlyAppearsInTheExpandedPanel() {
         #expect(NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, state: .navigating
+            isExpanded: true, state: .navigating
         ))
         #expect(NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, state: .guidingBack
+            isExpanded: true, state: .guidingBack
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: false, isTimedTrip: false, state: .navigating
+            isExpanded: false, state: .navigating
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: true, state: .navigating
+            isExpanded: true, state: .arrived
         ))
         #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, state: .arrived
-        ))
-        #expect(!NavigationPanelPolicy.showsRefresh(
-            isExpanded: true, isTimedTrip: false, state: .idle
+            isExpanded: true, state: .idle
         ))
     }
 
@@ -246,9 +243,9 @@ struct RouteRefreshTests {
         #expect(controller.route?.id == initial.id)
     }
 
-    /// 没在导航、或定时往返：换不了，也不去问路线服务。
+    /// 没在导航：换不了，也不去问路线服务。
     @MainActor
-    @Test func refreshIsUnavailableOutsideNavigationAndForTimedTrips() async {
+    @Test func refreshIsUnavailableOutsideNavigation() async {
         let router = RefreshRouter()
         let (controller, _) = makeRefreshController(router: router)
         controller.stop()
@@ -256,28 +253,6 @@ struct RouteRefreshTests {
         let idle = await controller.refreshRoute(now: startedAt)
         #expect(idle == .failed(.unavailable))
         #expect(await router.requests.isEmpty)
-
-        let timedRouter = RefreshRouter()
-        let timed = NavigationController(usesSystemServices: false) { request in
-            await timedRouter.record(request)
-            return try await timedRouter.nextRoute()
-        }
-        timed.start(
-            context: NavigationContext(
-                route: RouteCandidate(distanceMeters: 0, durationSeconds: 600, coordinates: [origin, origin]),
-                origin: origin,
-                destination: Place.pin(at: origin, name: "定时往返"),
-                activity: .walking,
-                pace: Pace(activity: .walking, value: 12),
-                targetDurationSeconds: 600,
-                isTimedTrip: true
-            ),
-            currentLocation: origin,
-            now: startedAt
-        )
-        let timedOutcome = await timed.refreshRoute(now: startedAt.addingTimeInterval(60))
-        #expect(timedOutcome == .failed(.unavailable))
-        #expect(await timedRouter.requests.isEmpty)
     }
 
     // MARK: - 时间用完：按普通刷新重算

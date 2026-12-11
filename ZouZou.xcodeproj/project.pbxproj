@@ -8,8 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		1000000000000000000A40B1 /* EndCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A40F1 /* EndCardTests.swift */; };
-		1000000000000000000A30B1 /* EndCardImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A30F1 /* EndCardImage.swift */; };
-		1000000000000000000A50B1 /* EndCardProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A50F1 /* EndCardProfile.swift */; };
 		1000000000000000000A20B1 /* EndCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A20F1 /* EndCardModel.swift */; };
 		1000000000000000000A10B1 /* EndCardCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A10F1 /* EndCardCopy.swift */; };
 		100000000000000000000060 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000060 /* Assets.xcassets */; };
@@ -23,6 +21,10 @@
 		100000000000000000000008 /* RoutePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* RoutePlannerTests.swift */; };
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
+		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
+		1000000000000000000000BB /* RecenterButtonLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BB /* RecenterButtonLayer.swift */; };
+		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
+		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
@@ -35,14 +37,15 @@
 		100000000000000000000095 /* UserNotificationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000095 /* UserNotificationScheduler.swift */; };
 		100000000000000000000096 /* HiddenMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000096 /* HiddenMapView.swift */; };
 		100000000000000000000097 /* HiddenMapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000097 /* HiddenMapTests.swift */; };
+		100000000000000000000106 /* HiddenMapProximityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000106 /* HiddenMapProximityTests.swift */; };
 		100000000000000000000098 /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000098 /* History.swift */; };
 		100000000000000000000099 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000099 /* HistoryView.swift */; };
 		100000000000000000000100 /* StartTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000100 /* StartTransition.swift */; };
 		100000000000000000000102 /* StartTransitionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000102 /* StartTransitionView.swift */; };
+		100000000000000000000107 /* WaveContentMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000107 /* WaveContentMap.swift */; };
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
-		100000000000000000000031 /* MapKitConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000031 /* MapKitConsent.swift */; };
 		100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
 		100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000046; };
 		100000000000000000000A02 /* RouteRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000A02 /* RouteRefreshTests.swift */; };
@@ -54,9 +57,6 @@
 		100000000000000000000090 /* UserCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000090 /* UserCenterTests.swift */; };
 		100000000000000000000091 /* UserCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000091 /* UserCenter.swift */; };
 		100000000000000000000092 /* UserCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000092 /* UserCenterView.swift */; };
-		100000000000000000000081 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000081 /* ProfileStore.swift */; };
-		100000000000000000000082 /* ProfileEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000082 /* ProfileEditView.swift */; };
-		100000000000000000000083 /* ProfileStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000083 /* ProfileStoreTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,8 +71,6 @@
 
 /* Begin PBXFileReference section */
 		2000000000000000000A40F1 /* EndCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardTests.swift; sourceTree = "<group>"; };
-		2000000000000000000A30F1 /* EndCardImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardImage.swift; sourceTree = "<group>"; };
-		2000000000000000000A50F1 /* EndCardProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardProfile.swift; sourceTree = "<group>"; };
 		2000000000000000000A20F1 /* EndCardModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardModel.swift; sourceTree = "<group>"; };
 		2000000000000000000A10F1 /* EndCardCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardCopy.swift; sourceTree = "<group>"; };
 		200000000000000000000060 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -89,6 +87,10 @@
 		20000000000000000000000A /* 走走.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "走走.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
+		2000000000000000000000BB /* RecenterButtonLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecenterButtonLayer.swift; sourceTree = "<group>"; };
+		2000000000000000000000BC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
@@ -101,14 +103,15 @@
 		200000000000000000000095 /* UserNotificationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserNotificationScheduler.swift; sourceTree = "<group>"; };
 		200000000000000000000096 /* HiddenMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiddenMapView.swift; sourceTree = "<group>"; };
 		200000000000000000000097 /* HiddenMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiddenMapTests.swift; sourceTree = "<group>"; };
+		200000000000000000000106 /* HiddenMapProximityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiddenMapProximityTests.swift; sourceTree = "<group>"; };
 		200000000000000000000098 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
 		200000000000000000000099 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		200000000000000000000100 /* StartTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransition.swift; sourceTree = "<group>"; };
 		200000000000000000000102 /* StartTransitionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionView.swift; sourceTree = "<group>"; };
+		200000000000000000000107 /* WaveContentMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveContentMap.swift; sourceTree = "<group>"; };
 		200000000000000000000103 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
 		200000000000000000000104 /* StartTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionTests.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
-		200000000000000000000031 /* MapKitConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitConsent.swift; sourceTree = "<group>"; };
 		200000000000000000000034 /* MapKitRouteServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitRouteServiceTests.swift; sourceTree = "<group>"; };
 		200000000000000000000046 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		200000000000000000000A02 /* RouteRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRefreshTests.swift; sourceTree = "<group>"; };
@@ -120,9 +123,6 @@
 		200000000000000000000090 /* UserCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterTests.swift; sourceTree = "<group>"; };
 		200000000000000000000091 /* UserCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenter.swift; sourceTree = "<group>"; };
 		200000000000000000000092 /* UserCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterView.swift; sourceTree = "<group>"; };
-		200000000000000000000081 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
-		200000000000000000000082 /* ProfileEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditView.swift; sourceTree = "<group>"; };
-		200000000000000000000083 /* ProfileStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStoreTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -163,11 +163,13 @@
 				200000000000000000000006 /* MapView.swift */,
 				200000000000000000000007 /* PlannerModel.swift */,
 				20000000000000000000000C /* Navigation.swift */,
+				2000000000000000000000B9 /* SheetTopReporter.swift */,
+				2000000000000000000000BB /* RecenterButtonLayer.swift */,
+				2000000000000000000000BC /* OnboardingView.swift */,
+				200000000000000000000105 /* NavigationPanelLayout.swift */,
 				200000000000000000000011 /* CalculatingCardView.swift */,
 				2000000000000000000000F1 /* SportSettingsView.swift */,
 				2000000000000000000000F2 /* SummaryView.swift */,
-				2000000000000000000A30F1 /* EndCardImage.swift */,
-				2000000000000000000A50F1 /* EndCardProfile.swift */,
 				2000000000000000000A20F1 /* EndCardModel.swift */,
 				2000000000000000000A10F1 /* EndCardCopy.swift */,
 				200000000000000000000010 /* DestinationPickerView.swift */,
@@ -181,14 +183,12 @@
 				200000000000000000000099 /* HistoryView.swift */,
 				200000000000000000000100 /* StartTransition.swift */,
 				200000000000000000000102 /* StartTransitionView.swift */,
+				200000000000000000000107 /* WaveContentMap.swift */,
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
-				200000000000000000000031 /* MapKitConsent.swift */,
 				200000000000000000000091 /* UserCenter.swift */,
 				200000000000000000000092 /* UserCenterView.swift */,
-				200000000000000000000081 /* ProfileStore.swift */,
-				200000000000000000000082 /* ProfileEditView.swift */,
 				200000000000000000000046 /* PrivacyInfo.xcprivacy */,
 				200000000000000000000009 /* Info.plist */,
 				200000000000000000000060 /* Assets.xcassets */,
@@ -208,9 +208,9 @@
 				200000000000000000000072 /* VoiceAnnouncerTests.swift */,
 				2000000000000000000A40F1 /* EndCardTests.swift */,
 				200000000000000000000090 /* UserCenterTests.swift */,
-				200000000000000000000083 /* ProfileStoreTests.swift */,
 				200000000000000000000057 /* NavigationPanelTests.swift */,
 				200000000000000000000097 /* HiddenMapTests.swift */,
+				200000000000000000000106 /* HiddenMapProximityTests.swift */,
 				200000000000000000000103 /* HistoryTests.swift */,
 				200000000000000000000104 /* StartTransitionTests.swift */,
 			);
@@ -242,6 +242,9 @@
 			dependencies = (
 			);
 			name = ZouZou;
+			packageProductDependencies = (
+				X0000000000000000000000P2 /* DistortionWavesKit */,
+			);
 			productName = ZouZou;
 			productReference = 20000000000000000000000A /* 走走.app */;
 			productType = "com.apple.product-type.application";
@@ -293,6 +296,9 @@
 				en,
 			);
 			mainGroup = 500000000000000000000001;
+			packageReferences = (
+				X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
+			);
 			productRefGroup = 500000000000000000000004 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -302,6 +308,25 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		X0000000000000000000000P2 /* DistortionWavesKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			productName = DistortionWavesKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A000000000000000000000002 /* Resources */ = {
@@ -327,7 +352,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				100000000000000000000031 /* MapKitConsent.swift in Sources */,
 				100000000000000000000001 /* ZouZouApp.swift in Sources */,
 				100000000000000000000002 /* ContentView.swift in Sources */,
 				100000000000000000000003 /* Models.swift in Sources */,
@@ -336,11 +360,13 @@
 				100000000000000000000006 /* MapView.swift in Sources */,
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
+				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
+				1000000000000000000000BB /* RecenterButtonLayer.swift in Sources */,
+				1000000000000000000000BC /* OnboardingView.swift in Sources */,
+				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
-				1000000000000000000A30B1 /* EndCardImage.swift in Sources */,
-				1000000000000000000A50B1 /* EndCardProfile.swift in Sources */,
 				1000000000000000000A20B1 /* EndCardModel.swift in Sources */,
 				1000000000000000000A10B1 /* EndCardCopy.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
@@ -354,13 +380,12 @@
 				100000000000000000000099 /* HistoryView.swift in Sources */,
 				100000000000000000000100 /* StartTransition.swift in Sources */,
 				100000000000000000000102 /* StartTransitionView.swift in Sources */,
+				100000000000000000000107 /* WaveContentMap.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
 				100000000000000000000070 /* VoiceAnnouncer.swift in Sources */,
 				100000000000000000000091 /* UserCenter.swift in Sources */,
 				100000000000000000000092 /* UserCenterView.swift in Sources */,
-				100000000000000000000081 /* ProfileStore.swift in Sources */,
-				100000000000000000000082 /* ProfileEditView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -377,9 +402,9 @@
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
 				100000000000000000000090 /* UserCenterTests.swift in Sources */,
-				100000000000000000000083 /* ProfileStoreTests.swift in Sources */,
 				100000000000000000000057 /* NavigationPanelTests.swift in Sources */,
 				100000000000000000000097 /* HiddenMapTests.swift in Sources */,
+				100000000000000000000106 /* HiddenMapProximityTests.swift in Sources */,
 				100000000000000000000103 /* HistoryTests.swift in Sources */,
 				100000000000000000000104 /* StartTransitionTests.swift in Sources */,
 			);
@@ -443,7 +468,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -470,7 +495,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -489,7 +514,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 6.0;
@@ -505,7 +530,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 6.0;

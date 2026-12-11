@@ -272,25 +272,22 @@ struct RoutePlanRequest: Sendable {
     var forcesPointToPoint = false
 }
 
-/// 选点页三选一：去某地、绕圈、定时往返。记住上次选择。
+/// 选点页二选一：去某地、绕圈。记住上次选择。
 enum PlannerMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case destination
     case loop
-    case timedTrip
 
     var id: Self { self }
     var title: String {
         switch self {
         case .destination: "去某地"
         case .loop: "绕圈"
-        case .timedTrip: "定时往返"
         }
     }
     var symbol: String {
         switch self {
         case .destination: "mappin.and.ellipse"
         case .loop: "arrow.triangle.capsulepath"
-        case .timedTrip: "timer"
         }
     }
 }
@@ -301,7 +298,7 @@ struct LastDeparture: Codable, Equatable {
     var activity: Activity
     var minutes: Int
     var paceValue: Double
-    /// 去某地时的终点；绕圈 / 定时往返为 nil。
+    /// 去某地时的终点；绕圈为 nil。
     var place: Place?
 
     /// 快速开始条第二行：「跑步 30 分钟 · 日常 · 人民公园」。
@@ -310,7 +307,6 @@ struct LastDeparture: Codable, Equatable {
         if let name = Pace(activity: activity, value: paceValue).presetName { parts.append(name) }
         switch mode {
         case .loop: parts = ["\(activity.title) \(minutes) 分钟 · 绕圈"]
-        case .timedTrip: parts = ["定时往返 · \(activity.title) \(minutes) 分钟"]
         case .destination: break
         }
         if let place { parts.append(place.name) }
@@ -362,8 +358,6 @@ struct NavigationContext: Sendable {
     let targetDurationSeconds: TimeInterval
     /// Navigation intent is determined by the plan, not endpoint proximity.
     var isLoop = false
-    /// 定时往返（v25 §6）：不画路线、无转向卡，计时卡顶在转向卡位置。
-    var isTimedTrip: Bool = false
 
     /// 目标配速换成秒/公里（骑行也换算），小结点评用。
     var targetPaceSecondsPerKilometer: Double {

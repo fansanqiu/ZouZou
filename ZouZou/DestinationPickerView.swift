@@ -1,35 +1,31 @@
 import SwiftUI
 
-/// 首页底部面板：搜索框 + 头像、大头针下的地址行、「最近」、隐私说明。
+/// 首页底部面板：搜索框 + 设置图标、大头针下的地址行、「最近」。
 /// 搜索时搜索结果顶替地址行与最近使用；面板内容整体可滚动。
 struct DestinationPickerView: View {
     @Bindable var model: PlannerModel
     var isDestinationFocused: FocusState<Bool>.Binding
     let isWideLayout: Bool
-    /// 点一项地点：进运动设置（还没同意地图服务时先出同意卡，由调用方处理）。
+    /// 点一项地点：进运动设置。
     let choose: (Place) -> Void
     /// 点一条最近使用：先把地图移到该地点，再进运动设置。
+    var choosePin: () -> Void = {}
     var chooseRecent: (Place) -> Void = { _ in }
     /// 点一条搜索结果：退出搜索，地图和大头针移到该地点，页面停在选点页。
     var focus: (Place) -> Void = { _ in }
-    /// 提交搜索：还没同意地图服务时由调用方先出同意卡，同意后再搜。
-    var submitSearch: () -> Void = {}
-    /// 灰态「未开启地图」：在应用内重新打开地图服务同意卡。
-    let showMapConsent: () -> Void
-    /// 面板底部「隐私说明」：打开完整说明。
-    var showPrivacy: (() -> Void)? = nil
-    /// 点 44pt 头像：打开用户中心。
+    /// 点 44pt 设置图标：打开设置页。
     var showAccount: (() -> Void)? = nil
     /// 搜索态右上的关闭：退出搜索，清空关键词并收起键盘。
     var closeSearch: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
-    /// 常规字号把搜索框和头像钉在面板顶部；辅助功能字号下放进滚动区域，
-    /// 否则固定头部会挤掉列表，底部的「隐私说明」滚不到。
+    /// 常规字号把搜索框和设置图标钉在面板顶部；辅助功能字号下放进滚动区域，
+    /// 否则固定头部会挤掉下面的列表。
     private var pinsHeader: Bool { PickerLayout.pinsHeader(for: dynamicTypeSize) }
 
     var body: some View {
@@ -59,10 +55,11 @@ struct DestinationPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, isWideLayout ? 8 : 16)
-        .padding(.bottom, 8)
+        // 12-08 三球：搜索框到下面「去这里」卡片从 22 拉到 32（顶行 18 + 内容列 14）。
+        .padding(.bottom, 18)
     }
 
-    /// 输入框有焦点或关键词非空：头像换成关闭。
+    /// 输入框有焦点或关键词非空：设置图标换成关闭。
     private var isInSearch: Bool {
         PickerLayout.isInSearch(isFocused: isDestinationFocused.wrappedValue, query: model.destinationQuery)
     }
@@ -83,13 +80,13 @@ struct DestinationPickerView: View {
                 .accessibilityLabel(SecondaryPage.search.closeLabel)
             } else if let showAccount {
                 Button(action: showAccount) {
-                    HomeAvatar(size: 44)
+                    SettingsGlyph(size: 44)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("用户中心")
+                .accessibilityLabel("设置")
                 .accessibilityAddTraits(.isButton)
             } else {
-                HomeAvatar(size: 44)
+                SettingsGlyph(size: 44)
             }
         }
     }
@@ -103,7 +100,6 @@ struct DestinationPickerView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit(submitSearch)
                 .focused(isDestinationFocused)
             if !model.destinationQuery.isEmpty {
                 Button {
@@ -117,8 +113,8 @@ struct DestinationPickerView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Color(.tertiarySystemFill), in: .capsule)
+        .frame(height: 44)
+        .modifier(SearchFieldSurface(reduceTransparency: reduceTransparency))
     }
 
     // MARK: - 内容
@@ -134,14 +130,11 @@ struct DestinationPickerView: View {
             pinCard
             recentSection
         }
-        if let showPrivacy {
-            privacyRow(showPrivacy)
-        }
     }
 
-    /// 搜索词非空且已同意地图服务时才显示搜索结果。
+    /// 搜索词非空时显示搜索结果。
     private var isSearchActive: Bool {
-        model.isMapServiceAllowed && !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 定位被拒或还在找位置：一行 tintSoft 提示；失败时可点去系统设置。
@@ -174,33 +167,21 @@ struct DestinationPickerView: View {
     /// 大头针下的地址（反向地理编码的三态）+「去这里」。
     private var pinCard: some View {
         VStack(spacing: 0) {
-            if !model.isMapServiceAllowed {
-                Button(action: showMapConsent) {
-                    rowContent(
-                        icon: PlaceIcon.pinDisabled,
-                        title: "未开启地图",
-                        detail: "查看地图服务说明"
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("未开启地图")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("查看地图服务说明")
-            } else if model.isLocatingPin {
+            if model.isLocatingPin {
                 rowContent(icon: PlaceIcon.pin, title: "正在定位…", detail: nil)
                     .accessibilityElement(children: .combine)
             } else {
                 Button {
-                    choose(model.pinPlace)
+                    choosePin()
                 } label: {
                     rowContent(icon: PlaceIcon.pin, title: pinTitle, detail: "去这里")
                 }
                 .buttonStyle(.plain)
-                .disabled(!model.canChoosePin)
+                // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
+                .disabled(!model.canAimAtDestination)
             }
         }
-        .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16)
     }
 
@@ -208,7 +189,8 @@ struct DestinationPickerView: View {
         switch model.pinAddress {
         case .resolving: "正在找这个位置…"
         case .resolved(let name): name
-        case .failed(let coordinate): Formatting.coordinate(coordinate)
+        // 裸坐标永远不当用户可见主标题：失败时显示占位名（Colo 规格三）。
+        case .failed: Place.unnamedPinName
         }
     }
 
@@ -262,7 +244,7 @@ struct DestinationPickerView: View {
                     searchResultRow(place)
                 }
             }
-            .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             .padding(.horizontal, 16)
         }
     }
@@ -337,7 +319,7 @@ struct DestinationPickerView: View {
                         recentRow(place)
                     }
                 }
-                .background(Color.cardBackground, in: .rect(cornerRadius: 16))
+                .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             }
             .padding(.horizontal, 16)
         }
@@ -374,7 +356,7 @@ struct DestinationPickerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(model.isMapServiceAllowed && !model.canChooseDestination)
+        .disabled(!model.canChooseDestination)
         .contextMenu {
             Button("移除", systemImage: "trash", role: .destructive) {
                 model.removeRecent(place)
@@ -384,38 +366,27 @@ struct DestinationPickerView: View {
         .accessibilityHint("长按可以移除")
     }
 
-    /// 最近使用为空：居中的符号加两行说明，跟随动态字体。
+    /// 最近使用为空：一个大图标加一句说明，跟随动态字体。
+    /// 12-08 三球：删掉主文案、图标放大到 66（原 22 的三倍）、图标顶边距大头针卡片 56。
     private var recentEmptyState: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 12) {
             Image(systemName: "figure.walk")
-                .font(.title2)
+                .font(.system(size: 66, weight: .regular))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text("还没有走过的路线")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Text("选一个地方，开始第一次散步")
+            Text("选一个地方，走第一趟")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        // 内容列 spacing 14 也在中间：42 + 14 = 56。
+        .padding(.top, 42)
+        .padding(.bottom, 16)
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
     }
 
-    private func privacyRow(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text("隐私说明")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-    }
 }
 
 /// 面板顶部排版：常规字号固定头部，辅助功能字号下随内容一起滚动。
@@ -430,17 +401,32 @@ enum PickerLayout {
     }
 }
 
-/// 头像占位：圆形主色底加人形符号。浅色白、深色近黑，来自 `Theme.avatarGlyphUIColor`。
-/// 首页用 44pt。用户中心的无图头像样式不同（`AvatarView`），不要直接套用。
-struct HomeAvatar: View {
+/// 搜索框玻璃底：和导航「长按结束」提示那粒同套（`.regular in: .capsule`）；
+/// 开启「减弱透明度」时退回实底胶囊，保住对比度。
+private struct SearchFieldSurface: ViewModifier {
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color(.tertiarySystemFill), in: .capsule)
+        } else {
+            content.glassEffect(.regular, in: .capsule)
+        }
+    }
+}
+
+/// 首页 44pt 设置入口：系统玻璃圆钮加 Label 色齿轮，和「回到当前位置」圆钮同一套；
+/// 开启「减弱透明度」时退回实底圆（systemBackground），保住对比度。首页用 44pt。
+struct SettingsGlyph: View {
     var size: CGFloat = 44
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        Image(systemName: "person.fill")
+        Image(systemName: "gearshape.fill")
             .font(.system(size: size * 0.46))
-            .foregroundStyle(Color(uiColor: Theme.avatarGlyphUIColor))
+            .foregroundStyle(Color(.label))
             .frame(width: size, height: size)
-            .background(Color.accentColor, in: .circle)
+            .modifier(RecenterButtonSurface(reduceTransparency: reduceTransparency))
             .accessibilityHidden(true)
     }
 }
@@ -451,7 +437,6 @@ private struct PlaceIcon: View {
     let color: Color
 
     static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
-    static let pinDisabled = PlaceIcon(symbol: "mappin", color: .gray)
 
     init(symbol: String, color: Color) {
         self.symbol = symbol

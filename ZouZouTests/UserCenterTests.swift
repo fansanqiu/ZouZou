@@ -2,13 +2,31 @@ import Foundation
 import Testing
 @testable import ZouZou
 
-/// 用户中心：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
+/// 设置页：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
 @MainActor
 struct UserCenterTests {
     // MARK: - 行
 
     @Test func rowsAreHistoryTermsPrivacyAboutInOrder() {
         #expect(UserCenterRow.allCases.map(\.title) == ["历史", "用户条款", "隐私政策", "关于"])
+    }
+
+    // MARK: - 行内图标与值（v2 §2.3）
+
+    @Test func rowSymbolsMatchTheSpec() {
+        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text", "hand.raised", "info.circle"])
+    }
+
+    @Test func onlyAboutShowsAValueAndItIsTheVersion() {
+        let about = AppAbout(infoDictionary: ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "2"])
+        #expect(UserCenterRow.history.value(about: about) == nil)
+        #expect(UserCenterRow.terms.value(about: about) == nil)
+        #expect(UserCenterRow.privacy.value(about: about) == nil)
+        #expect(UserCenterRow.about.value(about: about) == "1.1（2）")
+    }
+
+    @Test func versionValueFallsBackToPlaceholders() {
+        #expect(AppAbout(infoDictionary: nil).versionValue == "—（—）")
     }
 
     // MARK: - 关闭
@@ -22,7 +40,7 @@ struct UserCenterTests {
 
     /// 右上角唯一的关闭按钮：读屏念「关闭」加页名，不只念「关闭」。
     @Test func closeButtonsHaveReadableLabels() {
-        #expect(SecondaryPage.userCenter.closeLabel == "关闭用户中心")
+        #expect(SecondaryPage.userCenter.closeLabel == "关闭设置")
         #expect(SecondaryPage.terms.closeLabel == "关闭用户条款")
         #expect(SecondaryPage.privacy.closeLabel == "关闭隐私政策")
         #expect(SecondaryPage.about.closeLabel == "关闭关于页")

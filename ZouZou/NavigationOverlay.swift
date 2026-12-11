@@ -1,36 +1,32 @@
 import SwiftUI
 
-/// 导航浮层顶部的转向卡（Apple 地图式两段）：上段黑底白字，大号距离加转向动作；
-/// 下段更暗一条，放路名与「然后」的下一个动作图标。右侧浮着定位、音量两颗同款按钮。
+/// 导航浮层顶部的转向卡：一块黑底白字，大号距离加转向动作。
+/// 路名与「然后」的下一条指令不再显示——真走错时靠地图和下一次指令认。
+/// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
-    /// 定位按钮的图标与旁白按它变。
-    let cameraMode: NavigationCameraMachine.Mode
-    let onLocate: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 字号跟随系统放大，但有上限：走的时候最该看清的是「往哪拐、还有多远」。
+    @ScaledMetric(relativeTo: .title) private var distanceSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .title2) private var actionSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 40
+
+    /// 上限按倍数钉住：主指令最多涨到 1.5 倍，下段再低两档以上。
+    private var scaledDistanceSize: CGFloat { min(distanceSize, 30 * 1.4) }
+    private var scaledActionSize: CGFloat { min(actionSize, 18 * 1.45) }
+    private var scaledSymbolSize: CGFloat { min(symbolSize, 40 * 1.3) }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            primaryRow
-            if showsSecondaryRow { secondaryRow }
-        }
+        primaryRow
         .foregroundStyle(.white)
         .background(Self.primaryBackground)
         .clipShape(shape)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
-        .overlay(alignment: .bottomTrailing) {
-            // 两颗按钮浮在转向卡下方 12，右边缘与转向卡对齐：上定位、下音量。
-            VStack(spacing: NavigationRoundButton.spacing) {
-                NavigationLocateButton(mode: cameraMode, action: onLocate)
-                VoiceVolumeControl(announcer: navigation.announcer)
-            }
-            .alignmentGuide(.bottom) { $0[.top] - NavigationRoundButton.spacing }
-        }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .animation(motion, value: navigation.distanceToNextStep)
@@ -38,9 +34,8 @@ struct NavigationCard: View {
         .animation(motion, value: navigation.currentInstruction)
     }
 
-    /// 上段近黑、下段纯黑：两段在浅色与深色下都是同一套黑卡。
+    /// 近黑一块：浅色与深色下都是同一套黑卡。
     static let primaryBackground = Color(white: 0.12)
-    static let secondaryBackground = Color.black
 
     private var primaryRow: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -52,22 +47,22 @@ struct NavigationCard: View {
                         .accessibilityLabel("正在重算路线")
                 } else {
                     Image(systemName: turnSymbol)
-                        .font(.system(size: 40, weight: .semibold))
+                        .font(.system(size: scaledSymbolSize, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
                         .accessibilityHidden(true)
                 }
             }
-            .frame(width: 48, height: 48)
+            .frame(width: scaledSymbolSize + 8, height: scaledSymbolSize + 8)
 
             VStack(alignment: .leading, spacing: 2) {
                 if let distance = displayedDistance {
                     Text(Formatting.distance(distance))
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: scaledDistanceSize, weight: .bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: distance))
                 }
                 Text(turnText.action)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: scaledActionSize, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
@@ -75,30 +70,6 @@ struct NavigationCard: View {
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 16)
-    }
-
-    private var secondaryRow: some View {
-        HStack(spacing: 8) {
-            if let road = turnText.road {
-                Text(road)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if let upcomingSymbol {
-                HStack(spacing: 4) {
-                    Text("然后")
-                        .font(.subheadline)
-                    Image(systemName: upcomingSymbol)
-                        .font(.subheadline.weight(.semibold))
-                }
-                .opacity(0.85)
-            }
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .background(Self.secondaryBackground)
     }
 
     private var displayedDistance: Double? {
@@ -119,20 +90,8 @@ struct NavigationCard: View {
 
     private var turnText: NavigationTurnText { NavigationTurnText(instruction: instruction) }
 
-    /// 正常导航时才给下一个动作；引导返回、重算时下段只留路名。
-    private var upcomingSymbol: String? {
-        navigation.upcomingInstruction.map(NavigationTurnText.symbol(for:))
-    }
-
-    private var showsSecondaryRow: Bool { turnText.road != nil || upcomingSymbol != nil }
-
     private var accessibilityText: String {
-        [
-            displayedDistance.map(Formatting.distance),
-            turnText.action,
-            turnText.road,
-            navigation.upcomingInstruction.map { "然后\($0)" }
-        ].compactMap { $0 }.joined(separator: "，")
+        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: turnText.action)
     }
 
     private var turnSymbol: String {
@@ -141,11 +100,18 @@ struct NavigationCard: View {
     }
 }
 
-/// 导航右侧两颗按钮共用的外框：44 见方、圆形、毛玻璃。
+/// 转向卡的读屏文本：只念距离和动作。屏幕上没有路名和「然后」，念白里也不能多出来。
+enum NavigationCardCopy {
+    static func accessibilityText(distance: Double?, action: String) -> String {
+        [distance.map(Formatting.distance), action].compactMap { $0 }.joined(separator: "，")
+    }
+}
+
+/// 导航右侧三颗按钮共用的外框：44 见方、圆形、毛玻璃。
 enum NavigationRoundButton {
-    static let size: CGFloat = 44
-    /// 两颗按钮之间、按钮与转向卡之间都是 12。
-    static let spacing: CGFloat = 12
+    static let size: CGFloat = NavigationButtonColumnLayout.size
+    /// 两颗按钮之间：竖排整列一个间距。
+    static let spacing: CGFloat = NavigationButtonColumnLayout.spacing
 }
 
 extension View {
@@ -156,7 +122,7 @@ extension View {
     }
 }
 
-/// 定位按钮：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
+/// 回到当前位置：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
 struct NavigationLocateButton: View {
     let mode: NavigationCameraMachine.Mode
     let action: () -> Void
@@ -165,123 +131,219 @@ struct NavigationLocateButton: View {
         Button(action: action) {
             Image(systemName: mode.locateSymbol)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(uiColor: Theme.accent))
                 .contentTransition(.symbolEffect(.replace))
                 .navigationRoundButton()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(mode.locateLabel)
-        .accessibilityValue(mode == .following ? "跟随中" : mode == .overview ? "总览中" : "已拖开地图")
+        .accessibilityLabel("回到当前位置")
+        .accessibilityValue(mode.locateValue)
     }
 }
 
-/// 导航底部面板：到达时刻 / 分钟 / 公里三列；点抓手或上拉展开，下滑或再点收起。
-struct NavigationControls: View {
+/// 地图模式：一键在显示 / 隐藏之间切换，图标按当前档画（一张地图 / 一只计时表）。
+struct NavigationMapModeButton: View {
+    let mode: NavigationPanelMode
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: mode.symbolName)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color(uiColor: Theme.accent))
+                .contentTransition(.symbolEffect(.replace))
+                .navigationRoundButton()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("地图显示方式")
+        .accessibilityValue(mode.title)
+        .accessibilityHint("轻点切换")
+    }
+}
+
+/// 导航底部面板：和首页同一个 sheet（收起 140、展开 250、系统把手）。
+/// 三列读数常在；「换一条」和「结束」只在展开时出现。
+struct NavigationPanelContent: View {
     let navigation: NavigationController
     /// 长按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
     let finish: () -> Void
-    /// 显示地图 / 隐藏地图：外层用它决定是否盖住地图、隐藏转向卡。
-    @Binding var mapMode: NavigationPanelMode
-    /// 屏幕底部安全区：面板与 Home 指示条之间留 4。
-    var bottomInset: CGFloat = 0
+    /// 收起 / 展开由 sheet 的档位决定，这里只决定多显示什么。
+    let isExpanded: Bool
+    /// 读数区自然高：量出来交给外层算档位（设计 §3.1 两档取较大者）。
+    var onReadingsHeight: (CGFloat) -> Void = { _ in }
+    /// 按钮区自然高：「换一条」+「结束」，展开时才有。
+    var onActionsHeight: (CGFloat) -> Void = { _ in }
+    /// 封顶之后读数区能滚的高度；nil 表示不用滚。
+    var readingsHeightLimit: CGFloat?
 
-    static let gapAboveSafeArea: CGFloat = 4
+    /// 底部内边距：sheet 已经让出 Home 指示条，这里再加 12。
+    static let bottomInset: CGFloat = NavigationPanelLayout.bottomPadding
+    static let topInset: CGFloat = NavigationPanelLayout.topPadding
+    static let itemSpacing: CGFloat = NavigationPanelLayout.itemSpacing
 
-    @State private var panel: NavigationPanelState = .collapsed
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// 读数区滚到底了没有：到底就不再提示「下面还有」。
+    @State private var readingsAtBottom = false
 
-    private var motion: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.86)
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 28, style: .continuous)
-    }
+    /// 辅助档起三列改三行：一列数字在超大字号下会挤成两个字一行。
+    private var usesRows: Bool { typeSize.isAccessibilitySize }
 
     private var showsRefresh: Bool {
-        NavigationPanelPolicy.showsRefresh(
-            isExpanded: panel.isExpanded, isTimedTrip: navigation.isTimedTrip, state: navigation.state
-        )
+        NavigationPanelPolicy.showsRefresh(isExpanded: isExpanded, state: navigation.state)
     }
 
     var body: some View {
-        panelView
-            .padding(.horizontal, 16)
-            .padding(.bottom, bottomInset + Self.gapAboveSafeArea)
-            .animation(motion, value: panel)
-    }
+        VStack(spacing: Self.itemSpacing) {
+            readings
 
-    private var panelView: some View {
-        VStack(spacing: 12) {
-            handle
-
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                stats(now: context.date)
+            if isExpanded {
+                actions
             }
 
-            if panel.isExpanded {
-                Picker("地图显示方式", selection: $mapMode) {
-                    ForEach(NavigationPanelMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                refreshRow
-
-                // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖，
-                // 这里只保留系统分段控件与选中态。
-                HoldToEndButton(action: finish)
-            }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity)
-        .background(Color.panelBackground, in: shape)
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.14), radius: 17, y: -10)
+        .padding(.top, Self.topInset)
+        .padding(.bottom, Self.bottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    /// 36×5 的抓手，整条 22 高的区域可点可拖。
-    private var handle: some View {
-        Capsule()
-            .fill(Color(.tertiaryLabel).opacity(0.45))
-            .frame(width: 36, height: 5)
-            .padding(.top, 4)
-            .frame(height: 22, alignment: .top)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(motion) { panel.toggle() }
+    /// 读数区：能滚就只滚这一块，「换一条」和「结束」钉在下面不动。
+    @ViewBuilder
+    private var readings: some View {
+        let block = TimelineView(.periodic(from: .now, by: 1)) { context in
+            statsBlock(now: context.date)
+                // 版面被压短时仍按自然高报尺寸，档位才不会被自己的约束越压越矮。
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(
+                    for: CGFloat.self,
+                    of: { $0.size.height },
+                    action: { onReadingsHeight($0) }
+                )
+        }
+
+        if let limit = readingsHeightLimit {
+            ScrollView(.vertical) {
+                block
             }
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .onEnded { value in
-                        withAnimation(motion) {
-                            panel = NavigationPanelState.afterDrag(
-                                from: panel,
-                                translation: Double(value.translation.height),
-                                predictedEnd: Double(value.predictedEndTranslation.height)
-                            )
-                        }
+            .frame(maxHeight: limit)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.visible)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height
+                    >= geometry.contentSize.height - 2
+            } action: { _, atBottom in readingsAtBottom = atBottom }
+            // 能滚的时候给一点暗示，别让人以为下面没了；滚到底就把提示收掉。
+            .overlay(alignment: .bottom) {
+                if !readingsAtBottom {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [Color.panelBackground.opacity(0), Color.panelBackground],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 18)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(height: 12)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.panelBackground)
                     }
-            )
-            .accessibilityElement()
-            .accessibilityLabel(panel.isExpanded ? "收起面板" : "展开面板")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                withAnimation(motion) { panel.toggle() }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
+        } else {
+            block
+        }
     }
 
-    private func stats(now: Date) -> some View {
-        let remainingSeconds = navigation.route.map {
+    private var actions: some View {
+        VStack(spacing: Self.itemSpacing) {
+            refreshRow
+
+            // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖。
+            HoldToEndButton(action: finish)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(
+            for: CGFloat.self,
+            of: { $0.size.height },
+            action: { onActionsHeight($0) }
+        )
+    }
+
+    @ViewBuilder
+    private func statsBlock(now: Date) -> some View {
+        if usesRows {
+            statsRows(now: now)
+        } else {
+            stats(now: now)
+        }
+    }
+
+    /// 辅助档起的读数：三行，左标签右值。值右对齐、不换行、不缩字，标签最多折两行。
+    private func statsRows(now: Date) -> some View {
+        let remainingSeconds = remainingSeconds()
+        return VStack(spacing: 0) {
+            row(
+                title: "到达时刻",
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds),
+                accessibility: "到达时刻 \(NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds))"
+            )
+            row(
+                title: "分钟",
+                value: "\(NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds))",
+                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
+            )
+            row(
+                title: "公里",
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
+            )
+        }
+    }
+
+    /// 一行读数：标签在左、值在右，行高不少于 44；整行一个读屏元素，按视觉顺序念一句。
+    private func row(title: String, value: String, accessibility: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.title3.bold())
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibility)
+    }
+
+    /// 读数里的剩余距离：和分钟同一口径，只算路线内那一段。
+    private var remainingMeters: Double {
+        NavigationPanelMetrics.remainingDistance(
+            routeDistance: navigation.route?.distanceMeters ?? 0,
+            distanceRemaining: navigation.distanceRemaining
+        )
+    }
+
+    /// 剩余秒数：按剩余距离占全程的比例换算；没有路线时为 0。
+    private func remainingSeconds() -> TimeInterval {
+        navigation.route.map {
             NavigationPanelMetrics.remainingSeconds(
                 routeDuration: $0.durationSeconds,
                 distanceRemaining: navigation.distanceRemaining,
                 routeDistance: $0.distanceMeters
             )
         } ?? 0
+    }
+
+    private func stats(now: Date) -> some View {
+        let remainingSeconds = remainingSeconds()
 
         return HStack(spacing: 0) {
             stat(
@@ -295,9 +357,9 @@ struct NavigationControls: View {
                 accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
             )
             stat(
-                value: NavigationPanelMetrics.kilometersText(meters: navigation.distanceRemaining),
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
                 title: "公里",
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: navigation.distanceRemaining)
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
             )
         }
     }
@@ -357,13 +419,23 @@ struct NavigationControls: View {
     }
 }
 
-/// 面板分段：显示地图 / 隐藏地图。
+/// 地图模式：显示地图 / 隐藏地图。图标跟着当前档换（一张地图 / 一只计时表）。
 enum NavigationPanelMode: String, CaseIterable, Identifiable {
     case showsMap = "显示地图"
     case hidesMap = "隐藏地图"
 
     var id: Self { self }
     var title: String { rawValue }
+
+    /// 按钮图标画「现在是哪一档」：显示地图一张地图，隐藏地图一只计时表。
+    var symbolName: String {
+        self == .showsMap ? "map" : "timer"
+    }
+
+    /// 点一下切到另一档。
+    var toggled: NavigationPanelMode {
+        self == .showsMap ? .hidesMap : .showsMap
+    }
 }
 
 /// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填黑 28%。

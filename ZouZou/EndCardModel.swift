@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import Photos
 import UIKit
 
 // MARK: - 卡片变体
@@ -91,76 +90,17 @@ enum EndCardHolidayDetector {
     }
 }
 
-// MARK: - 再来一次需要保留的出发数据
-
-/// 未成功卡显示期间保留的出发数据：同样的运动方式、时长、配速、终点和出发点。
-struct EndCardRetry: Equatable, Sendable {
-    let mode: PlannerMode
-    let activity: Activity
-    let minutes: Int
-    let paceValue: Double
-    /// 去某地时的终点；绕圈 / 定时往返为 nil。
-    let place: Place?
-    let origin: Coordinate
-
-    var departure: LastDeparture {
-        LastDeparture(mode: mode, activity: activity, minutes: minutes, paceValue: paceValue, place: place)
-    }
-}
-
-/// 「再来一次」从哪里出发：离原出发点 500 米内（含）从现在的位置，超过或拿不到现在的位置就从原出发点。
-struct EndCardRetryStart: Equatable, Sendable {
-    enum Source: Equatable, Sendable {
-        case current
-        case original
-    }
-
-    /// 用现在的位置的最大距离（米），恰好 500 米算在内。
-    static let currentRadius: Double = 500
-
-    let origin: Coordinate
-    let source: Source
-    /// 现在的位置没拿到（或坐标无效）而退回原出发点；离得远不算退回。静默处理，不提示。
-    let fellBack: Bool
-
-    static func resolve(original: Coordinate, current: Coordinate?) -> EndCardRetryStart {
-        guard let current, isValid(current) else {
-            return EndCardRetryStart(origin: original, source: .original, fellBack: true)
-        }
-        return source(forDistance: original.distance(to: current)) == .current
-            ? EndCardRetryStart(origin: current, source: .current, fellBack: false)
-            : EndCardRetryStart(origin: original, source: .original, fellBack: false)
-    }
-
-    /// 只看距离（米）：不超过 500 用现在的位置，其余用原出发点。
-    static func source(forDistance meters: Double) -> Source {
-        meters <= currentRadius ? .current : .original
-    }
-
-    private static func isValid(_ coordinate: Coordinate) -> Bool {
-        coordinate.latitude.isFinite && coordinate.longitude.isFinite
-            && (-90...90).contains(coordinate.latitude) && (-180...180).contains(coordinate.longitude)
-    }
-}
-
-/// 一次结束卡片：小结、抽到的文案，以及只在未成功卡存在的出发数据。
+/// 一次结束卡片：小结和抽到的文案。
 struct EndCardSession: Equatable {
     let summary: WorkoutSummary
     let line: EndCardLine
     let variant: EndCardVariant
-    /// 成功卡永远为 nil；未成功卡在完成 / 关闭后清空。
-    private(set) var retry: EndCardRetry?
 
-    init(summary: WorkoutSummary, line: EndCardLine, retry: EndCardRetry?) {
+    init(summary: WorkoutSummary, line: EndCardLine) {
         self.summary = summary
         self.line = line
-        let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
-        self.variant = variant
-        self.retry = variant == .unsuccessful ? retry : nil
+        self.variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
     }
-
-    /// 点「完成」或卡片被关闭：清掉保留的出发数据。
-    mutating func finish() { retry = nil }
 
     /// 卡片上的日期行：出发那天加时段，不按结束时间。
     func dateLine(calendar: Calendar = .current) -> String {
@@ -170,130 +110,6 @@ struct EndCardSession: Equatable {
     /// 旁白读的日期行：「12月7日傍晚出发」。
     func dateSpoken(calendar: Calendar = .current) -> String {
         EndCardFormatting.dateSpoken(departure: summary.startedAt, calendar: calendar)
-    }
-}
-
-// MARK: - 存图状态机
-
-enum EndCardAuthorization: Equatable, Sendable {
-    case notDetermined
-    /// 已允许写入相册（含「仅添加」和完全访问）。
-    case addOnly
-    case denied
-}
-
-/// 相册的接缝：测试用假的，正式用 PHPhotoLibrary。
-protocol EndCardPhotoLibrary: AnyObject {
-    @MainActor var authorization: EndCardAuthorization { get }
-    @MainActor func requestAddOnly() async -> EndCardAuthorization
-    @MainActor func save(_ image: UIImage) async throws
-}
-
-enum EndCardSaveState: Equatable, Sendable {
-    case idle
-    case saving
-    case saved
-    case failed
-    case denied
-}
-
-/// 存图：第一次点才请求「仅添加」权限；被拒后只显示一行说明，不再请求也不弹窗。
-@MainActor
-@Observable
-final class EndCardSaveController {
-    /// 提示条停留的秒数。
-    static let toastDuration: TimeInterval = 2
-
-    private(set) var state: EndCardSaveState = .idle
-    /// 每出现一次提示加一；视图用它重置 2 秒计时，也用它触发触感。
-    private(set) var toastID = 0
-    /// 成功存入的次数：触感只在成功时给。
-    private(set) var savedCount = 0
-    @ObservationIgnored private var toastShownAt: Date?
-    @ObservationIgnored private let library: any EndCardPhotoLibrary
-    @ObservationIgnored private let now: () -> Date
-
-    init(library: any EndCardPhotoLibrary, now: @escaping () -> Date = Date.init) {
-        self.library = library
-        self.now = now
-    }
-
-    var showsDeniedRow: Bool { state == .denied }
-
-    func save(_ image: UIImage) async {
-        guard state != .saving else { return }
-        var authorization = library.authorization
-        if authorization == .notDetermined {
-            state = .saving
-            authorization = await library.requestAddOnly()
-        }
-        guard authorization == .addOnly else {
-            state = .denied
-            return
-        }
-        state = .saving
-        do {
-            try await library.save(image)
-            savedCount += 1
-            show(.saved)
-        } catch {
-            show(.failed)
-        }
-    }
-
-    /// 图渲染不出来：按没存上处理。
-    func renderFailed() { show(.failed) }
-
-    /// 回到前台时重新读权限：在设置里打开后，说明行消失。
-    func refreshAuthorization() {
-        if state == .denied, library.authorization == .addOnly { state = .idle }
-    }
-
-    /// 提示条文字：成功或失败后 2 秒内有，之后为 nil；被拒时不弹提示条，只有说明行。
-    func toastText(at date: Date) -> String? {
-        guard let shownAt = toastShownAt, date.timeIntervalSince(shownAt) < Self.toastDuration else { return nil }
-        switch state {
-        case .saved: return EndCardCopy.savedToast
-        case .failed: return EndCardCopy.failedToast
-        default: return nil
-        }
-    }
-
-    private func show(_ result: EndCardSaveState) {
-        state = result
-        toastShownAt = now()
-        toastID += 1
-    }
-}
-
-/// 正式的相册：只请求添加权限，不读取照片。
-@MainActor
-final class SystemPhotoLibrary: EndCardPhotoLibrary {
-    var authorization: EndCardAuthorization {
-        Self.map(PHPhotoLibrary.authorizationStatus(for: .addOnly))
-    }
-
-    func requestAddOnly() async -> EndCardAuthorization {
-        Self.map(await PHPhotoLibrary.requestAuthorization(for: .addOnly))
-    }
-
-    func save(_ image: UIImage) async throws {
-        try await Self.write(image)
-    }
-
-    /// 不能写在 @MainActor 里：相册在自己的队列上调这个闭包，闭包带主线程隔离会直接崩溃。
-    nonisolated private static func write(_ image: UIImage) async throws {
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest.creationRequestForAsset(from: image)
-        }
-    }
-
-    private static func map(_ status: PHAuthorizationStatus) -> EndCardAuthorization {
-        switch status {
-        case .authorized, .limited: .addOnly
-        case .notDetermined: .notDetermined
-        default: .denied
-        }
     }
 }
 

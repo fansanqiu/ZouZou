@@ -61,22 +61,31 @@ struct PlannerMapViewport: Equatable {
 enum RecenterOverlayLayout {
     /// 44 见方，与 #65 的按钮一致。
     static let buttonSize: CGFloat = 44
-    /// 与面板顶边的间隙。
-    static let gap: CGFloat = 12
-    /// 与面板内容列（横排 16 加的 44 头像）右对齐；宽屏下就是地图右缘。
-    static let trailing: CGFloat = 16
+    /// 与面板顶边的间隙。12-08 三球：和右边距取同一个数，两个数相等才算过。
+    static let gap: CGFloat = 20
+    /// 距屏幕右缘：面板内容列原来是 16，12-08 三球加 4 点，和 `gap` 相等；宽屏下就是地图右缘。
+    static let trailing: CGFloat = 20
     /// 指南针的最小占位；MapKit 给的实际尺寸更窄，按 44 算不会压到它。
     static let compassSize: CGFloat = 44
 
     static var compassBottom: CGFloat { PlannerMapViewport.locationTop + compassSize }
 
-    /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 12；宽屏没有浮起的面板，改排在指南针下方。
-    /// 紧凑布局放不下（会压到指南针或顶出屏幕）时返回 nil，调用方隐藏按钮。
-    static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat? {
+    /// 按钮上边缘距地图顶的偏移。紧凑布局贴在面板顶边上方 `gap`；宽屏没有浮起的面板，改排在指南针下方。
+    ///
+    /// 12-09 三球：拖动时按钮一抖一抖。根子是这里原来有一道「压到指南针就钉住」的钳位：
+    /// 面板拖过那条线的瞬间按钮从跟手变成不动，跨过去又追上，位移断了就是抖。
+    /// 现在不再钉按钮，按钮一直跟面板；只留安全区顶这一道，让它不出屏。
+    /// 撞到指南针时由指南针让位（见 `compassYields`），不回头压按钮。
+    static func topInset(panelTop: CGFloat?, safeTop: CGFloat, wideLayout: Bool) -> CGFloat {
         if wideLayout { return compassBottom + PlannerMapViewport.controlGap }
-        guard let panelTop else { return nil }
-        let top = panelTop - gap - buttonSize
-        return top >= safeTop + compassBottom + gap ? top : nil
+        let floor = safeTop
+        guard let panelTop else { return safeTop + compassBottom + gap }
+        return max(panelTop - gap - buttonSize, floor)
+    }
+
+    /// 指南针让位：按钮顶到指南针这一格时，指南针不画，按钮照旧跟着面板走。
+    static func compassYields(recenterTop: CGFloat, safeTop: CGFloat) -> Bool {
+        recenterTop < safeTop + compassBottom + PlannerMapViewport.controlGap
     }
 }
 
@@ -390,6 +399,11 @@ struct PlannerMapPreviewFitKey: Equatable {
     let geometry: Geometry
 }
 
+/// 起终点标记画谁。导航中位置点由系统画在脚下，再画自己的起点蓝点，走动时就并排两个蓝点。
+enum RouteEndpointVisibility {
+    static func showsOrigin(followsUser: Bool) -> Bool { !followsUser }
+}
+
 struct RouteMapView: UIViewRepresentable {
     let routes: [RouteCandidate]
     let selectedRouteID: UUID?
@@ -417,6 +431,8 @@ struct RouteMapView: UIViewRepresentable {
     /// Each change returns the picker to the default scale about the pin.
     let scaleResetRequest: Int
     let plannerTransitionDetentFraction: CGFloat?
+    /// 「回到原位」浮层上边缘在地图坐标里的位置；按钮不显示时为 nil。
+    let plannerRecenterTop: CGFloat?
     let navigationObscuredTop: CGFloat
     let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool
@@ -442,10 +458,12 @@ struct RouteMapView: UIViewRepresentable {
         map.isPitchEnabled = false
         map.showsCompass = true
         map.showsScale = true
-        map.tintColor = Theme.origin
+        // 当前位置蓝点保持系统蓝（区别于转青蓝的起点）；不复用 Theme.origin。
+        map.tintColor = .systemBlue
         let coordinator = context.coordinator
         coordinator.install(on: map)
         map.delegate = coordinator
+        RouteMapView.current = map
         return map
     }
 
@@ -458,7 +476,11 @@ struct RouteMapView: UIViewRepresentable {
         map.onLayoutChange = nil
         map.showsUserLocation = false
         coordinator.invalidate()
+        if RouteMapView.current === map { RouteMapView.current = nil }
     }
+
+    /// 正在展示的主地图（弱引用）：过场要复制它的相机做波浪开场。
+    static weak var current: LayoutMap?
 
     final class LayoutMap: MKMapView {
         var onLayoutChange: (() -> Void)?
@@ -521,6 +543,8 @@ struct RouteMapView: UIViewRepresentable {
         private var tweenToken = 0
         private var tweenCompletion: (() -> Void)?
         private var following = false
+        /// 跟随缩放区间设在了哪个地图上；地图重建或换实例时要重设。
+        private weak var zoomRangeMap: LayoutMap?
         private var pinLifted = false
         private var gestureMove = false
         private var moving = false
@@ -532,6 +556,8 @@ struct RouteMapView: UIViewRepresentable {
         private var fitPoints: [Coordinate] = []
         private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
+        /// 导航进出会改「画不画起点」：位置点由系统画，自己的起点蓝点要让开。
+        private var lastFollowsUser: Bool?
         private var layoutTask: Task<Void, Never>?
         private var idleTask: Task<Void, Never>?
         private var needsInitialCamera = true
@@ -648,6 +674,7 @@ struct RouteMapView: UIViewRepresentable {
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
             if !next.followsUser, previous?.followsUser == true {
                 following = false
+                clearFollowZoomRange(on: map)
                 setTracking(.none, animated: false, on: map)
             }
             let cameraChanged = next.followsUser
@@ -657,9 +684,10 @@ struct RouteMapView: UIViewRepresentable {
                 case .following:
                     following = true
                     setTracking(.followWithHeading, animated: !next.reduceMotion, on: map)
-                    applyNavigationZoom(on: map)
+                    applyFollowZoomRange(on: map)
                 case .overview, .manual:
                     following = false
+                    clearFollowZoomRange(on: map)
                     setTracking(.none, animated: false, on: map)
                 }
             }
@@ -683,7 +711,7 @@ struct RouteMapView: UIViewRepresentable {
                 guard !Task.isCancelled, let self, let map, let input = self.input, !map.bounds.isEmpty else { return }
                 if input.followsUser {
                     _ = self.updateNavigationInsets(input, on: map)
-                    if self.following { self.applyNavigationZoom(on: map) }
+                    if self.following { self.applyFollowZoomRange(on: map) }
                     else if input.navigationCamera == .overview { self.fitNavigationOverview(input, on: map) }
                 } else {
                     self.updatePlannerViewport(input, on: map)
@@ -780,7 +808,11 @@ struct RouteMapView: UIViewRepresentable {
                 ? safeBounds.minX + PlannerMapViewport.locationTrailing + (PlannerMapViewport.locationSize - width) / 2
                 : safeBounds.maxX - PlannerMapViewport.locationTrailing - (PlannerMapViewport.locationSize + width) / 2
             compass.frame = CGRect(x: x, y: y, width: width, height: height)
-            compass.isHidden = compass.frame.maxY > visible.maxY
+            // 右上角那颗「回到原位」顶到这一格时，指南针让开，不把按钮钉住（12-09 三球）。
+            let yields = input.plannerRecenterTop.map {
+                RecenterOverlayLayout.compassYields(recenterTop: $0, safeTop: safeBounds.minY)
+            } ?? false
+            compass.isHidden = yields || compass.frame.maxY > visible.maxY
         }
 
         private func plannerOcclusion(_ input: RouteMapView, viewport: PlannerMapViewport) -> CGFloat {
@@ -1574,35 +1606,40 @@ struct RouteMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
             guard let map = mapView as? LayoutMap else { return }
             if following, map.userTrackingMode != .none {
-                applyNavigationZoom(on: map)
+                // 跟随中不写镜头，只保证区间还在：距离交给 MapKit 自己在区间里调整。
+                // 以前这里每秒 setCamera 一次，会和跟随镜头自己的距离来回抢，人站着不动屏幕也一秒缩一下。
+                applyFollowZoomRange(on: map)
             } else {
                 schedulePlannerCommand(on: map)
                 reportRecenterNeed(on: map)
             }
         }
 
-        private func applyNavigationZoom(on map: LayoutMap) {
-            guard let location = map.userLocation.location,
-                  CLLocationCoordinate2DIsValid(location.coordinate), !map.bounds.isEmpty else { return }
-            let point = MapKitCoordinates.toMap(Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
-            // Preserve Apple's native tracking/heading; changing the visible rect would turn it off.
-            let camera = map.camera
-            let metersPerPoint = MKMetersPerMapPointAtLatitude(point.latitude)
-            let width = map.visibleMapRect.width * metersPerPoint
-            guard width.isFinite, width > 0, width > 650 || width < 200 else { return }
-            camera.centerCoordinateDistance *= 400 / width
-            transitioningTrackingMode = true
-            map.setCamera(camera, animated: false)
-            if map.userTrackingMode == .none { map.setUserTrackingMode(.followWithHeading, animated: false) }
-            transitioningTrackingMode = false
+        /// 跟随时的缩放区间交给 MapKit 自己夹紧：可见宽度约 285–475 米（相机距离 1200–2000 米），
+        /// 中间那档就是原来想要的「眼前约 400 米」。只设一次，之后不再碰镜头。
+        private func applyFollowZoomRange(on map: LayoutMap) {
+            guard zoomRangeMap !== map else { return }
+            map.cameraZoomRange = MKMapView.CameraZoomRange(
+                minCenterCoordinateDistance: NavigationFollowZoom.minDistance,
+                maxCenterCoordinateDistance: NavigationFollowZoom.maxDistance)
+            zoomRangeMap = map
+        }
+
+        /// 离开跟随（总览、手动、结束导航）时放开区间，否则总览拉不远。
+        private func clearFollowZoomRange(on map: LayoutMap) {
+            guard zoomRangeMap === map else { zoomRangeMap = nil; return }
+            map.cameraZoomRange = nil
+            zoomRangeMap = nil
         }
 
         private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
             let geometry = PlannerMapPreviewFitKey.Geometry(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
             let changed = geometry != lastGeometry
-            guard changed || lastSelection != input.selectedRouteID else { return false }
+            let followChanged = lastFollowsUser != input.followsUser
+            guard changed || followChanged || lastSelection != input.selectedRouteID else { return false }
             lastGeometry = geometry
             lastSelection = input.selectedRouteID
+            lastFollowsUser = input.followsUser
             map.removeOverlays(lines)
             lines = (input.routes.filter { $0.id != input.selectedRouteID } + input.routes.filter { $0.id == input.selectedRouteID }).compactMap { route in
                 let points = route.coordinates.map(MapKitCoordinates.toMap)
@@ -1613,10 +1650,11 @@ struct RouteMapView: UIViewRepresentable {
                 return line
             }
             map.addOverlays(lines, level: .aboveRoads)
-            if changed {
+            if changed || followChanged {
                 map.removeAnnotations(endpoints)
                 endpoints = [(input.origin, true), (input.destination, false)].compactMap { coordinate, isOrigin in
                     guard let coordinate else { return nil }
+                    if isOrigin, !RouteEndpointVisibility.showsOrigin(followsUser: input.followsUser) { return nil }
                     let annotation = Endpoint()
                     annotation.coordinate = MapKitCoordinates.toMap(coordinate)
                     annotation.title = isOrigin ? "起点" : "终点"
@@ -1712,11 +1750,17 @@ struct RouteMapView: UIViewRepresentable {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
                 ?? MKAnnotationView(annotation: endpoint, reuseIdentifier: identifier)
             view.annotation = endpoint
-            view.frame.size = CGSize(width: 18, height: 18)
-            view.layer.cornerRadius = 9
-            view.layer.borderWidth = 3
+            let dot = EndpointDotStyle.self
+            view.frame.size = CGSize(width: dot.diameter, height: dot.diameter)
+            view.layer.cornerRadius = dot.cornerRadius(for: dot.diameter)
+            view.layer.borderWidth = endpoint.isOrigin ? dot.originBorder : dot.destinationBorder
             view.layer.borderColor = UIColor.white.cgColor
             view.backgroundColor = endpoint.isOrigin ? Theme.origin : Theme.accent
+            let hasShadow = endpoint.isOrigin ? dot.originHasShadow : dot.destinationHasShadow
+            view.layer.shadowColor = hasShadow ? UIColor.black.cgColor : nil
+            view.layer.shadowOpacity = hasShadow ? Float(dot.shadowOpacity) : 0
+            view.layer.shadowRadius = dot.shadowRadius
+            view.layer.shadowOffset = CGSize(width: 0, height: dot.shadowOffsetY)
             view.isAccessibilityElement = true
             view.accessibilityLabel = endpoint.title
             return view
@@ -1776,9 +1820,6 @@ final class PickerDoubleTapDragRecognizer: UIGestureRecognizer {
     private var firstUpTime: TimeInterval = 0
     private var secondDownLocation = CGPoint.zero
     private weak var tracked: UITouch?
-
-    /// True while the second touch is down: the pan must not move the map in this window.
-    var isArmed: Bool { phase == .secondDown || phase == .dragging }
 
     private func fail() {
         let wasDragging = phase == .dragging

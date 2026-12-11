@@ -353,24 +353,50 @@ struct RecenterStepTests {
     }
 }
 
-/// 「回到原位」浮层：贴面板顶边上方 12，不参与面板布局；占不到位置就隐藏。
+/// 「回到原位」浮层：贴面板顶边上方 20，右边距也 20，两个数相等；按钮常在，占不到位置就钉在指南针下方。
 struct RecenterOverlayLayoutTests {
     private let safeTop: CGFloat = 60
 
-    @Test func compactSitsTwelveAboveThePanelTop() {
+    @Test func theTwoGapsAreTheSameNumber() {
+        // 12-08 三球：距右 20、距下方面板 20，两个数要相等。
+        #expect(RecenterOverlayLayout.trailing == RecenterOverlayLayout.gap)
+        #expect(RecenterOverlayLayout.trailing == 20)
+    }
+
+    @Test func compactSitsTwentyAboveThePanelTop() {
         let top = RecenterOverlayLayout.topInset(panelTop: 700, safeTop: safeTop, wideLayout: false)
-        #expect(top == 644)
-        #expect(top.map { $0 + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap } == 700)
+        #expect(top == 636)
+        #expect(top + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.gap == 700)
     }
 
-    @Test func compactHidesTheButtonWhenItWouldReachTheCompass() {
-        // 指南针占安全区顶 + 12 起的 44 点，按钮再压上去就隐藏。
-        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 128)
-        #expect(RecenterOverlayLayout.topInset(panelTop: 183, safeTop: safeTop, wideLayout: false) == nil)
+    @Test func compactFollowsThePanelAllTheWayUp() {
+        // 12-09 三球：不再有「压到指南针就钉住」那道钳位，按钮一直跟着面板走，只在安全区顶停住。
+        #expect(RecenterOverlayLayout.topInset(panelTop: 220, safeTop: safeTop, wideLayout: false) == 156)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 200, safeTop: safeTop, wideLayout: false) == 136)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 184, safeTop: safeTop, wideLayout: false) == 120)
+        #expect(RecenterOverlayLayout.topInset(panelTop: 100, safeTop: safeTop, wideLayout: false) == 60)
     }
 
-    @Test func compactWithoutAPanelIsHidden() {
-        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == nil)
+    @Test func movesStrictlyWithThePanelWhileAboveTheSafeTop() {
+        // 逐点拖：每多往上 1 点，按钮就跟着多往上 1 点，没有断点。
+        var previous = RecenterOverlayLayout.topInset(panelTop: 400, safeTop: safeTop, wideLayout: false)
+        for top in stride(from: 399.0, through: 130.0, by: -1.0) {
+            let next = RecenterOverlayLayout.topInset(panelTop: top, safeTop: safeTop, wideLayout: false)
+            #expect(previous - next == 1)
+            previous = next
+        }
+    }
+
+    @Test func compassYieldsInsteadOfPinningTheButton() {
+        // 按钮顶到指南针那一格（安全区顶 + 56 + 8）以内，指南针让开；够远就留着。
+        #expect(!RecenterOverlayLayout.compassYields(recenterTop: 136, safeTop: safeTop))
+        #expect(!RecenterOverlayLayout.compassYields(recenterTop: 124, safeTop: safeTop))
+        #expect(RecenterOverlayLayout.compassYields(recenterTop: 123, safeTop: safeTop))
+        #expect(RecenterOverlayLayout.compassYields(recenterTop: 60, safeTop: safeTop))
+    }
+
+    @Test func compactWithoutAPanelPinsBelowTheCompass() {
+        #expect(RecenterOverlayLayout.topInset(panelTop: nil, safeTop: safeTop, wideLayout: false) == 136)
     }
 
     @Test func wideHasNoFloatingPanelSoItStacksUnderTheCompass() {
@@ -379,7 +405,7 @@ struct RecenterOverlayLayoutTests {
     }
 }
 
-/// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
+// 归位基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
 struct RecenterAnchorTests {
     private let compact = PlannerMapViewport(
         bounds: CGRect(x: 0, y: 0, width: 400, height: 800),
@@ -406,7 +432,7 @@ struct RecenterAnchorTests {
     }
 }
 
-/// 首页头像配色与选点面板在最大字号下的排布（纯逻辑）。
+/// 首页设置图标配色与选点面板在最大字号下的排布（纯逻辑）。
 struct HomePanelStyleTests {
     private func resolved(_ color: UIColor, dark: Bool) -> UIColor {
         color.resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
@@ -427,31 +453,13 @@ struct HomePanelStyleTests {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    @Test func avatarGlyphIsWhiteInLightMode() {
-        let glyph = resolved(Theme.avatarGlyphUIColor, dark: false)
-        #expect(glyph == resolved(.white, dark: false))
-    }
-
-    @Test func avatarGlyphIsSystemBackgroundInDarkMode() {
-        let glyph = resolved(Theme.avatarGlyphUIColor, dark: true)
-        #expect(glyph == resolved(.systemBackground, dark: true))
-    }
-
-    @Test func avatarGlyphIsReadableInBothModes() {
-        for dark in [false, true] {
-            let fill = resolved(Theme.accent, dark: dark)
-            let glyph = resolved(Theme.avatarGlyphUIColor, dark: dark)
-            #expect(contrast(fill, glyph) >= 4.5)
-        }
-    }
-
     @Test func headerStaysPinnedAtRegularSizes() {
         #expect(PickerLayout.pinsHeader(for: .large))
         #expect(PickerLayout.pinsHeader(for: .xxxLarge))
         #expect(PickerLayout.pinsHeader(for: .accessibility1) == false)
     }
 
-    /// 搜索态：输入框有焦点或关键词非空。搜索态下头像换成关闭，下拉即退出搜索。
+    /// 搜索态：输入框有焦点或关键词非空。搜索态下设置图标换成关闭，下拉即退出搜索。
     @Test func searchStateFollowsFocusOrNonEmptyQuery() {
         #expect(PickerLayout.isInSearch(isFocused: true, query: ""))
         #expect(PickerLayout.isInSearch(isFocused: false, query: "公园"))

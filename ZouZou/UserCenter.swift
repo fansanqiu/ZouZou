@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 用户中心的四行：顺序固定，测试里锁死。
+/// 设置页的四行：顺序固定，测试里锁死。
 enum UserCenterRow: CaseIterable, Identifiable {
     case history
     case terms
@@ -20,6 +20,21 @@ enum UserCenterRow: CaseIterable, Identifiable {
         }
     }
 
+    /// 行内图标圆里的符号（v2 §2.3）。
+    var symbol: String {
+        switch self {
+        case .history: "clock.arrow.circlepath"
+        case .terms: "doc.text"
+        case .privacy: "hand.raised"
+        case .about: "info.circle"
+        }
+    }
+
+    /// 行右侧的值：只有「关于」显示版本号（读 `AppAbout`），其余三行没有（v2 §2.3）。
+    func value(about: AppAbout) -> String? {
+        self == .about ? about.versionValue : nil
+    }
+
     // 1.3 评审遗留：这个属性没有调用方（打开哪一页由 UserCenterView 自己映射），确认后可删。
     /// 点这一行以 sheet 打开的页面。
     var page: SecondaryPage {
@@ -32,7 +47,7 @@ enum UserCenterRow: CaseIterable, Identifiable {
     }
 }
 
-/// 二、三级页：一律下拉关闭，右上角只有一个关闭按钮，没有返回。
+/// 二、三级页：一律下拉关闭，左上角只有一个关闭按钮，没有返回。
 enum SecondaryPage {
     case userCenter
     case terms
@@ -53,7 +68,7 @@ enum SecondaryPage {
     /// 关闭按钮的读屏标签：「关闭」加页名。
     var closeLabel: String {
         switch self {
-        case .userCenter: "关闭用户中心"
+        case .userCenter: "关闭设置"
         case .terms: "关闭用户条款"
         case .privacy: "关闭隐私政策"
         case .about: "关闭关于页"
@@ -82,7 +97,7 @@ enum LegalPage: String, Identifiable {
 
     var id: Self { self }
 
-    /// 行标题，与用户中心里的行一致。
+    /// 行标题，与设置页里的行一致。
     var title: String {
         switch self {
         case .terms: "用户条款"
@@ -145,6 +160,9 @@ struct AppAbout {
 
     /// 当前 App 的版本信息。
     static var current: AppAbout { AppAbout(infoDictionary: Bundle.main.infoDictionary) }
+
+    /// 「1.1（2）」：设置页「关于」行右侧的值。
+    var versionValue: String { "\(version)（\(build)）" }
 
     /// 「版本 1.1（2）」。
     var versionLine: String { "版本 \(version)（\(build)）" }

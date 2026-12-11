@@ -1,9 +1,15 @@
 import SwiftUI
 import WebKit
 
-/// 用户中心入口页：顶部头像与名字，下面固定四行——历史、用户条款、隐私政策、关于。
-/// 入口：首页面板 44pt 头像。不碰选点页和地图。
+/// 设置页：固定四行——历史、用户条款、隐私政策、关于。
+/// 入口：首页面板的设置图标。不碰选点页和地图。
 struct UserCenterSheet: View {
+    /// 设置页只有这一档，全机型同一个数（v2 §2.2）。530 是按最短的屏量的：
+    /// 375×667 上「关于」下沿 646.0，离屏幕底 21.0，四行全在一屏里、不用上拉；
+    /// 528 实测只剩 19.0，差一点没过「≥20」那条；500 会把「关于」切掉一截。
+    /// 不按屏高比例换算，免得成两套版面。
+    static let detentHeight: CGFloat = 530
+
     var body: some View {
         NavigationStack {
             UserCenterView()
@@ -13,7 +19,7 @@ struct UserCenterSheet: View {
 }
 
 extension View {
-    /// 二、三级页统一的关闭方式：下拉关闭，右上角只有一个系统关闭按钮，没有返回。
+    /// 二、三级页统一的关闭方式：下拉关闭，左上角只有一个系统关闭按钮，没有返回。
     /// 挂在 sheet 内 NavigationStack 的根页上。
     func secondaryPage(_ page: SecondaryPage) -> some View {
         modifier(SecondaryPageChrome(page: page))
@@ -28,7 +34,7 @@ private struct SecondaryPageChrome: ViewModifier {
         content
             .navigationBarBackButtonHidden(true)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button(role: .close) {
                         dismiss()
                     }
@@ -41,85 +47,75 @@ private struct SecondaryPageChrome: ViewModifier {
 struct UserCenterView: View {
     /// 四行都以 sheet 打开，同一时间只有一张。
     @State private var presentedRow: UserCenterRow?
-    @State private var showingProfile = false
-    @State private var store = ProfileStore()
+
+    private var about: AppAbout { .current }
 
     var body: some View {
         List {
-            Section {
-                profileEntry
-                    .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
-            }
             Section {
                 ForEach(UserCenterRow.allCases) { row in
                     Button {
                         presentedRow = row
                     } label: {
-                        rowLabel(row.title)
+                        rowLabel(row)
                     }
                     .foregroundStyle(.primary)
-                    // 不用 .ignore：保留系统按钮 trait，读作「标题，按钮」。
+                    // 读作「标题，按钮」；网页两行补一句「在 App 内打开网页」。
+                    .accessibilityLabel(row.title)
                     .accessibilityHint(row == .terms || row == .privacy ? "在 App 内打开网页" : "")
+                    // 分隔线从标题左沿开始（v2 §2.2）：系统默认起点已经对齐到标题，不再加偏移（实测加 42 会偏到标题右边约 38pt）。
                 }
             }
         }
-        // 卡片到列表比系统默认分组间距略大，让卡片独立出来。
+        // 行高最短 52，系统行内边距不覆盖（v2 §2.2）。
+        .environment(\.defaultMinListRowHeight, 52)
+        // 系统分组卡：左右 20、圆角与行内边距都取系统默认，不手写。
+        .listStyle(.insetGrouped)
+        // 露出 sheet 的玻璃。
+        .scrollContentBackground(.hidden)
+        // 卡到列表比系统默认间距略大，让头部和卡各自独立。
         .listSectionSpacing(20)
-        .navigationTitle("用户中心")
+        // 分组列表默认在顶部留 34；规格要导航栏下 8（v2 §2.2）。
+        .contentMargins(.top, 8, for: .scrollContent)
+        .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $showingProfile) {
-            ProfileEditView(store: store)
-        }
         .sheet(item: $presentedRow) { row in
-            switch row {
-            case .history: HistorySheet()
-            case .terms: LegalPageSheet(page: .terms)
-            case .privacy: LegalPageSheet(page: .privacy)
-            case .about: AboutSheet()
+            Group {
+                switch row {
+                case .history: HistorySheet()
+                case .terms: LegalPageSheet(page: .terms)
+                case .privacy: LegalPageSheet(page: .privacy)
+                case .about: AboutSheet()
+                }
             }
+            // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
+            // 条款和隐私的网页自带底色，会盖住玻璃，这是预期，和之前相同。
         }
     }
 
-    /// 名字和头像的唯一入口：整张卡可点，进编辑页。spec §4.1。
-    /// 不设账号：名字和头像只在这台手机上，没填时显示「还没填名字」，不出现「未设置」。
-    /// 辅助功能字号下也保持一行：箭头不能掉到下一行，名字和说明改为换行。
-    private var profileEntry: some View {
-        Button {
-            showingProfile = true
-        } label: {
-            HStack(spacing: 16) {
-                AvatarView(image: store.avatar, version: store.avatarFile, size: 72)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(store.name ?? "还没填名字")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(store.name == nil ? Color(.secondaryLabel) : Color(.label))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("不设账号，数据只在这台手机上")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+    /// 一行：30pt 图标圆 + 标题 + 右侧值 + 箭头。整行可点（v2 §2.2/§2.3）。
+    private func rowLabel(_ row: UserCenterRow) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.accentSoft)
+                .overlay {
+                    Image(systemName: row.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: Theme.accent))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text(row.title)
+                .font(.body)
+                .foregroundStyle(Color(.label))
+            Spacer(minLength: 8)
+            if let value = row.value(about: about) {
+                Text(value)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 6)
                     .accessibilityHidden(true)
             }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("名字和头像")
-        .accessibilityValue(store.name ?? "还没填名字")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("打开编辑")
-    }
-
-    private func rowLabel(_ title: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 8)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
@@ -129,40 +125,7 @@ struct UserCenterView: View {
     }
 }
 
-/// 头像：有图显示方形原图的圆形裁切（存的是方形，圆切只在显示层）；没图显示人形图标。
-/// 底是 tertiarySystemFill，人形用 secondaryLabel。图标本身作装饰，读屏不念。
-struct AvatarView: View {
-    var image: UIImage?
-    /// 头像文件名：换了头像它就变，用来触发 0.15 秒淡入。
-    var version: String?
-    var size: CGFloat = 72
-
-    var body: some View {
-        ZStack {
-            Group {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    // 半身人形在前，圆底在后：整圆的底色是 tertiarySystemFill。
-                    Image(systemName: "person.crop.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color(.secondaryLabel), Color(.tertiarySystemFill))
-                        .font(.system(size: size))
-                }
-            }
-            .id(version)
-            .transition(.opacity)
-        }
-        .animation(.easeOut(duration: 0.15), value: version)
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .accessibilityHidden(true)
-    }
-}
-
-/// 关于：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
+/// 关于：从设置页以 sheet 打开，关闭方式与其他二级页一致。
 struct AboutSheet: View {
     var body: some View {
         NavigationStack {

@@ -2,7 +2,7 @@ import MapKit
 import SwiftUI
 import UIKit
 
-/// 历史：从用户中心以 sheet 打开，关闭方式与其他二级页一致。
+/// 历史：从设置页以 sheet 打开，关闭方式与其他二级页一致。
 struct HistorySheet: View {
     var body: some View {
         NavigationStack {
@@ -27,24 +27,26 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            if let records {
-                let sections = HistoryList.sections(records, now: .now, calendar: Self.calendar)
-                if sections.isEmpty {
-                    ContentUnavailableView(
-                        "还没有历史",
-                        systemImage: "figure.walk",
-                        description: Text("满 5 分钟的一次会记在这里")
-                    )
-                } else {
-                    List {
-                        ForEach(sections, id: \.title) { section in
-                            Section(section.title) {
-                                ForEach(section.rows) { row in
-                                    NavigationLink {
-                                        HistoryDetailView(row: row)
-                                    } label: {
-                                        HistoryRowView(row: row)
-                                    }
+            switch HistoryList.content(records, now: .now, calendar: Self.calendar) {
+            case .loading:
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在读取历史")
+            case .empty:
+                ContentUnavailableView(
+                    "还没有历史",
+                    systemImage: "figure.walk",
+                    description: Text("满 5 分钟的一次会记在这里")
+                )
+            case .list(let sections):
+                List {
+                    ForEach(sections, id: \.title) { section in
+                        Section(section.title) {
+                            ForEach(section.rows) { row in
+                                NavigationLink {
+                                    HistoryDetailView(row: row)
+                                } label: {
+                                    HistoryRowView(row: row)
                                 }
                             }
                         }
@@ -55,8 +57,8 @@ struct HistoryView: View {
         .navigationTitle("历史")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            // 500 条带折线可能有几 MB，放到后台读。
-            records = await Task.detached(priority: .userInitiated) { HistoryStore().all() }.value
+            // 500 条带折线可能有几 MB，放到后台读。读不出来当作没有：落到空态，不无限转圈。
+            records = await Task.detached(priority: .userInitiated) { (try? HistoryStore().load()) ?? [] }.value
         }
     }
 }
@@ -96,6 +98,8 @@ private struct HistoryRowView: View {
 /// 只有规划路线、没有实际轨迹的旧记录照常打开，地图只画那一条。
 struct HistoryDetailView: View {
     let row: HistoryList.Row
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var record: HistoryRecord { row.record }
 
@@ -174,7 +178,7 @@ struct HistoryDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(reading.title)，\(reading.value)")
     }
@@ -190,7 +194,7 @@ struct HistoryDetailView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.cardBackground, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         // 读屏把「公里/时」念成「公里每小时」。
         .accessibilityLabel(

@@ -11,12 +11,14 @@ struct HiddenMapStage: View {
     let durationSeconds: TimeInterval
     /// 顶部安全区（status bar）：舞台在忽略安全区的图层里，用它把内容放回状态栏下。
     var topInset: CGFloat = 0
+    /// 还没问过通知权限：舞台只报一声，弹窗由承载面板的那一层出——
+    /// 从舞台自己弹，UIKit 会拿已上屏的 sheet 打架，实测面板被连带收掉。
+    var onNeedsPermission: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var particles: [HiddenMapParticle] = []
     @State private var isDue = false
     @State private var showsBanner = false
-    @State private var showExplanation = false
     @State private var hapticTrigger = 0
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var headingProvider = HiddenMapHeadingProvider()
@@ -61,11 +63,6 @@ struct HiddenMapStage: View {
                 Text("到点我会提醒你往回走。")
                     .font(.system(size: 15))
                     .foregroundStyle(Color(.secondaryLabel))
-
-                if showExplanation {
-                    HiddenMapPermissionCard(start: startReminder, skip: skipReminder)
-                        .padding(.top, 8)
-                }
 
                 Spacer(minLength: 0)
             }
@@ -208,29 +205,17 @@ struct HiddenMapStage: View {
     }
 
     private var reminderContent: ReminderNotificationContent {
-        ReminderNotificationContent(title: HiddenMapReminder.bannerTitle, body: bannerBody)
+        HiddenMapReminderPlan.content(durationSeconds: durationSeconds)
     }
 
     private var reminderDelay: TimeInterval {
-        max(0, deadline - navigation.elapsedTime())
+        HiddenMapReminderPlan.delaySeconds(durationSeconds: durationSeconds, elapsed: navigation.elapsedTime())
     }
 
-    /// 进入隐藏地图：已授权就排定；未决定且没问过就出说明卡；被拒则只留提示条与震动。
+    /// 进入隐藏地图：已授权就排定；未决定且没问过就请上层弹系统说明；被拒则只留提示条与震动。
     private func enterReminder() async {
         let outcome = await reminder.enter(delaySeconds: reminderDelay, content: reminderContent)
-        showExplanation = (outcome == .needsExplanation)
-    }
-
-    private func startReminder() {
-        showExplanation = false
-        let delay = reminderDelay
-        let content = reminderContent
-        Task { await reminder.startAfterExplaining(delaySeconds: delay, content: content) }
-    }
-
-    private func skipReminder() {
-        showExplanation = false
-        reminder.skipExplaining()
+        if outcome == .needsExplanation { onNeedsPermission() }
     }
 
     /// 到点检测：每秒看一次已用时长，跨过提醒时刻就切静态指针。
@@ -451,34 +436,15 @@ struct HiddenMapBanner: View {
     }
 }
 
-/// 通知权限说明卡：一句人话 + 「开始」「先不用」。点「开始」才请求系统权限。
-struct HiddenMapPermissionCard: View {
-    let start: () -> Void
-    let skip: () -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Text("到点提醒需要通知权限，允许后锁屏也能收到。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button("开始", action: start)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.accentColor)
-                Button("先不用", action: skip)
-                    .buttonStyle(.bordered)
-            }
-            .font(.system(size: 15, weight: .semibold))
-        }
-        .padding(14)
-        .background(
-            Color(.secondarySystemBackground),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .padding(.horizontal, 24)
-    }
+/// 通知权限说明：系统弹窗。弹窗永远在底部面板的 sheet 之上，收起展开都压不住，
+/// 比原来钉在舞台里那张卡靠谱——卡片在面板展开时会被盖掉，两颗按钮点不到。
+enum HiddenMapPermission {
+    /// 正文不写「允许后」：这两颗按钮叫「开始 / 先不用」，没有一颗叫「允许」，
+    /// 先说允许，人会先找那颗按钮，再撞上系统那个真正的授权弹窗。
+    static let title = "到点提醒需要通知权限"
+    static let message = "到点会提醒你往回走，锁屏也能收到。"
+    static let startTitle = "开始"
+    static let skipTitle = "先不用"
 }
 
 /// 手机朝向：只在到点后订阅，headingFilter 5° 减少回调。

@@ -1,0 +1,13 @@
+{
+  "images" : [
+    {
+      "filename" : "onb-2-origin.png",
+      "idiom" : "universal",
+      "scale" : "1x"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

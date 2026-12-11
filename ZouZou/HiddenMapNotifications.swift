@@ -33,6 +33,21 @@ enum HiddenMapEnterOutcome: Equatable, Sendable {
     case denied
 }
 
+/// 「到点提醒」排定时要用的两个数：延后多少秒、通知写什么。
+/// 舞台和权限弹窗都要用同一份推导——弹窗改了位置之后，两边算的数字必须一样。
+enum HiddenMapReminderPlan {
+    static func delaySeconds(durationSeconds: TimeInterval, elapsed: TimeInterval) -> TimeInterval {
+        max(0, HiddenMapReminder.deadlineSeconds(durationSeconds: durationSeconds) - elapsed)
+    }
+
+    static func content(durationSeconds: TimeInterval) -> ReminderNotificationContent {
+        ReminderNotificationContent(
+            title: HiddenMapReminder.bannerTitle,
+            body: HiddenMapReminder.bannerBody(durationSeconds: durationSeconds)
+        )
+    }
+}
+
 /// 隐藏地图到点提醒的调度协调器：进入排定一次、离开取消、被拒不再请求。
 @MainActor
 final class HiddenMapReminderCoordinator {

@@ -318,6 +318,35 @@ struct HistoryListTests {
         #expect(HistoryList.sections([], now: date(2026, 12, 7), calendar: calendar).isEmpty)
     }
 
+    /// 还没读完时必须是 `.loading`：这一档是唯一保证 body 里有东西的，
+    /// 早先 nil 时 body 全空，`.task` 挂不上，历史页永远白板。
+    @Test func nilRecordsMeanLoadingNotBlank() {
+        #expect(HistoryList.content(nil, now: date(2026, 12, 7), calendar: calendar) == .loading)
+    }
+
+    @Test func finishedWithNoRecordsIsTheEmptyState() {
+        #expect(HistoryList.content([], now: date(2026, 12, 7), calendar: calendar) == .empty)
+    }
+
+    /// 读失败在视图里被当作空数组，因此落到空态，不会停在转圈。
+    @Test func unreadableFilesReadAsEmptySoTheScreenNeverWaits() throws {
+        let store = HistoryStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("history-unreadable-\(UUID().uuidString)", isDirectory: true))
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        try Data("not json {".utf8).write(to: store.directory.appendingPathComponent(HistoryStore.fileName))
+        #expect(throws: (any Error).self) { try store.load() }
+        #expect(HistoryList.content(store.all(), now: date(2026, 12, 7), calendar: calendar) == .empty)
+    }
+
+    @Test func recordsBecomeTheList() {
+        let sections = HistoryList.content([record(startedAt: date(2026, 12, 7, 7, 5))], now: date(2026, 12, 7, 10), calendar: calendar)
+        guard case .list(let list) = sections else {
+            Issue.record("应该是有记录的那一档")
+            return
+        }
+        #expect(list.map(\.title) == ["本周"])
+    }
+
     @Test func singleRecordShowsDateTimeAndKilometersMinutes() {
         let sections = HistoryList.sections([record(startedAt: date(2026, 12, 7, 7, 5))], now: date(2026, 12, 7, 10), calendar: calendar)
         #expect(sections.map(\.title) == ["本周"])

@@ -47,38 +47,38 @@ enum Formatting {
         return String(format: "%d:%02d", secondsPerKilometer / 60, secondsPerKilometer % 60)
     }
 
-    /// 圈里那句「5 公里」里的公里数：整公里不带小数，其余一位小数。
-    static func wholeKilometers(_ meters: Double) -> String {
-        let kilometers = (meters / 100).rounded() / 10
-        return kilometers == kilometers.rounded()
-            ? String(format: "%.0f", kilometers)
-            : String(format: "%.1f", kilometers)
-    }
-
-    /// 公里数，一位小数，如「5.1」。
-    static func kilometers(_ meters: Double) -> String {
-        String(format: "%.1f", meters / 1_000)
-    }
 }
 
-/// 主色：浅色 #23704F，深色 #5BC08E（Assets 里的 AccentColor）。
+/// 主题：现在只有内置一套（系统蓝主色）。收拢成 struct 以便后续扩展多主题；
+/// 色值用系统语义色（随深浅自动适配），不写死自定义 hex。
+struct AppTheme {
+    /// 主色：系统蓝，浅 #007AFF / 深 #0A84FF（Assets 里的 AccentColor）。
+    var accent: UIColor
+    /// 主色上的文字：蓝底白字，深浅都是白。
+    var onAccentUIColor: UIColor
+    /// 备选路线：灰蓝 #8A9BA8。
+    var alternateRoute: UIColor
+    /// 起点：青蓝 systemCyan，浅 #32ADE6 / 深 #64D2FF。
+    var origin: UIColor
+
+    /// 内置主题：系统蓝。
+    static let system = AppTheme(
+        accent: UIColor(named: "AccentColor") ?? .systemBlue,
+        onAccentUIColor: .white,
+        alternateRoute: UIColor(red: 138 / 255, green: 155 / 255, blue: 168 / 255, alpha: 1),
+        origin: .systemCyan
+    )
+}
+
 enum Theme {
-    static let accent = UIColor(named: "AccentColor") ?? UIColor(red: 35 / 255, green: 112 / 255, blue: 79 / 255, alpha: 1)
-    /// 主色上的文字：浅色为白，深色为深绿 #06281A。
-    static let onAccentUIColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 6 / 255, green: 40 / 255, blue: 26 / 255, alpha: 1) : .white
-    }
-    /// 首页头像里的人形：浅色白（深绿底约 6:1），深色改用系统背景色（近黑，浅绿底约 9:1）。
-    /// 只给 `HomeAvatar` 用；用户中心的无图头像用 secondaryLabel 叠 tertiarySystemFill，不走这里。
-    static let avatarGlyphUIColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor.systemBackground.resolvedColor(with: traits)
-            : .white
-    }
-    /// 备选路线：灰绿 #8FA79A。
-    static let alternateRoute = UIColor(red: 143 / 255, green: 167 / 255, blue: 154 / 255, alpha: 1)
-    /// 起点：蓝色 #0A84FF。
-    static let origin = UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 1)
+    /// 当前主题。以后加主题是换这个 `current`，引用面不用改。
+    /// 用 let（现只内置一套、不露切换入口）；真要做切换再改成 nonisolated(unsafe) var。
+    static let current: AppTheme = .system
+
+    static var accent: UIColor { current.accent }
+    static var onAccentUIColor: UIColor { current.onAccentUIColor }
+    static var alternateRoute: UIColor { current.alternateRoute }
+    static var origin: UIColor { current.origin }
 
     /// 选点大头针与运动设置页的终点针：主色圆（直径 20，白边 3，投影）+ 3×14 细杆，杆底就是落点。
     static let centerPinImage: UIImage = {
@@ -119,10 +119,18 @@ extension Color {
             .resolvedColor(with: traits)
             .withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.94 : 0.96)
     })
-    /// 面板里的卡片：浅色纯白，深色系统深灰，都不透明。
-    static let cardBackground = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : .white
-    })
+    /// 面板里的卡片：白浅色半透明，玻璃面板里透出层次（浅色 white 0.6、深色 white 0.17 0.6，Colo 规格四）；
+    /// 开启「减弱透明度」时退回不透明，保住可读性。
+    static func cardBackground(reduceTransparency: Bool) -> Color {
+        Color(uiColor: UIColor { traits in
+            if reduceTransparency {
+                return traits.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : .white
+            }
+            return traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0.17, alpha: 0.6)
+                : UIColor.white.withAlphaComponent(0.6)
+        })
+    }
     /// 地图页顶部渐变遮罩的起色：85% 的窗口底色。
     static let statusBarScrim = Color(uiColor: UIColor { traits in
         UIColor.systemBackground

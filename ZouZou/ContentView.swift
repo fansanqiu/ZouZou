@@ -2,14 +2,17 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
+
 struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
     /// 运动设置的常规面板高度。
     private static let settingsDetentFraction: CGFloat = 0.70
     private static let settingsDetent = PresentationDetent.fraction(settingsDetentFraction)
-    /// 各页共用同一组档位，切换页面时高度保持不变。
-    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .medium, settingsDetent, .large]
+    /// 三球最终需求（1817）：首页面板保留 3 档——200pt、0.7、全屏，只移除 medium。
+    /// 全屏正常可停靠，搜索态自动全屏、小屏兜底等行为照旧。
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, settingsDetent, .large]
+    /// 导航面板的两个档位：和首页同一个 sheet，收起 140、展开 250。
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -24,16 +27,7 @@ struct ContentView: View {
     /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
     @State private var pickerFocusRequest = 0
     @State private var isWideLayout = false
-    @AppStorage(MapKitConsent.key) private var hasConsent = false
-    @State private var showingConsent = false
-    @State private var acceptedConsent = false
-    /// 同意地图服务之前点下的地点：同意并拿到位置后接着进运动设置。
-    @State private var pendingPlace: Place?
-    @State private var showingInfo = false
-    /// 首页在 planner sheet 里时，根视图已经呈现了 sheet，再从根视图弹「使用说明」会被系统忽略；
-    /// 这种情况改由 sheet 自己呈现（和 ErrorAlert 的做法一致）。
-    @State private var showingInfoFromSheet = false
-    /// 用户中心：和「使用说明」一样，面板在 sheet 里时从面板弹，否则从根视图弹。
+    /// 设置页：面板在 sheet 里时从面板弹，否则从根视图弹。
     @State private var showingUserCenter = false
     @State private var showingUserCenterFromSheet = false
     @FocusState private var isDestinationFocused: Bool
@@ -48,15 +42,38 @@ struct ContentView: View {
     /// 隐藏地图到点提醒：通知排定 / 取消与权限说明卡。
     @State private var reminder: HiddenMapReminderCoordinator
 
-    @State private var sheetDetent: PresentationDetent = .medium
+    /// 全屏自动回落的档位：设置页回 0.70，选点页回 200 露出搜索（Colo 1813 规格点 3）。
+    private var fallbackDetent: PresentationDetent {
+        model.page == .settings ? Self.settingsDetent : Self.peekDetent
+    }
+
+    @State private var sheetDetent: PresentationDetent = Self.peekDetent
     @State private var sheetHeight: CGFloat = 0
     @State private var mapHeight: CGFloat = 0
+    /// 根视图高度：窗口高度取不到时的兜底。
+    @State private var windowHeight: CGFloat = 0
+    /// 地图顶边在屏幕坐标里的位置；和面板顶边同一个坐标系，用来算浮层按钮的位置。
+    @State private var mapTopGlobal: CGFloat = 0
+    /// 面板卡片露在屏幕上的顶边（屏幕坐标）。由面板自己量，比推 `sheetHeight` 准。
+    @State private var panelTopGlobal: CGFloat = 0
+    /// 面板 reporter 每 tick 直接写按钮 hosting view 的 frame；这里只存弱引用，不做 @State 中转。
+    @State private var recenterPlacement = RecenterButtonPlacement()
     /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
     @State private var topSafeInset: CGFloat = 0
     /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
     @State private var bottomSafeInset: CGFloat = 0
     @State private var navigationCardBottom: CGFloat = 0
-    @State private var navigationControlsTop: CGFloat = 0
+    /// 面板内容量出来的自然高（设计 §3.1：两档取基准与内容高的较大者）。
+    @State private var panelReadingsHeight: CGFloat = 0
+    @State private var panelActionsHeight: CGFloat = 0
+    /// 导航面板当前档位：收起 / 展开。
+    @State private var navigationPanelDetent: PresentationDetent
+        = .height(NavigationPanelLayout.collapsedHeight)
+    /// 隐藏地图还没问过通知权限：弹一次系统说明，由面板那一层出。
+    @State private var hiddenMapPermissionAsk = false
+    /// 导航面板顶边（屏幕坐标），由面板自己量；读不到时用窗口里每帧读的这一个。
+    @State private var navigationPanelTopGlobal: CGFloat = 0
+    @State private var navigationPanelTopWindow: CGFloat?
     /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
@@ -74,15 +91,19 @@ struct ContentView: View {
     @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
     /// 本轮已点「回到原位」几次；手动动地图、按钮隐藏或失败时归零。
     @State private var recenterTaps = 0
+    /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
+    /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
+    @State private var choiceAwaitingAuthorization: AwaitingChoice?
+    @State private var awaitingAuthorizationTask: Task<Void, Never>?
     @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
     @State private var recentChoiceTask: Task<Void, Never>?
     /// 点「开始」到进导航之间的过场；进了导航、过了 2.5 秒兜底、取消或失败后为 nil。
     @State private var startTransition: StartTransition?
-    /// 波纹起点：「开始」按钮中心（全局坐标）。
-    @State private var startTransitionTouch: CGPoint?
-    /// 过场已经把整屏盖住（波纹扩满 / 模糊成形）：到这一步才撤面板、清候选路线。
+    /// 点「开始」那一刻的地图现场（按钮框、相机、路线）：波浪开场要卷走的旧屏。
+    @State private var startTransitionScene: StartTransitionScene?
+    /// 过场已经把整屏盖住（波浪盖满 / 模糊成形）：到这一步才撤面板、清候选路线。
     @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -90,7 +111,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
-        _model = State(initialValue: MapKitConsent.makeModel())
+        _model = State(initialValue: PlannerModel())
         _navigation = State(initialValue: NavigationController(rerouter: { request in
             try await RoutePlanner().plan(request).recommended
         }))
@@ -125,7 +146,7 @@ struct ContentView: View {
     /// 过场正开场、还没盖住屏幕：面板与候选路线都保持原样，「开始」之后不跳一下（#72）。
     private var isStartTransitionOpening: Bool { startTransition != nil && !startTransitionCovered }
     private var isPlannerSheetPresented: Bool {
-        hasConsent && !isWideLayout && !navigation.isActive && summary == nil
+        !isWideLayout && !navigation.isActive && summary == nil
             && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
     }
     private var plannerSheetOcclusion: CGFloat {
@@ -134,7 +155,7 @@ struct ContentView: View {
     }
 
     private var plannerLocationAvailable: Bool {
-        guard hasConsent, !navigation.isActive, summary == nil, !showingConsent, !showingInfo,
+        guard !navigation.isActive, summary == nil,
               let plannerViewport else { return false }
         if isWideLayout { return true }
         guard sheetHeight > 0 else { return false }
@@ -170,28 +191,22 @@ struct ContentView: View {
     /// 拆成三段只为缩短每个表达式的推导时间，行为不变。
     private var chrome: some View {
         sensoryContent
-        .sheet(isPresented: $showingConsent, onDismiss: finishConsent) {
-            ConsentCard(agree: agree, decline: { showingConsent = false })
-                .presentationDetents([.height(440)])
-                .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled)
-        }
-        .sheet(isPresented: $showingInfo) {
-            InfoSheet()
-        }
         .sheet(isPresented: $showingUserCenter) {
             UserCenterSheet()
+                .presentationDetents([.height(UserCenterSheet.detentHeight)])
+                .presentationDragIndicator(.visible)
+                // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
         }
         .overlay {
             if let startTransition {
-                StartTransitionView(transition: startTransition, touch: startTransitionTouch,
+                StartTransitionView(transition: startTransition, scene: startTransitionScene,
                                     route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .overlay {
             if let endCard {
-                SummaryView(session: endCard, done: { finishSummary() }, again: { retryFromEndCard() })
+                SummaryView(session: endCard, done: { finishSummary() })
                     .transition(.opacity)
                     .zIndex(10)
             }
@@ -215,9 +230,6 @@ struct ContentView: View {
         .sensoryFeedback(trigger: navigation.state) { old, new in
             (old, new) == (.idle, .navigating) ? .start : nil
         }
-        // 定时往返提醒「该往回走了」：.impact(.medium) + .success 只来一次（v25 §6）。
-        .sensoryFeedback(.impact(weight: .medium), trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
-        .sensoryFeedback(.success, trigger: navigation.hasRemindedReturn) { _, reminder in reminder }
         // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
         .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
             navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
@@ -242,24 +254,21 @@ struct ContentView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeInset = $0 }
-        // 首次启动先弹地图服务说明卡；定位授权只由定位按钮触发。
-        .task {
-            if !hasConsent { showingConsent = true }
-        }
-        .onChange(of: hasConsent, initial: true) { _, consent in
-            model.isMapServiceAllowed = consent
-            location.setUpdatesAllowed(consent)
-        }
+        // 首次启动直接显示首页；定位授权只在实际需要当前位置时请求。
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
-            continuePendingPlace()
         }
         .onChange(of: location.authorizationStatus) { _, status in
             if status != .denied, status != .restricted { plannerLocationFailed = false }
+            if status == .denied || status == .restricted { clearAwaitingAuthorization() }
             continuePlannerLocation()
         }
+        // 授权通过、位置到手后，把刚才那一按接着做完，只做一次。
+        .onChange(of: model.canChooseDestination) { _, _ in resumeAwaitingChoice() }
+        .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
             if phase == .active { continuePlannerLocation() }
@@ -276,7 +285,7 @@ struct ContentView: View {
             centerTarget = origin
         }
         .task(id: PinGeocodeKey(center: model.lastMapCenter, isMoving: model.isPinMoving,
-                                enabled: hasConsent && model.page == .home)) {
+                                enabled: model.page == .home)) {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
@@ -291,10 +300,8 @@ struct ContentView: View {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
             }
         }
-        // 同意状态同步到模型后，用保留的搜索词重新执行。
-        .task(id: SearchKey(query: model.destinationQuery, hasConsent: hasConsent && model.isMapServiceAllowed,
-                            manualOrigin: model.manualOrigin)) {
-            guard hasConsent else { return }
+        // 搜索词或手动起点变化时重新执行搜索。
+        .task(id: SearchKey(query: model.destinationQuery, manualOrigin: model.manualOrigin)) {
             await model.search()
         }
         .onChange(of: navigation.isActive) { _, isActive in
@@ -303,7 +310,7 @@ struct ContentView: View {
             if !isActive { navigationMapMode = .showsMap }
             syncHiddenMap()
         }
-        // 导航地图松手后数 8 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
+        // 导航地图松手后数 5 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
         .task(id: navigationGestureEnds) {
             guard navigationGestureEnds > 0 else { return }
             try? await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds))
@@ -352,19 +359,9 @@ struct ContentView: View {
 
     // MARK: - Layouts
 
-    /// iPhone portrait: the picker sits on a plain background before consent.
-    /// Afterwards the planner floats over the map in a resizable sheet.
+    /// iPhone portrait: the planner floats over the map in a resizable sheet.
     private var compactLayout: some View {
-        Group {
-            if hasConsent {
-                mapLayer
-            } else {
-                noMapBackground
-            }
-        }
-            .overlay(alignment: .bottom) {
-                if !hasConsent { preConsentPanel }
-            }
+        navigationPanelPresentation
             .sheet(isPresented: Binding(
                 get: { isPlannerSheetPresented },
                 set: { presented in
@@ -379,13 +376,8 @@ struct ContentView: View {
     /// Landscape and wide windows: map and form side by side.
     private var wideLayout: some View {
         HStack(spacing: 0) {
-            if hasConsent {
-                mapLayer
-                    .frame(minWidth: 360, maxWidth: .infinity)
-            } else {
-                noMapBackground
-                    .frame(minWidth: 360, maxWidth: .infinity)
-            }
+            navigationPanelPresentation
+                .frame(minWidth: 360, maxWidth: .infinity)
 
             if !navigation.isActive, summary == nil, !startTransitionCovered, (!isCalculating || isStartTransitionOpening) {
                 // 侧栏有自己的导航栈，首页与运动设置依次切换。
@@ -412,11 +404,9 @@ struct ContentView: View {
                 isDestinationFocused: $isDestinationFocused,
                 isWideLayout: isWideLayout,
                 choose: chooseDestination,
+                choosePin: choosePinDestination,
                 chooseRecent: chooseDestinationRecent,
                 focus: focusSearchResult,
-                submitSearch: requestMapConsent,
-                showMapConsent: requestMapConsent,
-                showPrivacy: showInfo,
                 showAccount: showUserCenter,
                 closeSearch: closeSearch
             )
@@ -438,7 +428,6 @@ struct ContentView: View {
             model: model,
             isWideLayout: isWideLayout,
             close: closeRoutePage,
-            // 定时往返由「开始」直接进导航，其余进算路卡片。
             confirm: confirmSettings,
             onDurationEditingChange: durationEditingChanged,
             headerAccessory: panelHeaderAccessory
@@ -468,16 +457,7 @@ struct ContentView: View {
         }
     }
 
-    /// 首页的「隐私说明」与头像：面板在 sheet 里时由 sheet 呈现，否则由根视图呈现。
-    private func showInfo() {
-        if isPlannerSheetPresented {
-            showingInfoFromSheet = true
-        } else {
-            showingInfo = true
-        }
-    }
-
-    /// 首页 44pt 头像：打开用户中心。
+    /// 首页 44pt 设置图标：打开设置页。
     private func showUserCenter() {
         if isPlannerSheetPresented {
             showingUserCenterFromSheet = true
@@ -486,11 +466,11 @@ struct ContentView: View {
         }
     }
 
-    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回到中等高度。
+    /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回落到选点档。
     private func closeSearch() {
         isDestinationFocused = false
         model.exitSearch()
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
     }
 
     /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
@@ -513,69 +493,194 @@ struct ContentView: View {
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
+            // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
+            .background(SheetTopReporter { top in
+                // 首启引导切主界面的时序里，reporter 可能一直没找到 sheet（找不到就报 nil）：
+                // 按钮还没被放置过（frame 仍是初始 .zero）时，用布局读到的 panelTopGlobal
+                // 兜底放一次，别钉死在左上角。已放置过就维持原行为：读不到时留在上一次位置。
+                if let host = recenterPlacement.host, host.frame.origin == .zero {
+                    guard let fallback = top ?? (panelTopGlobal > 0 ? panelTopGlobal : nil),
+                          fallback > 0 else { return }
+                    placeRecenterButton(panelTopWindow: fallback)
+                    return
+                }
+                guard let top, top > 0 else { return }
+                placeRecenterButton(panelTopWindow: top)
+            })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
-            .presentationBackground(Color.panelBackground)
+            // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             // Hint toward the outcome: reveal the map when there is something new on it.
             .onChange(of: model.plan?.recommendedRouteID) { _, id in
-                if id != nil, sheetDetent == .large { sheetDetent = .medium }
+                if id != nil, sheetDetent == .large { sheetDetent = fallbackDetent }
             }
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
-            // 运动设置下拉到设置档以下：返回地图，与左上角返回相同。
+            // 运动设置下拉到 200 露出搜索：返回地图，与左上角返回相同。
             .onChange(of: sheetDetent) { _, detent in
-                if model.page == .settings, detent == Self.peekDetent || detent == .medium { closeRoutePage() }
+                if model.page == .settings, detent == Self.peekDetent { closeRoutePage() }
             }
-            // 面板本身已经是一层 sheet：说明页、用户中心都必须从面板里弹，不能从外层再弹一层。
-            .sheet(isPresented: $showingInfoFromSheet) {
-                InfoSheet()
-            }
+            // 面板本身已经是一层 sheet：设置页必须从面板里弹，不能从外层再弹一层。
             .sheet(isPresented: $showingUserCenterFromSheet) {
                 UserCenterSheet()
+                    .presentationDetents([.height(UserCenterSheet.detentHeight)])
+                    .presentationDragIndicator(.visible)
+                    // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
                                  retry: requestPlannerLocation, settings: openAppSettings))
     }
 
-    /// 同意地图服务之前的面板：搜索框、未开启地图行和最近使用。
-    /// 同意前占位面板：保持 v24 样子，不出快速开始条和模式胶囊。
-    private var preConsentPanel: some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(Color(.tertiaryLabel))
-                .frame(width: 36, height: 5)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
-            DestinationPickerView(
-                model: model,
-                isDestinationFocused: $isDestinationFocused,
-                isWideLayout: false,
-                choose: chooseDestination,
-                chooseRecent: chooseDestinationRecent,
-                focus: focusSearchResult,
-                submitSearch: requestMapConsent,
-                showMapConsent: requestMapConsent,
-                showPrivacy: showInfo,
-                showAccount: showUserCenter,
-                closeSearch: closeSearch
-            )
-        }
-        .frame(height: 360)
-        .frame(maxWidth: .infinity)
-        .background(Color.panelBackground, in: .rect(cornerRadius: 28))
-        .clipShape(.rect(cornerRadius: 28))
-        .ignoresSafeArea(edges: .bottom)
-        .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
+    // MARK: - Navigation panel
+
+    /// 「设置时长」：隐藏地图的到点提醒按它算，舞台和权限弹窗共用一个数。
+    private var hiddenMapDurationSeconds: TimeInterval {
+        activeContext?.targetDurationSeconds ?? navigation.route?.durationSeconds ?? 0
     }
 
-    /// 未同意地图服务时的背景：无地图，纯面板色（原型 v6「选点 · 未开启地图」）。
-    private var noMapBackground: some View {
-        Color.panelBackground
-            .ignoresSafeArea(edges: isWideLayout ? [] : .all)
+    private func startHiddenMapReminder() {
+        hiddenMapPermissionAsk = false
+        let delay = HiddenMapReminderPlan.delaySeconds(
+            durationSeconds: hiddenMapDurationSeconds, elapsed: navigation.elapsedTime()
+        )
+        let content = HiddenMapReminderPlan.content(durationSeconds: hiddenMapDurationSeconds)
+        Task { await reminder.startAfterExplaining(delaySeconds: delay, content: content) }
+    }
+
+    private func skipHiddenMapReminder() {
+        hiddenMapPermissionAsk = false
+        reminder.skipExplaining()
+    }
+
+    /// 收起档：基准值与内容高取较大者，按屏高与转向卡封顶。
+    private var panelCollapsedHeight: CGFloat {
+        NavigationPanelLayout.detentHeight(
+            isExpanded: false,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight,
+            screenHeight: panelScreenHeight,
+            bottomSafeArea: bottomSafeInset,
+            cardBottom: navigationCardLimit
+        )
+    }
+
+    private var panelExpandedHeight: CGFloat {
+        NavigationPanelLayout.detentHeight(
+            isExpanded: true,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight,
+            screenHeight: panelScreenHeight,
+            bottomSafeArea: bottomSafeInset,
+            cardBottom: navigationCardLimit
+        )
+    }
+
+    /// 屏高（点）。设计写的是「面板封顶到屏幕四成半」，所以按屏幕算，
+    /// 不按地图或根视图的高度——那两个都比屏矮一截（少了状态栏和指示条）。
+    private var panelScreenHeight: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen.bounds.height ?? windowHeight
+    }
+
+    /// 转向卡下沿：面板长上去别盖住正在走的那一步；隐藏地图和卡片不在时按 nil。
+    private var navigationCardLimit: CGFloat? {
+        guard navigation.isActive, navigationMapMode != .hidesMap, navigationCardBottom > 0 else { return nil }
+        return navigationCardBottom
+    }
+
+    /// 量出来的高写回档位：变化超过 1 点才写，且不带隐式动画——
+    /// 否则「写回档位 → 布局变 → 又量出新高」会自己抖。
+    private func storePanelReadingsHeight(_ height: CGFloat) {
+        guard abs(height - panelReadingsHeight) > 1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { panelReadingsHeight = height }
+    }
+
+    private func storePanelActionsHeight(_ height: CGFloat) {
+        guard abs(height - panelActionsHeight) > 1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { panelActionsHeight = height }
+    }
+
+    private var isNavigationPanelExpanded: Bool {
+        navigationPanelDetent == .height(panelExpandedHeight)
+    }
+
+    private var navigationPanelDetents: Set<PresentationDetent> {
+        [.height(panelCollapsedHeight), .height(panelExpandedHeight)]
+    }
+
+    /// 档位跟着重算后的高度走，也不带动画：第一次量到就位，别滑一下。
+    private func setPanelDetent(from old: CGFloat, to new: CGFloat) {
+        guard navigationPanelDetent == .height(old) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { navigationPanelDetent = .height(new) }
+    }
+
+    /// 读数区能滚的高度：封顶之后剩下的那一截；没封顶就是 nil（不滚）。
+    private var panelReadingsLimit: CGFloat? {
+        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
+        let natural = NavigationPanelLayout.naturalHeight(
+            isExpanded: isNavigationPanelExpanded,
+            readingsHeight: panelReadingsHeight,
+            actionsHeight: panelActionsHeight
+        )
+        guard panelReadingsHeight > 0, natural > detent + 0.5 else { return nil }
+        return NavigationPanelLayout.readingsScrollHeight(
+            detent: detent, isExpanded: isNavigationPanelExpanded, actionsHeight: panelActionsHeight
+        )
+    }
+
+    /// 导航底部面板：和首页同一个 sheet，收起与展开两档，把手交给系统。
+    private var navigationPanelSheet: some View {
+        NavigationPanelContent(
+            navigation: navigation,
+            finish: finishNavigation,
+            isExpanded: isNavigationPanelExpanded,
+            onReadingsHeight: { storePanelReadingsHeight($0) },
+            onActionsHeight: { storePanelActionsHeight($0) },
+            readingsHeightLimit: panelReadingsLimit
+        )
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { navigationPanelTopGlobal = $0.minY }
+        // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
+        .background(SheetTopReporter { navigationPanelTopWindow = $0 })
+        .presentationDetents(navigationPanelDetents, selection: $navigationPanelDetent)
+        // 量出来的高度变了，当前档位跟着新值走，别停在一个已经不在档位集合里的旧值。
+        .onChange(of: panelCollapsedHeight) { old, new in
+            setPanelDetent(from: old, to: new)
+        }
+        .onChange(of: panelExpandedHeight) { old, new in
+            setPanelDetent(from: old, to: new)
+        }
+        .presentationDragIndicator(.visible)
+        // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
+        .presentationBackgroundInteraction(.enabled)
+        .interactiveDismissDisabled(true)
+        // 权限说明必须从面板这一层弹：它是最上面的 sheet，系统 alert 才压得住，
+        // 舞台那一层弹会和 sheet 打架。文案见 HiddenMapPermission，触发在舞台。
+        .alert(HiddenMapPermission.title, isPresented: $hiddenMapPermissionAsk) {
+            Button(HiddenMapPermission.startTitle, action: startHiddenMapReminder)
+            Button(HiddenMapPermission.skipTitle, role: .cancel, action: skipHiddenMapReminder)
+        } message: {
+            Text(HiddenMapPermission.message)
+        }
+    }
+
+    /// 导航中把面板当 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
+    private var navigationPanelPresentation: some View {
+        mapLayer
+            .sheet(isPresented: Binding(get: { navigation.isActive }, set: { _ in })) {
+                navigationPanelSheet
+            }
     }
 
     // MARK: - Map
@@ -602,9 +707,9 @@ struct ContentView: View {
                 HiddenMapStage(
                     navigation: navigation,
                     reminder: reminder,
-                    durationSeconds: activeContext?.targetDurationSeconds
-                        ?? navigation.route?.durationSeconds ?? 0,
-                    topInset: topSafeInset
+                    durationSeconds: hiddenMapDurationSeconds,
+                    topInset: topSafeInset,
+                    onNeedsPermission: { hiddenMapPermissionAsk = true }
                 )
                 .transition(.opacity)
             }
@@ -612,8 +717,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 if navigation.isActive, navigationMapMode != .hidesMap {
-                    NavigationCard(navigation: navigation, cameraMode: navigationCamera.mode,
-                                   onLocate: { navigationCamera.tapLocate() })
+                    NavigationCard(navigation: navigation)
                         .onGeometryChange(for: CGFloat.self) {
                             $0.frame(in: .named(Self.mapSpace)).maxY
                         } action: { navigationCardBottom = $0 }
@@ -621,17 +725,12 @@ struct ContentView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) {
+        // 右侧三颗按钮：贴着底部面板上沿往上摞，面板拖动时整列跟着走（设计 v4）。
+        .overlay(alignment: .bottomTrailing) {
             if navigation.isActive {
-                NavigationControls(
-                    navigation: navigation,
-                    finish: finishNavigation,
-                    mapMode: $navigationMapMode,
-                    bottomInset: bottomSafeInset
-                )
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.frame(in: .named(Self.mapSpace)).minY
-                    } action: { navigationControlsTop = $0 }
+                navigationButtonColumn
+                    .padding(.trailing, NavigationButtonColumnLayout.trailing)
+                    .padding(.bottom, navigationButtonColumnBottom)
                     .transition(slide(from: .bottom))
             }
         }
@@ -657,14 +756,28 @@ struct ContentView: View {
                     .transition(slide(from: .top))
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-            mapHeight = $0
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            mapTopGlobal = $0.minY
+            mapHeight = $0.height
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
-            settingsNeedsLargeDetent = $0 > 0 && $0 < 700
+            // 用窗口高度判断，别用地图高度——搜索时键盘会把地图高度压到 700 以下，
+            // 误判成小屏、设置页被迫全屏（搜索选点回归的根因）。窗口高度不受键盘影响。
+            let windowHeight =
+                (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.height
+                ?? $0.height
+            settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
-        // 浮在地图上的「回到原位」：贴面板右上角外侧，显隐时不改变面板高度与内容位置。
-        .overlay(alignment: .topTrailing) {
-            recenterOverlay
+        // 浮在地图上的「回到原位」：贴面板右上角外侧。按钮位置由面板 reporter 每 tick
+        // 直接写它的 hosting view frame，不经过这里是 SwiftUI 布局（见 placeRecenterButton）。
+        .overlay {
+            if showsRecenterButton, !showsRecenterInsidePanel {
+                RecenterButtonLayer(
+                    state: recenterButtonState,
+                    reduceTransparency: reduceTransparency,
+                    action: tapRecenter,
+                    placement: recenterPlacement
+                )
+            }
         }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
@@ -677,7 +790,7 @@ struct ContentView: View {
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
             destinationPin: model.destinationPinCoordinate,
-            showsUserLocation: LocationService.shouldUpdate(consented: hasConsent, authorization: location.authorizationStatus),
+            showsUserLocation: LocationService.shouldUpdate(authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination,
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
@@ -693,8 +806,9 @@ struct ContentView: View {
             plannerLocationRequest: plannerLocation,
             scaleResetRequest: scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
+            plannerRecenterTop: showsRecenterButton && !showsRecenterInsidePanel ? recenterOverlayTop : nil,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
-            navigationObscuredBottom: navigation.isActive ? max(0, mapHeight - navigationControlsTop) : 0,
+            navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
             onPlannerViewport: { plannerViewport = $0 },
             onUserCameraGesture: {
@@ -703,8 +817,7 @@ struct ContentView: View {
                 cancelPlannerLocation()
             },
             claimPlannerLocation: { id, fix in
-                guard model.page == page, plannerLocationAvailable, scenePhase == .active,
-                      location.plannerUpdatesAllowed else { return false }
+                guard model.page == page, plannerLocationAvailable, scenePhase == .active else { return false }
                 let now = Date.now
                 return plannerLocation.claim(id, fix: fix, access: location.currentPlannerAccess(at: now), at: now)
             },
@@ -746,22 +859,48 @@ struct ContentView: View {
                        action: tapRecenter)
     }
 
-    /// 底部面板顶边在「map」坐标系里的位置：浮层按钮贴它上方 12。宽屏没有浮起的面板。
+    /// 底部面板卡片露在屏幕上那条边在「map」坐标系里的位置：浮层按钮贴它上方 `gap`。
+    /// 只给「地图让指南针」（`plannerRecenterTop`）算重叠用，量到的布局值就够，
+    /// 不需要每帧 presentation 值——按钮本身的定位在 `placeRecenterButton` 里每 tick 直写。
     private var plannerPanelTop: CGFloat? {
         guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
-        return mapHeight - plannerSheetOcclusion
+        let top = panelTopGlobal
+        guard top > 0 else { return nil }
+        return top - mapTopGlobal
     }
 
-    /// 浮层上边缘距地图顶的距离；nil 表示放不下（会压到指南针），此时不显示。
-    private var recenterOverlayTop: CGFloat? {
+    /// 浮层上边缘距地图顶的距离。按钮常在，压到指南针时钉在指南针下方，不再有隐藏一档。
+    /// 这个数从地图顶起算，用来给「地图让指南针」刷 Compass 的位置；按钮本身由
+    /// `placeRecenterButton` 每 tick 直写 frame，不经这里的布局。
+    private var recenterOverlayTop: CGFloat {
         RecenterOverlayLayout.topInset(panelTop: plannerPanelTop, safeTop: plannerViewport?.safeArea.top ?? 0,
                                        wideLayout: isWideLayout)
     }
 
-    /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
-    private var showsRecenterInsidePanel: Bool {
-        !isWideLayout && model.page == .settings && recenterOverlayTop == nil
+    /// 面板 reporter 同一 tick 里读面板 presentation top（窗口坐标）后调用：把按钮的 hosting
+    /// view 的 frame 写到地图坐标系的同一位置，读和写同频、不经 @State。
+    /// 这就修了 120Hz 真机上按钮一读一写慢半拍追面板的抖（模拟器 19fps 看不出来）。
+    private func placeRecenterButton(panelTopWindow: CGFloat) {
+        guard !isWideLayout, isPlannerSheetPresented,
+              let container = recenterPlacement.container, let host = recenterPlacement.host,
+              mapTopGlobal > 0 else { return }
+        let panelTop = panelTopWindow - mapTopGlobal
+        let inset = RecenterOverlayLayout.topInset(
+            panelTop: panelTop,
+            safeTop: plannerViewport?.safeArea.top ?? 0,
+            wideLayout: isWideLayout
+        )
+        let size = RecenterOverlayLayout.buttonSize
+        let trailing = RecenterOverlayLayout.trailing
+        // hosting view 的 container 铺满地图，frame 就是地图坐标；按钮贴地图右上角外侧。
+        let width = container.bounds.width
+        let x = width > 0 ? width - trailing - size : 0
+        guard host.frame.origin != CGPoint(x: x, y: inset) else { return }
+        host.frame = CGRect(x: x, y: inset, width: size, height: size)
     }
+
+    /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
+    private var showsRecenterInsidePanel: Bool { false }
 
     /// 设置页标题行右侧的「回到原位」；不落在这里时保持那颗 44×44 的空位。
     private var panelHeaderAccessory: AnyView? {
@@ -769,23 +908,53 @@ struct ContentView: View {
         return AnyView(plannerLocationButton)
     }
 
-    /// 浮在地图上的「回到原位」：贴面板右上角外侧，出现或隐藏都不参与面板布局。
-    private var recenterOverlay: some View {
-        ZStack {
-            if showsRecenterButton, !showsRecenterInsidePanel, let top = recenterOverlayTop {
-                plannerLocationButton
-                    .padding(.top, top)
-                    .padding(.trailing, RecenterOverlayLayout.trailing)
-                    .transition(.opacity)
+
+    /// 导航右侧三颗按钮：从下往上「回到当前位置」「地图模式」「音量」，整列贴面板上沿。
+    private var navigationButtonColumn: some View {
+        VStack(spacing: NavigationButtonColumnLayout.spacing) {
+            VoiceVolumeControl(announcer: navigation.announcer)
+            NavigationMapModeButton(mode: navigationMapMode) {
+                withAnimation(motion) { navigationMapMode = navigationMapMode.toggled }
             }
+            NavigationLocateButton(mode: navigationCamera.mode, action: { navigationCamera.tapLocate() })
         }
-        .animation(motion, value: showsRecenterButton)
     }
 
+    /// 面板卡片顶边在「map」坐标系里的位置。拖动中读窗口里的 presentation 位置，`onGeometryChange` 当兜底。
+    private var navigationPanelTop: CGFloat? {
+        guard navigation.isActive, mapHeight > 0 else { return nil }
+        let top = navigationPanelTopWindow ?? navigationPanelTopGlobal
+        guard top > 0 else { return nil }
+        return top - mapTopGlobal
+    }
+
+    /// 竖列底边距地图底的距离：最下一颗离面板上沿永远 20，面板一动就跟着走。
+    private var navigationButtonColumnBottom: CGFloat {
+        NavigationButtonColumnLayout.bottomInset(
+            panelTop: navigationPanelTop, mapHeight: mapHeight, bottomSafeArea: bottomSafeInset
+        )
+    }
+
+    /// 总览取景要让出的底部高度：面板在地图里挡住多高。
+    ///
+    /// 用档位高度算的稳定值，不用每帧读到的面板上沿。面板是 sheet，进场那 0.4 秒
+    /// 它一路滑上来，每帧读数都不一样，跟着改边距等于每帧让跟随模式重新居中一次——
+    /// 屏幕上是地图在抖（12-09 三球报的就是这个）。按钮列仍然读每帧值，它要跟手。
+    private var navigationObscuredBottom: CGFloat {
+        guard navigation.isActive else { return 0 }
+        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
+        return NavigationPanelLayout.obscuredBottom(
+            detentHeight: detent,
+            bottomSafeArea: bottomSafeInset,
+            screenHeight: panelScreenHeight,
+            mapTop: mapTopGlobal,
+            mapHeight: mapHeight
+        )
+    }
+
+    /// 12-08 三球：按钮常在，不再因为「位置和比例尺都对得上」自动隐藏。
     private var showsRecenterButton: Bool {
         plannerLocationAvailable && scenePhase == .active && startTransition == nil
-            && RecenterStep.next(positionOff: recenterNeed.positionOff, scaleOff: recenterNeed.scaleOff,
-                                 tap: recenterTaps + 1) != .hidden
     }
 
     /// 先摆正位置，再回默认比例尺：这一次做哪件由 `RecenterStep` 决定。
@@ -802,8 +971,12 @@ struct ContentView: View {
             cancelPlannerLocation()
             didClaimInitialCamera = true
             scaleResetRequest += 1
-        case .none, .hidden:
+        case .none:
             break
+        case .hidden:
+            // 按钮常在：位置和比例尺都对得上时，点一下也摆正一次，免得按了没反应。
+            cancelPlannerLocation()
+            requestPlannerLocation()
         }
     }
 
@@ -815,8 +988,6 @@ struct ContentView: View {
         didClaimInitialCamera = true
         plannerLocationError = nil
         plannerLocationFailed = false
-        // Do not let the first permission grant implicitly confirm a previously tapped place.
-        if access.authorization == .notDetermined { pendingPlace = nil }
         plannerLocationTask = Task {
             // Core Location warns that this system-wide query may block the main thread.
             let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
@@ -886,7 +1057,7 @@ struct ContentView: View {
             // 用较旧的定位先移过去时请求还在等新定位校正；校正落地不再重复播报。
             let awaitingCorrection = plannerLocation.phase == .refreshing
             if awaitingCorrection || !plannerLocation.isCorrecting {
-                AccessibilityNotification.Announcement("已回到原位").post()
+                AccessibilityNotification.Announcement("已回到当前位置").post()
             }
             plannerLocationFailed = false
             if !awaitingCorrection { cancelPlannerLocation() }
@@ -931,65 +1102,77 @@ struct ContentView: View {
         navigation.clearError()
     }
 
-    private func requestMapConsent() {
-        guard !hasConsent else { return }
-        isDestinationFocused = false
-        showingConsent = true
-    }
-
-    private func agree() {
-        acceptedConsent = true
-        showingConsent = false
-    }
-
-    /// 先收起同意卡，再恢复地图和选点面板。
-    private func finishConsent() {
-        guard acceptedConsent else {
-            pendingPlace = nil
-            return
-        }
-        acceptedConsent = false
-        hasConsent = true
-        continuePendingPlace()
-    }
-
-    /// 同意后、精确位置到达时，接着把之前点下的地点送进运动设置。
-    private func continuePendingPlace() {
-        guard hasConsent, let place = pendingPlace else { return }
-        guard model.canChooseDestination else {
-            if model.locationPrompt != nil { pendingPlace = nil }
-            return
-        }
-        pendingPlace = nil
-        choose(place)
-    }
-
     private func depart(on route: RouteCandidate) {
         guard let context = model.navigationContext(for: route) else { return }
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
+        navigationPanelDetent = .height(panelCollapsedHeight)
         navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
 
     private func chooseDestination(_ place: Place) {
-        if !hasConsent {
-            pendingPlace = place
-            requestMapConsent()
-            return
-        }
         guard model.canChooseDestination else {
-            if location.authorizationStatus != .notDetermined { pendingPlace = place }
+            // 起点要用当前位置时，第一次点「去这里」才弹系统定位授权。
+            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
+                awaitAuthorization(for: .place(place))
+                location.requestAuthorizationIfNeeded()
+            }
             return
         }
         choose(place)
     }
 
-    /// 点搜索结果：收起键盘、面板回到中等高度露出地图，大头针移到该地点；不进运动设置。
+    /// 大头针下的「去这里」：位置还没到手时先要授权，允许后接着把这一按做完。
+    private func choosePinDestination() {
+        guard model.canChoosePin else {
+            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
+                awaitAuthorization(for: .pin)
+                location.requestAuthorizationIfNeeded()
+            }
+            return
+        }
+        choose(model.pinPlace)
+    }
+
+    /// 授权回来、位置就绪（大头针选点还要等地图停稳）才执行；条件没齐就继续等，由超时丢弃。
+    private func resumeAwaitingChoice() {
+        guard let choice = choiceAwaitingAuthorization, model.page == .home, model.canChooseDestination else { return }
+        switch choice {
+        case .place(let place):
+            clearAwaitingAuthorization()
+            choose(place)
+        case .pin:
+            guard model.canChoosePin else { return }
+            clearAwaitingAuthorization()
+            choose(model.pinPlace)
+        }
+    }
+
+    private func awaitAuthorization(for choice: AwaitingChoice) {
+        choiceAwaitingAuthorization = choice
+        // 位置一到，地图不要自己跳走：用户点的是眼前这根大头针。
+        didClaimInitialCamera = true
+        awaitingAuthorizationTask?.cancel()
+        // 用户一直不答、或只给了模糊位置：不无限挂着，到点丢弃。
+        awaitingAuthorizationTask = Task {
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            choiceAwaitingAuthorization = nil
+        }
+    }
+
+    private func clearAwaitingAuthorization() {
+        awaitingAuthorizationTask?.cancel()
+        awaitingAuthorizationTask = nil
+        choiceAwaitingAuthorization = nil
+    }
+
+    /// 点搜索结果：收起键盘、面板回到 200 露出搜索，大头针移到该地点；不进运动设置。
     private func focusSearchResult(_ place: Place) {
-        guard hasConsent, model.page == .home else { return }
+        guard model.page == .home else { return }
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
         cancelPlannerLocation()
         didClaimInitialCamera = true
@@ -1000,13 +1183,13 @@ struct ContentView: View {
 
     /// 点一条最近使用：先把地图移到该地点，停一拍再进运动设置。两个动作都发生，地图先动。
     private func chooseDestinationRecent(_ place: Place) {
-        guard hasConsent, model.canChooseDestination, model.page == .home else {
-            // 还没同意地图服务或定位没就绪：走大头针那条流程，同意或就绪后进设置。
+        guard model.canChooseDestination, model.page == .home else {
+            // 定位没就绪：走大头针那条流程，就绪后进设置。
             chooseDestination(place)
             return
         }
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = .medium }
+        if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
         cancelPlannerLocation()
         didClaimInitialCamera = true
@@ -1024,8 +1207,6 @@ struct ContentView: View {
 
     private func choose(_ place: Place) {
         isDestinationFocused = false
-        // 搜索时升到了全高：收起键盘后回到中等高度，露出地图上的终点；其余高度保持不变。
-        if sheetDetent == .large { sheetDetent = .medium }
         withAnimation(motion) { model.choose(place) }
     }
 
@@ -1036,13 +1217,22 @@ struct ContentView: View {
     }
 
     /// 运动设置里点「开始」：进入算路中并起过场，过场决定何时进导航。
-    private func confirmSettings(touch: CGPoint?) {
-        if hasConsent { location.requestAuthorizationIfNeeded() }
+    /// 先截取「开始」那一刻的地图现场（按钮框、相机、路线），波浪开场要卷走的旧屏就是这一帧。
+    private func confirmSettings(source: CGRect?) {
+        let scene = StartTransitionScene(
+            source: source,
+            camera: RouteMapView.current?.camera,
+            routes: mapRoutes,
+            selectedRouteID: mapSelectedRouteID,
+            origin: mapOrigin,
+            destination: mapDestination,
+            destinationPin: model.destinationPinCoordinate,
+            centerFallback: mapCenter
+        )
         withAnimation(motion) { model.confirmSettings() }
         guard model.page == .calculating else { return }
-        // 1.3 定为 A（波纹与路线）；换成 B 只改 StartTransitionStyle.standard 一行。
         let style = StartTransitionStyle.standard
-        startTransitionTouch = touch
+        startTransitionScene = scene
         startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
     }
 
@@ -1091,12 +1281,11 @@ struct ContentView: View {
                 // 绕圈回到起点：小结不写终点名。
                 destinationName: context.isLoop ? nil : context.destination.name,
                 endedEarly: !arrived,
-                isTimedTrip: context.isTimedTrip,
                 targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
                 endedAt: .now,
                 startedAt: navigation.startedAt ?? .now
             )
-            endCard = makeEndCard(summary: summary, context: context)
+            endCard = makeEndCard(summary: summary)
             // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
             if let record = HistoryRecord(summary: summary) {
                 Task.detached(priority: .utility) { try? HistoryStore().append(record) }
@@ -1105,8 +1294,8 @@ struct ContentView: View {
         navigation.stop()
     }
 
-    /// 抽文案、判断节日；未成功时保留这次的出发数据，成功时不留。
-    private func makeEndCard(summary: WorkoutSummary, context: NavigationContext) -> EndCardSession {
+    /// 抽文案、判断节日。
+    private func makeEndCard(summary: WorkoutSummary) -> EndCardSession {
         let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = .current
@@ -1115,33 +1304,11 @@ struct ContentView: View {
         let holiday = EndCardHolidayDetector.holiday(on: summary.endedAt, gregorian: gregorian, lunar: lunar)
         var generator = SystemRandomNumberGenerator()
         let line = endCardPicker.draw(variant: variant, holiday: holiday, using: &generator)
-        let retry: EndCardRetry? = variant == .unsuccessful
-            ? EndCardRetry(
-                mode: context.isLoop ? .loop : .destination,
-                activity: context.activity,
-                minutes: summary.targetMinutes,
-                paceValue: context.pace.value,
-                place: context.isLoop ? nil : context.destination,
-                origin: context.origin
-            )
-            : nil
-        return EndCardSession(summary: summary, line: line, retry: retry)
-    }
-
-    /// 未成功卡点「再来一次」：清掉保留的数据，按同样的设置和出发点重新规划。
-    private func retryFromEndCard() {
-        guard let departure = endCard?.retry else { return }
-        endCard?.finish()
-        endCard = nil
-        activeContext = nil
-        withAnimation(motion) {
-            model.retry(departure.departure, from: departure.origin)
-        }
+        return EndCardSession(summary: summary, line: line)
     }
 
     /// 小结点"完成"：收起小结，回到选点页并清空已选地点，地图停在刚才的终点。
     private func finishSummary() {
-        endCard?.finish()
         endCard = nil
         activeContext = nil
         // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。
@@ -1152,86 +1319,25 @@ struct ContentView: View {
 
 private struct SearchKey: Equatable {
     let query: String
-    let hasConsent: Bool
     let manualOrigin: Coordinate?
 }
 
-/// 首次同意卡：一句标题、一句说明、完整说明入口，"同意并继续"之后紧接着弹系统定位权限。
-private struct ConsentCard: View {
-    let agree: () -> Void
-    let decline: () -> Void
-    @State private var showingInfo = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Image(systemName: "location.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 60, height: 60)
-                .background(Color.accentSoft, in: .circle)
-                .padding(.top, 22)
-                .accessibilityHidden(true)
-            Text("使用 Apple 地图规划路线")
-                .font(.title2.weight(.bold))
-                .padding(.top, 12)
-            Text("搜索词和路线坐标会发给 Apple 地图。你也可以手动选择起点。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-            Button("查看完整说明") { showingInfo = true }
-                .font(.subheadline)
-                .padding(.top, 6)
-            Spacer(minLength: 12)
-            Button(action: agree) {
-                Text("同意并继续")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            Button("暂不") { decline() }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 10)
-                .padding(.bottom, 4)
-        }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("使用 Apple 地图说明")
-        .sheet(isPresented: $showingInfo) {
-            InfoSheet()
-        }
-    }
+/// 按钮底：系统玻璃，和导航里那两颗圆钮同一套；开启「减弱透明度」时退回实底，保住对比度。
+/// 触发系统定位授权的那一按：允许后执行一次就清掉。
+private enum AwaitingChoice {
+    case place(Place)
+    case pin
 }
 
-/// 完整说明：服务全文和 Apple 地图隐私政策。
-private struct InfoSheet: View {
-    @Environment(\.dismiss) private var dismiss
+struct RecenterButtonSurface: ViewModifier {
+    let reduceTransparency: Bool
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("地图与地点服务") {
-                    Text(MapKitConsent.message)
-                        .font(.callout)
-                    if let url = URL(string: "https://www.apple.com.cn/legal/privacy/data/zh-cn/apple-maps/") {
-                        Link("Apple 地图与隐私", destination: url)
-                    }
-                }
-            }
-            .navigationTitle("使用说明")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background { Circle().fill(Color(uiColor: .systemBackground)) }
+        } else {
+            content.glassEffect(.regular.interactive(), in: .circle)
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -1242,7 +1348,7 @@ enum RecenterButtonState: Equatable {
     case unavailable
 }
 
-/// 浮在地图上的「回到原位」圆形按钮：点下就动镜头，不转圈、不禁用。
+/// 浮在地图上的「回到当前位置」圆形按钮：点下就动镜头，不转圈、不禁用。
 struct RecenterButton: View {
     let state: RecenterButtonState
     let reduceTransparency: Bool
@@ -1254,19 +1360,13 @@ struct RecenterButton: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                 .frame(width: 44, height: 44)
-            .background {
-                if reduceTransparency {
-                    Circle().fill(Color(uiColor: .systemBackground))
-                } else {
-                    Circle().fill(.regularMaterial)
-                }
-            }
-            .contentShape(Circle())
+                .modifier(RecenterButtonSurface(reduceTransparency: reduceTransparency))
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("回到原位")
+        .accessibilityLabel("回到当前位置")
         .accessibilityHint("将地图移回你所在的位置")
     }
 }
@@ -1336,33 +1436,6 @@ extension Animation {
     /// 默认临界阻尼；用户开启"减弱动态效果"时改为短暂的淡入淡出。
     static func standard(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)
-    }
-}
-
-/// 加载中的一行：转圈与说明文字。选点页与路线页共用。
-struct LoadingRow: View {
-    let text: String
-
-    var body: some View {
-        HStack {
-            ProgressView()
-            Text(text).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// 主按钮：高 54 全宽，主色底，onTint 18pt semibold，全圆。不可点时不透明度 0.35。
-struct PrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(Color.onAccent)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(Color.accentColor, in: .capsule)
-            .contentShape(.capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
     }
 }
 

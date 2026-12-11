@@ -33,9 +33,9 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         manager.desiredAccuracy = kCLLocationAccuracyBest
         // 起点要跟上实际位置：位置移动超过 5 米才回报，避免无谓刷新。
         manager.distanceFilter = 5
+        refreshUpdates()
     }
 
-    private var updatesAllowed = false
     // The prompt completion can precede our delegate update. Remember when access changed
     // so even another tap cannot use an approximate fix still held by MapKit.
     func currentPlannerAccess(at now: Date = .now) -> PlannerLocationAccess {
@@ -44,15 +44,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     var plannerAccuracyAuthorization: CLAccuracyAuthorization { manager.accuracyAuthorization }
-    var plannerUpdatesAllowed: Bool { updatesAllowed }
 
     func requestPlannerAuthorization() {
-        guard updatesAllowed, manager.authorizationStatus == .notDetermined else { return }
+        guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
     }
 
     func requestPlannerPreciseAuthorization(completion: @escaping @MainActor () -> Void) {
-        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+        guard Self.shouldUpdate(authorization: manager.authorizationStatus),
               manager.accuracyAuthorization == .reducedAccuracy else {
             completion()
             return
@@ -63,20 +62,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    /// System authorization and the app's Apple Maps consent are independent gates.
-    func setUpdatesAllowed(_ allowed: Bool) {
-        updatesAllowed = allowed
-        refreshUpdates()
-    }
-
-    /// 只在用户真正需要位置时（点「开始」）才弹系统授权；首次打开首页不主动索取。
+    /// 只在用户真正需要当前位置时才弹系统授权（首次点「回到当前位置」或「去这里」），冷启动不主动索取。
     func requestAuthorizationIfNeeded() {
         guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
     }
 
     private func refreshUpdates() {
-        if Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus) {
+        if Self.shouldUpdate(authorization: manager.authorizationStatus) {
             manager.startUpdatingLocation()
         } else {
             manager.stopUpdatingLocation()
@@ -84,8 +77,8 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    static func shouldUpdate(consented: Bool, authorization: CLAuthorizationStatus) -> Bool {
-        consented && (authorization == .authorizedAlways || authorization == .authorizedWhenInUse)
+    static func shouldUpdate(authorization: CLAuthorizationStatus) -> Bool {
+        authorization == .authorizedAlways || authorization == .authorizedWhenInUse
     }
 
     func clearError() {
@@ -100,14 +93,14 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard Self.shouldUpdate(consented: updatesAllowed, authorization: manager.authorizationStatus),
+        guard Self.shouldUpdate(authorization: manager.authorizationStatus),
               let value = locations.last else { return }
         coordinate = Coordinate(latitude: value.coordinate.latitude, longitude: value.coordinate.longitude)
         errorMessage = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard updatesAllowed, (error as? CLError)?.code != .locationUnknown else { return }
+        guard (error as? CLError)?.code != .locationUnknown else { return }
         errorMessage = error.localizedDescription
     }
 }
@@ -293,7 +286,7 @@ struct MapKitPlaceService: PlaceSearching {
         var cityName: String?
     }
 
-    /// 大头针所在位置的名称：优先用道路或地点名；取不到时为"地图上的位置"。
+    /// 大头针所在位置的名称：优先用道路、POI 或地点名；取不到时为"地图上的位置"。
     static func pinName(geocoded: GeocodedName?) -> String {
         if let geocoded, let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
            isStreetLevel(geocoded) {
@@ -302,10 +295,12 @@ struct MapKitPlaceService: PlaceSearching {
         return Place.unnamedPinName
     }
 
-    /// 单行地址里含有该名称、且比城市名多出一段（道路、门牌）时，名称才比区县更具体。
+    /// 名称可用判定：非空、不是纯城市名（name != cityName）、且有单行地址时即可用。
+    /// POI/地标名（如「外滩」「人民广场」）地址里不含它，不该被丢（Colo 规格三）。
     private static func isStreetLevel(_ geocoded: GeocodedName) -> Bool {
-        guard let address = geocoded.singleLineAddress, let name = geocoded.name else { return false }
-        return address.contains(name) && address != geocoded.cityName
+        guard let address = geocoded.singleLineAddress?.trimmingCharacters(in: .whitespaces), !address.isEmpty,
+              let name = geocoded.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return false }
+        return name != geocoded.cityName
     }
 
     /// 搜索结果的类别：由地图服务的兴趣点类别得到；没有对应图标的类别为 nil。

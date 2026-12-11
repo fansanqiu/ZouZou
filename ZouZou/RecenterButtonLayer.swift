@@ -1,0 +1,86 @@
+import SwiftUI
+import UIKit
+
+/// 浮在地图上的「回到原位」按钮的承载层。
+///
+/// 面板是 UIKit detent sheet：拖动时只有 presentation layer 在动，SwiftUI 的布局模型停在原位。
+/// 要让按钮跟面板同一拍，办法是在**同一个 CADisplayLink tick** 里读面板 presentation layer、
+/// 同时把按钮 frame 写回同一坐标系——读和写同频，中间不经过 @State。@State 中转会多一轮
+/// 渲染排队，120Hz 真机上按钮就一读一写慢半拍地追面板，看着是抖（模拟器 19fps 吞掉看不出来）。
+///
+/// 所以这里不再用 SwiftUI 的 `.offset` + @State 定位，而是：承载层是一个 `UIView`
+/// （`RecenterButtonLayer` 的 representable view，铺满地图），按钮那颗 SwiftUI 内容
+/// hosting 成子视图，位置由面板侧的 reporter 每 tick 直接 set frame。
+struct RecenterButtonLayer: UIViewRepresentable {
+    let state: RecenterButtonState
+    let reduceTransparency: Bool
+    let action: () -> Void
+    /// 面板 reporter 每 tick 放按钮位置时读的容器与 hosting view；这里补引用。
+    let placement: RecenterButtonPlacement
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> LayerView {
+        let layer = LayerView()
+        layer.placement = placement
+        context.coordinator.ensureHost(
+            for: RecenterButton(state: state, reduceTransparency: reduceTransparency, action: action),
+            in: layer
+        )
+        return layer
+    }
+
+    func updateUIView(_ layer: LayerView, context: Context) {
+        layer.placement = placement
+        context.coordinator.ensureHost(
+            for: RecenterButton(state: state, reduceTransparency: reduceTransparency, action: action),
+            in: layer
+        )
+        if let hostView = context.coordinator.host?.view {
+            placement.host = hostView
+        }
+        placement.container = layer
+    }
+
+    static func dismantleUIView(_ layer: LayerView, coordinator: Coordinator) {
+        coordinator.host?.view.removeFromSuperview()
+        coordinator.host = nil
+    }
+
+    final class Coordinator {
+        var host: UIHostingController<RecenterButton>?
+
+        func ensureHost(for button: RecenterButton, in layer: LayerView) {
+            if let host {
+                host.rootView = button
+                return
+            }
+            let host = UIHostingController(rootView: button)
+            host.view.backgroundColor = .clear
+            host.view.frame = .zero
+            host.view.isUserInteractionEnabled = true
+            layer.addSubview(host.view)
+            self.host = host
+        }
+    }
+
+    /// 铺满地图的透明承载层：只在自己那颗按钮的范围内命中，其余让给地图。
+    /// 不这么做，整片 map 的触摸都会被这块透明 view 吃掉。
+    final class LayerView: UIView {
+        weak var placement: RecenterButtonPlacement?
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let placement, let host = placement.host, host.superview === self,
+                  host.frame.contains(point) else { return nil }
+            let local = convert(point, to: host)
+            return host.hitTest(local, with: event) ?? host
+        }
+    }
+}
+
+/// 让面板 reporter 能拿到「该把按钮放哪个容器、按钮的 hosting view 在哪」。
+/// 两个都是弱引用持有，reporter 只是每 tick 读一下布局，不拥有。
+final class RecenterButtonPlacement {
+    weak var container: UIView?
+    weak var host: UIView?
+}
