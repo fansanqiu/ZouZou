@@ -14,7 +14,7 @@ struct WorkoutSummary: Identifiable, Equatable {
     var travelledCoordinates: [Coordinate] = []
     /// 终点名；绕圈为 nil。
     let destinationName: String?
-    /// 长按「结束」提前结束（没到终点）。
+    /// 点按「结束」提前结束（没到终点）。
     var endedEarly: Bool = false
     /// 所选配速（秒/公里）；点评快慢用。骑行也换算成分/公里。
     var targetPaceSecondsPerKilometer: Double = 0

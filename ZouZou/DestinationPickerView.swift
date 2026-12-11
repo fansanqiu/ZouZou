@@ -401,7 +401,7 @@ enum PickerLayout {
     }
 }
 
-/// 搜索框玻璃底：和导航「长按结束」提示那粒同套（`.regular in: .capsule`）；
+/// 搜索框玻璃底：`.regular in: .capsule`；
 /// 开启「减弱透明度」时退回实底胶囊，保住对比度。
 private struct SearchFieldSurface: ViewModifier {
     let reduceTransparency: Bool
