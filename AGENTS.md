@@ -13,23 +13,18 @@
 
 ### 动手之前
 
-1. 如果 `git config core.hooksPath` 没有输出，执行
-   `git config core.hooksPath .githooks`。刚克隆的仓库在这一步之前没有推送守卫。
-2. 执行 `git fetch origin --prune`。本地的 `main` 不可信：不 fetch，连它落后多少都看不出来。
-3. 如果是新任务，而 `git status --porcelain` 列出了改动，这些改动属于别的事。
-   告诉对方是哪些文件，然后执行
-   `git stash push -u -m "<这些改动像什么>"`，不要丢弃，并说明 `git stash pop` 可以取回。
-4. 从远端基线切分支，不要从当前检出的位置切：
-   `git switch --no-track -c <type>/<short-slug> origin/main`。`--no-track` 防止新分支把
-   `main` 当成上游。`<type>` 取 `feat`、`fix`、`chore`、`docs`（回滚用 `revert`）。一个任务一个分支。
-   不要直接在 `main` 或已冻结的 `develop` 上提交。从 `origin/main` 切分支，已经保证起点是最新的，不需要再在本地 `main` 上 `git pull --ff-only`。
+AirBuild 和其他 IDE 的 AI 共用这份规则。工具若不自动读 `AGENTS.md`，在该工具的项目规则里加一句「开工前先读仓库根目录的 `AGENTS.md`」，不用复制规则。具体命令见 [Git 工作流](docs/agents/git-workflow.md)。
+
+1. 用 `git status --short --branch` 确认目录、分支和未提交改动；如果 `git config --get core.hooksPath` 没有输出，执行 `git config --local core.hooksPath .githooks`。不要覆盖已有钩子配置。
+2. 执行 `git fetch origin --prune`。新任务从刚取到的 `origin/main` 在独立工作目录开短分支：功能用 `feat/`，修复用 `fix/`，文档用 `docs/`，维护用 `chore/`，回滚用 `revert/`。一个任务一条分支，不直接在 `main` 上提交。不移动、覆盖或自动暂存别人的草稿。
+3. 接手已有任务时，沿用交接给的分支和提交，不重复开分支。同一任务一次只让一个编辑方写入；并行任务用不同分支和目录。接手目录有未提交改动，先停并保留原样；干净且只落后时才快进。本地领先先确认是否有待推提交，双方都领先时保留两边并停下来说明，不自动变基或强推。
 
 ### 工作中
 
 - 只做被要求的事。改动范围变大时，停下来先问。
 - 不要为了让检查通过而修改 `.github/workflows/`、`.githooks/` 或仓库设置。
 
-### 开 PR 或更新 PR 之前
+### 完成任务、推送与交接
 
 1. 只暂存本任务改过的文件，逐个写路径：`git add <path>…`。不要用 `git add -A` 或 `git add .`。
 2. iOS CI 对每个 ready 的 `main` PR 必跑，验证合并候选。能在本机跑时，先跑 CI 跑的同一条命令：
@@ -41,25 +36,27 @@
    - 停下来，告诉对方哪些文件冲突、是谁的改动：`git log --oneline origin/main -- <file>`。
    - 展示冲突处两边的内容：`git show HEAD:<file>` 与 `git show origin/main:<file>`，给出三个选择：保留对方的、保留我们的、两者合并，等对方回答。
    - 在任务分支上执行 `git merge origin/main`，按选择编辑文件，用 `git diff --check` 确认没有残留冲突标记。然后 `git add <file>…`，重跑第 2 步，再 `git commit --no-edit`。把基线合进任务分支而不是 rebase，这样推送仍是普通推送。
-4. 推送：`git push -u origin HEAD`，然后开 PR：
-   `gh pr create --base main --title "<type>: <摘要>" --body-file <file>`，正文先写进该文件。不带 `--title` 和正文时 `gh` 会停下来交互提问。
-   PR 必须关联 issue，见下文「PR 的形状」。
-5. 检查失败时，读日志（`gh pr checks`，然后 `gh run view <run-id> --log-failed`），用大白话解释失败原因并提出修法。不要放宽检查。
+4. 本地任务改动完成并通过适用的检查后，由完成任务且有写权限的编辑方提交并推送**当前任务分支**。AirBuild 由 Pluso 推送自己做完的任务分支。真机未验也先推，标注「待真机验收」。无权限、分支分叉或推送失败时停下来说明；只在本机提交不算交接。
+5. 验证 GitHub 上该分支的提交号与本机一致，再在对应 Issue 或 PR 留下「分支｜已推送的提交号｜已验证／待验证｜下一步」，并把分支和提交号发给需求方。换 IDE 或构建前校对实际打开的目录和提交，AirBuild 以构建记录的来源为准。
+6. 新任务开一条指向 `main` 的 PR，已有 PR 就更新原分支。PR 必须关联 issue，见下文「PR 的形状」。检查失败时读日志（`gh pr checks`，然后 `gh run view <run-id> --log-failed`），说明原因并修复，不放宽检查。
+
+### 合并与发包前
+
+推送任务分支不等于合并、发 TestFlight 或上架。常规合并要等适用的真机验收和必需检查通过，再由三球明确指定可合并的 PR；跳过真机验收也须由她明确确认。合并前核对批准的版本与 PR 最新提交一致；有新提交时重新确认。测试包和正式发布分别听从明确指令。
 
 ### 合并之后
 
 1. 确认 `gh pr view <number> --json state` 输出 `MERGED`。
 2. 执行 `git fetch origin --prune`，让后续步骤看到合并后的基线。
-3. `git switch --detach origin/main`，然后 `git branch -D <branch>`。必须用 `-D`：squash 合并后分支自己的提交不会进入基线，`-d` 会拒绝。第 1 步的已合并状态证明没有东西丢失。
-4. 已合并的本仓库短分支会自动清理。如果远端分支仍在，不要盲删：它可能已经有新提交或并非短分支。
-5. 如果 `git stash list` 里还有开工时存起来的改动，提醒对方，并询问是否用 `git stash pop` 取回。不要 drop。
+3. 不自动删除本地分支，也不切换正在编辑的目录。只提示哪些任务目录已可收尾；移除前先确认没有未提交文件或合并后新增的提交，并且不再有人使用。
+4. GitHub 只按现有规则清理已合入本仓库且没再更新的远程短分支。如果远端分支仍在，不要盲删。
 
 ### 已合入的改动出了问题
 
 用一个新改动撤销，不要改写历史：
 
 1. 找到已合入的提交：`git log --oneline origin/main`。提交主题里带 PR 编号。
-2. `git switch --no-track -c revert/<number> origin/main`，然后
+2. 按「动手之前」从最新 `origin/main` 在独立目录建 `revert/<number>`，然后
    `git revert --no-edit <sha>`（合并提交要用 `git revert --no-edit -m 1 <sha>`）。
 3. 像其他任务一样开 PR，标题写成 `fix: 回滚 #<number> <撤销了什么>`，git 自带的 `Revert "…"` 主题通不过标题检查。回滚 PR 同样需要关联 issue：没有现成 issue 就先 `gh issue create` 描述这次回滚。被回滚的改动仍留在历史里，所以回滚这次回滚就能恢复它。
 
