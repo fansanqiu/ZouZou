@@ -77,8 +77,8 @@ struct StartTransitionView: View {
         return Image(uiImage: capture.image)
             .resizable()
             .frame(width: size.width, height: size.height)
-            // Gather ≤36 pt, ripple ≤10 pt, edge clamp ≤0.5 pt/axis.
-            .layerEffect(shader, maxSampleOffset: CGSize(width: 47, height: 47))
+            // Gather ≤65 pt, ripple ≤10 pt, edge clamp ≤0.5 pt/axis; round up to 76 pt.
+            .layerEffect(shader, maxSampleOffset: CGSize(width: 76, height: 76))
             .ignoresSafeArea()
             .accessibilityHidden(true)
     }

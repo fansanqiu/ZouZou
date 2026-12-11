@@ -13,7 +13,7 @@ enum StartTransitionStyle: String, CaseIterable, Sendable {
 /// 开始过场的纯时序；由视图负责盖住旧界面、在下面挂载导航，再用波浪揭开。
 struct StartTransition: Equatable, Sendable {
     struct WaveFrame: Equatable, Sendable {
-        /// 当前蓄力，从 0 到 1。
+        /// 全局蓄力，从 0 到 1；揭幕时保持峰值，让着色器只在波前附近释放。
         let gather: Double
         /// 波前从原点到尾迹完全离场的缓动进度，从 0 到 1。
         let travel: Double
@@ -39,7 +39,6 @@ struct StartTransition: Equatable, Sendable {
     static let waveAnticipationSeconds: TimeInterval = 0.26
     static let waveTravelSeconds: TimeInterval = 0.48
     static let waveStrikeSeconds: TimeInterval = 0.17
-    static let waveReleaseSeconds: TimeInterval = 0.25
     /// 最快的路线也可以在初始开场结束前让底下的实时导航挂载。
     static let wavePreparationSeconds: TimeInterval = 0.15
     /// 若系统面板一直未就位，淡出而不揭露未就绪的导航。
@@ -124,7 +123,7 @@ struct StartTransition: Equatable, Sendable {
         return max(shortest, routeReadyAt.timeIntervalSince(startedAt))
     }
 
-    /// 持续蓄力，面板就位后从当前值冲到峰值，再随波前释放。
+    /// 持续蓄力，面板就位后从当前值冲到峰值，再把局部释放交给着色器。
     func waveFrame(at now: Date, navigationMounted: Bool) -> WaveFrame {
         guard usesWave, !isCancelled else { return WaveFrame(gather: 0, travel: 0) }
         // 面板需要已经就位，且导航仍在快照底下，才能蓄到峰值并打开快照。
@@ -134,23 +133,28 @@ struct StartTransition: Equatable, Sendable {
         let launchAt = startedAt.addingTimeInterval(waveStartElapsed)
         if now < launchAt {
             let progress = now.timeIntervalSince(strikeAt) / launchAt.timeIntervalSince(strikeAt)
-            let strike = 1 - pow(1 - progress, 3)
             let initial = waitingGather(at: strikeAt)
-            return WaveFrame(gather: initial + (1 - initial) * strike, travel: 0)
+            return WaveFrame(gather: initial + (1 - initial) * Self.smoothstep(progress), travel: 0)
         }
-        // 和相位使用同一个揭幕起点与结束点，边界帧恰好是 0 和 1。
-        let releaseEndsAt = startedAt.addingTimeInterval(waveStartElapsed + Self.waveReleaseSeconds)
+        // 和相位使用同一个结束点；只有快照完全透明的终帧才清空全局蓄力。
         let waveEndsAt = startedAt.addingTimeInterval(waveStartElapsed + Self.waveTravelSeconds)
-        let sinceLaunch = now.timeIntervalSince(launchAt)
-        let release = min(1, sinceLaunch / releaseEndsAt.timeIntervalSince(launchAt))
-        let progress = min(1, sinceLaunch / waveEndsAt.timeIntervalSince(launchAt))
-        return WaveFrame(gather: pow(1 - release, 2), travel: 1 - pow(1 - progress, 1.5))
+        if now >= waveEndsAt { return WaveFrame(gather: 0, travel: 1) }
+        let progress = now.timeIntervalSince(launchAt) / waveEndsAt.timeIntervalSince(launchAt)
+        return WaveFrame(gather: 1, travel: Self.smoothstep(progress))
     }
 
     private func waitingGather(at now: Date) -> Double {
         let time = max(0, now.timeIntervalSince(startedAt))
-        // 平滑起步，之后快速蓄力并持续缓慢向 0.67 靠近。
-        return 0.67 * (1 - exp(-time / 0.55)) * (1 - exp(-time / 0.045))
+        let routeGather = 0.54 * (1 - exp(-time / 0.55)) * (1 - exp(-time / 0.045))
+        guard let navigationStart else { return routeGather }
+        // 允许挂载后平滑加力，仍留超过 0.22 给面板就位后的最后一击。
+        let mountedTime = max(0, now.timeIntervalSince(startedAt.addingTimeInterval(navigationStart)))
+        let presentationGather = 0.24 * (1 - exp(-mountedTime / 0.47)) * (1 - exp(-mountedTime / 0.065))
+        return routeGather + presentationGather
+    }
+
+    private static func smoothstep(_ progress: Double) -> Double {
+        progress * progress * (3 - 2 * progress)
     }
 
     func phase(at now: Date) -> Phase {

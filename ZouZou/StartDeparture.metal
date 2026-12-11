@@ -25,10 +25,12 @@ using namespace metal;
         // Inverse radial mapping: read farther out to draw the photo inward. Use a longer
         // falloff than the web reference so the upper map moves even with Start near the bottom.
         // d * exp(-d / falloff) peaks at d = falloff; normalize there and cap the peak.
-        float falloff = max(1.0, 0.65 * farthest);
+        float falloff = max(1.0, 0.70 * farthest);
         float unit = distance / falloff;
-        float peak = min(36.0, 0.16 * falloff * 0.36787944);
-        float pull = saturate(gather) * peak * unit * exp(1.0 - unit);
+        float peak = min(65.0, 0.114 * falloff);
+        // The clock keeps gather loaded during the sweep; only the approaching rim relaxes it.
+        float compression = 1.0 - opening * (1.0 - smoothstep(-7.0, 38.0, gap));
+        float pull = saturate(gather) * compression * peak * unit * exp(1.0 - unit);
 
         // The image bends just ahead of the colored crest. No additional texture reads.
         float push = smoothstep(-5.0, 3.0, gap) * (1.0 - smoothstep(3.0, 26.0, gap));
