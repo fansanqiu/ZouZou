@@ -222,7 +222,7 @@ struct ContentView: View {
         layoutContent
         // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
         .onChange(of: navigation.state) { _, state in
-            if state == .arrived { finishNavigation(arrived: true) }
+            if state == .arrived { finishNavigation() }
         }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: model.selectedPlace)
@@ -234,11 +234,10 @@ struct ContentView: View {
         .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
             navigation.refreshOutcome?.effects.haptic == .error ? .error : .success
         }
-        // 到达 → 小结时 .success；长按结束的 .impact(.medium) 在「结束」按钮里。
-        // 未成功卡没有触感（规格 §六），哪怕不是长按结束的。
+        // 手动结束给一次 .success；自动到达时仅成功小结给触感（规格 §六）。
         .sensoryFeedback(.success, trigger: summary?.id) { _, _ in
             guard let summary else { return false }
-            return EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success
+            return summary.endedEarly || EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success
         }
     }
 
@@ -1261,10 +1260,10 @@ struct ContentView: View {
     }
 
     /// 结束或到达：先记下小结（导航停止会清空这些状态），再停导航并显示小结。
-    private func finishNavigation() { finishNavigation(arrived: false) }
-
-    private func finishNavigation(arrived: Bool) {
+    private func finishNavigation() {
         guard navigation.isActive else { return }
+        // 若定位已判定到达，即使点按先于 onChange 被处理，也按到达记录。
+        let arrived = navigation.state == .arrived
         if let context = activeContext {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。

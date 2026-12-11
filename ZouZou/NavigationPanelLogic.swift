@@ -1,6 +1,6 @@
 import Foundation
 
-/// 导航底部面板的纯逻辑：三列读数、收起/展开、长按结束。
+/// 导航底部面板的纯逻辑：三列读数、收起/展开。
 /// 不依赖 SwiftUI，命令行工具链下也能直接跑测试。
 enum NavigationPanelMetrics {
     /// 剩余分钟：四舍五入到整分钟，最少 0。
@@ -129,66 +129,6 @@ enum NavigationPanelState: Equatable, Sendable {
         if distance <= -dragThreshold { return .expanded }
         if distance >= dragThreshold { return .collapsed }
         return state
-    }
-}
-
-/// 长按结束的状态机：按下 → 1 秒完成；不到 0.3 秒松手算单击。
-struct HoldToEndMachine: Equatable, Sendable {
-    enum Phase: Equatable, Sendable {
-        case idle
-        case pressing(startedAt: Date)
-        case completed
-    }
-
-    enum Event: Equatable, Sendable {
-        case began
-        /// 按满 1 秒：给一次成功触感并结束。
-        case completed
-        /// 松手但没到 1 秒：填充回退，不结束。
-        case cancelled
-        /// 单击（不到 0.3 秒）：浮提示，不结束、不触感。
-        case tap
-        case ignored
-    }
-
-    static let holdSeconds: TimeInterval = 1
-    static let tapSeconds: TimeInterval = 0.3
-    static let releaseSeconds: TimeInterval = 0.15
-
-    private(set) var phase: Phase = .idle
-
-    var isPressing: Bool {
-        if case .pressing = phase { return true }
-        return false
-    }
-
-    var isCompleted: Bool { phase == .completed }
-
-    mutating func press(at date: Date) -> Event {
-        guard phase == .idle else { return .ignored }
-        phase = .pressing(startedAt: date)
-        return .began
-    }
-
-    mutating func update(at date: Date) -> Event {
-        guard case let .pressing(startedAt) = phase else { return .ignored }
-        guard date.timeIntervalSince(startedAt) >= Self.holdSeconds else { return .ignored }
-        phase = .completed
-        return .completed
-    }
-
-    mutating func release(at date: Date) -> Event {
-        guard case let .pressing(startedAt) = phase else { return .ignored }
-        guard date.timeIntervalSince(startedAt) < Self.holdSeconds else {
-            phase = .completed
-            return .completed
-        }
-        phase = .idle
-        return date.timeIntervalSince(startedAt) < Self.tapSeconds ? .tap : .cancelled
-    }
-
-    mutating func reset() {
-        phase = .idle
     }
 }
 

@@ -165,7 +165,7 @@ struct NavigationMapModeButton: View {
 /// 三列读数常在；「换一条」和「结束」只在展开时出现。
 struct NavigationPanelContent: View {
     let navigation: NavigationController
-    /// 长按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
+    /// 点按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
     let finish: () -> Void
     /// 收起 / 展开由 sheet 的档位决定，这里只决定多显示什么。
     let isExpanded: Bool
@@ -263,7 +263,7 @@ struct NavigationPanelContent: View {
             refreshRow
 
             // 隐藏地图的画面（粒子 / 静态指针 / 到点提示条）由 ContentView 按 mapMode 整屏覆盖。
-            HoldToEndButton(action: finish)
+            EndWorkoutButton(action: finish)
         }
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(
@@ -438,122 +438,23 @@ enum NavigationPanelMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 「结束」：长按 1 秒才生效（单击无效），按住时从左到右填黑 28%。
-/// 1 秒到给一次成功触感并结束；单击浮一句「长按 1 秒结束」1.4 秒。
-struct HoldToEndButton: View {
-    /// 按住多久才结束（范三球 12-07 改回 1 秒）。
-    static let holdSeconds: Double = HoldToEndMachine.holdSeconds
+private struct EndWorkoutButton: View {
     let action: () -> Void
-    @State private var machine = HoldToEndMachine()
-    @State private var showsHint = false
-    @State private var hapticCount = 0
-    @State private var hasFired = false
-    @State private var hintTask: Task<Void, Never>?
-
-    private var showsFill: Bool { machine.isPressing || machine.isCompleted }
-
-    private var fillAnimation: Animation {
-        machine.isPressing
-            ? .linear(duration: HoldToEndMachine.holdSeconds)
-            : .easeOut(duration: HoldToEndMachine.releaseSeconds)
-    }
+    @State private var hasFinished = false
 
     var body: some View {
-        VStack(spacing: 1) {
+        Button {
+            guard !hasFinished else { return }
+            hasFinished = true
+            action()
+        } label: {
             Text("结束")
                 .font(.headline)
-            Text("长按 1 秒")
-                .font(.caption2)
-                .opacity(0.85)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(Color.danger, in: .capsule)
+                .contentShape(.capsule)
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 54)
-        .background {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Color.danger
-                    Color.black.opacity(0.28)
-                        .frame(width: showsFill ? proxy.size.width : 0)
-                        .animation(fillAnimation, value: showsFill)
-                }
-            }
-        }
-        .clipShape(.capsule)
-        .contentShape(.capsule)
-        .overlay(alignment: .top) {
-            if showsHint {
-                Text("长按 1 秒结束")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .glassEffect(.regular, in: .capsule)
-                    .fixedSize()
-                    .offset(y: -40)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
-        }
-        .onLongPressGesture(minimumDuration: HoldToEndMachine.holdSeconds, maximumDistance: 30) {
-            completeIfNeeded()
-        } onPressingChanged: { pressing in
-            if pressing {
-                startPress()
-            } else {
-                endPress()
-            }
-        }
-        .sensoryFeedback(.success, trigger: hapticCount)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("结束，长按 1 秒")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { fire() }
-        .accessibilityAction(named: "结束") { fire() }
-        .onDisappear { hintTask?.cancel() }
-    }
-
-    private func startPress() {
-        hintTask?.cancel()
-        if showsHint { withAnimation(.easeOut(duration: 0.15)) { showsHint = false } }
-        if machine.isCompleted {
-            machine.reset()
-            hasFired = false
-        }
-        _ = machine.press(at: .now)
-    }
-
-    private func endPress() {
-        switch machine.release(at: .now) {
-        case .completed:
-            completeIfNeeded()
-        case .tap:
-            flashHint()
-        default:
-            break
-        }
-    }
-
-    /// 长按回调与松手回调的先后顺序不固定：两个入口都走这里，按状态机去重。
-    private func completeIfNeeded() {
-        if machine.update(at: .now) == .completed || machine.isCompleted {
-            fire()
-        }
-    }
-
-    private func fire() {
-        guard !hasFired else { return }
-        hasFired = true
-        hapticCount += 1
-        action()
-    }
-
-    private func flashHint() {
-        hintTask?.cancel()
-        withAnimation(.easeOut(duration: 0.2)) { showsHint = true }
-        hintTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.4))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { showsHint = false }
-        }
+        .buttonStyle(.plain)
     }
 }

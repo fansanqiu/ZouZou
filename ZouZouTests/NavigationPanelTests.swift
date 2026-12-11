@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import ZouZou
 
-/// #56 导航底部面板：三列读数、收起/展开、长按结束状态机。
+/// #56 导航底部面板：三列读数、收起/展开。
 struct NavigationPanelTests {
     private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
 
@@ -145,76 +145,6 @@ struct NavigationPanelTests {
         #expect(NavigationPanelState.afterDrag(
             from: .expanded, translation: 5, predictedEnd: 120
         ) == .collapsed)
-    }
-
-    // MARK: - 长按结束
-
-    @Test func pressingStartsTheFill() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        #expect(machine.press(at: start) == .began)
-        #expect(machine.isPressing)
-    }
-
-    @Test func completionOnlyHappensAtOneSecond() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(0.99)) == .ignored)
-        #expect(machine.isPressing)
-        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
-        #expect(machine.isCompleted)
-    }
-
-    @Test func releaseAfterCompletionDoesNothing() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.update(at: start.addingTimeInterval(1)) == .completed)
-        #expect(machine.release(at: start.addingTimeInterval(1.1)) == .ignored)
-        #expect(machine.isCompleted)
-    }
-
-    @Test func quickTapAsksForTheHintWithoutEnding() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.release(at: start.addingTimeInterval(0.29)) == .tap)
-        #expect(machine.phase == .idle)
-    }
-
-    @Test func holdingPastTapThresholdThenReleasingCancels() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.release(at: start.addingTimeInterval(0.31)) == .cancelled)
-        #expect(machine.phase == .idle)
-    }
-
-    @Test func releasingAtTheHoldDurationStillCompletes() {
-        // 松手回调和长按回调的先后顺序不固定；到点松手也算完成。
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.release(at: start.addingTimeInterval(1)) == .completed)
-        #expect(machine.isCompleted)
-    }
-
-    @Test func pressingAgainWhileHoldingIsIgnored() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        #expect(machine.press(at: start.addingTimeInterval(1)) == .ignored)
-    }
-
-    @Test func resetReturnsToIdle() {
-        var machine = HoldToEndMachine()
-        let start = time(10, 0)
-        _ = machine.press(at: start)
-        _ = machine.update(at: start.addingTimeInterval(1))
-        machine.reset()
-        #expect(machine.phase == .idle)
-        #expect(machine.press(at: start.addingTimeInterval(3)) == .began)
     }
 
     // MARK: - 定位按钮：跟随 / 总览
