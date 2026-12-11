@@ -1,11 +1,15 @@
 import SwiftUI
+import MapKit
+import DistortionWavesKit
 
 /// 点「开始」到进导航之间盖在整屏上的过场。什么时候结束由 `StartTransition` 决定，这里只按经过的秒数画。
-/// 全部用 SwiftUI 原生的 `TimelineView`、`Canvas` 与材质，不需要 Metal。
+/// A 的开场是 DistortionWave（Metal 波浪，追加六）：从「开始」按钮向上卷过整屏，把「开始」那一刻的
+/// 地图现场卷走、露出暗场；波浪约 0.67 秒盖满后，进入暗场等路线、路线生长。时序仍由 `StartTransition`
+/// 的相位机驱动（盖屏 / 进导航 / 兜底 / 取消），波浪只负责视觉层。
 struct StartTransitionView: View {
     let transition: StartTransition
-    /// 波纹起点（全局坐标）：「开始」按钮的中心；拿不到时取屏幕下方中央。
-    let touch: CGPoint?
+    /// 「开始」那一刻的地图现场：波浪的开场源（按钮框）与要卷走的旧屏内容。
+    let scene: StartTransitionScene?
     /// 算好的推荐路线；还没回来时为空。
     let route: [Coordinate]
     let cancel: () -> Void
@@ -33,6 +37,9 @@ struct StartTransitionView: View {
 
     /// A 是暗场：取消按钮和读屏都按深色处理。
     private var isDark: Bool { transition.style == .ripple && !transition.reduceMotion }
+
+    /// 波浪已发出：视图一挂上就翻 true，DistortionWave 从 0 播到 1（它靠 `isRevealed` 的变化起播）。
+    @State private var waveSent = false
 
     @ViewBuilder
     private func stage(elapsed t: Double) -> some View {
@@ -77,67 +84,91 @@ struct StartTransitionView: View {
             .foregroundStyle(.primary)
     }
 
-    // MARK: - A｜波纹与路线
+    // MARK: - A｜DistortionWave 波浪与暗场路线
 
     nonisolated private static let dim = 0.62
     nonisolated private static let fringeRed = Color(red: 1, green: 0.38, blue: 0.48)
     nonisolated private static let fringeCyan = Color(red: 0.38, green: 0.78, blue: 1)
 
+    /// 追加六：底部按钮向上卷（.vertical）、蓝青海洋色、全屏无圆角、深浅自动跟随（appearance 默认）。
+    nonisolated private static var waveStyle: DistortionWaveStyle {
+        var style = DistortionWaveStyle(type: .vertical)
+        style.anticipation = StartTransition.waveAnticipationSeconds
+        style.travel = StartTransition.waveTravelSeconds
+        style.cornerRadius = 0
+        style.palette = .ocean
+        return style
+    }
+
+    /// 波浪的开场源：「开始」按钮的屏幕坐标；拿不到时取屏幕下方中央一段（过场可兜底）。
+    private func waveSource(in size: CGSize) -> CGRect {
+        scene?.source ?? CGRect(x: size.width / 2 - 90, y: size.height - 170, width: 180, height: 60)
+    }
+
+    /// 波浪的 lean 点：按钮中心。
+    private var waveFocus: CGPoint? {
+        guard let source = scene?.source else { return nil }
+        return CGPoint(x: source.midX, y: source.midY)
+    }
+
+    private var waveMapContent: some View {
+        WaveContentMap(
+            camera: scene?.camera,
+            routes: scene?.routes ?? [],
+            selectedRouteID: scene?.selectedRouteID,
+            origin: scene?.origin,
+            destination: scene?.destination,
+            destinationPin: scene?.destinationPin,
+            centerFallback: scene?.centerFallback
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private func rippleStage(_ t: Double) -> some View {
+        ZStack {
+            // 波浪层：content = 被卷走的旧屏（地图副本），revealed = 卷过后的暗场底。
+            GeometryReader { proxy in
+                DistortionWave(
+                    isRevealed: waveSent,
+                    source: waveSource(in: proxy.size),
+                    focus: waveFocus,
+                    style: Self.waveStyle
+                ) {
+                    waveMapContent
+                } revealed: {
+                    Color.black.opacity(Self.dim).ignoresSafeArea()
+                }
+            }
+            .ignoresSafeArea()
+            // 暗场内容（呼吸圈 / 生长中的路线）盖在波浪之上：波浪盖满后才开始画。
+            postField(t)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("正在规划路线")
+        .onAppear { waveSent = true }
+    }
+
+    /// 波浪盖满之后的暗场内容：路线从起点长到终点；路线还没回来时中央一圈轻轻呼吸，表示还在算。
+    private func postField(_ t: Double) -> some View {
         let growStart = transition.growStart
         let route = route
-        let touch = touch
         let accent = Color(uiColor: Theme.accent)
-        return GeometryReader { proxy in
-            let frame = proxy.frame(in: .global)
-            Canvas { context, size in
-                let origin = touch.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
-                    ?? CGPoint(x: size.width / 2, y: size.height - 60)
-                Self.drawRipple(in: &context, size: size, origin: origin,
-                                progress: Self.easeOut(t / StartTransition.rippleSeconds))
-                let routeBox = CGRect(x: 40, y: size.height * 0.22, width: size.width - 80, height: size.height * 0.42)
-                if let growStart, t >= growStart, route.count > 1 {
-                    let grow = Self.easeInOut((t - growStart) / StartTransition.growSeconds)
-                    Self.drawRoute(in: &context, route: route, box: routeBox, progress: grow, accent: accent)
-                } else if t >= StartTransition.rippleSeconds {
-                    // 路线还没回来：暗场中央一圈轻轻呼吸，表示还在算。
-                    let breath = 0.5 + 0.5 * sin(t * 4)
-                    let radius = 10 + 6 * breath
-                    let center = CGPoint(x: routeBox.midX, y: routeBox.midY)
-                    context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                          width: radius * 2, height: radius * 2)),
-                                   with: .color(.white.opacity(0.15 + 0.2 * breath)), lineWidth: 1.5)
-                }
+        return Canvas { context, size in
+            let routeBox = CGRect(x: 40, y: size.height * 0.22, width: size.width - 80, height: size.height * 0.42)
+            if let growStart, t >= growStart, route.count > 1 {
+                let grow = Self.easeInOut((t - growStart) / StartTransition.growSeconds)
+                Self.drawRoute(in: &context, route: route, box: routeBox, progress: grow, accent: accent)
+            } else if t >= StartTransition.waveCoverSeconds {
+                let breath = 0.5 + 0.5 * sin(t * 4)
+                let radius = 10 + 6 * breath
+                let center = CGPoint(x: routeBox.midX, y: routeBox.midY)
+                context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                                      width: radius * 2, height: radius * 2)),
+                               with: .color(.white.opacity(0.15 + 0.2 * breath)), lineWidth: 1.5)
             }
         }
         .ignoresSafeArea()
-        .accessibilityElement()
-        .accessibilityLabel("正在规划路线")
-    }
-
-    /// 波纹从触点扩到最远的屏幕角：圈内压暗，圈边一道带红青色散的亮环，扩满后亮环消失、整屏保持暗场。
-    nonisolated private static func drawRipple(in context: inout GraphicsContext, size: CGSize,
-                                               origin: CGPoint, progress: Double) {
-        let full = CGRect(origin: .zero, size: size)
-        guard progress < 1 else {
-            context.fill(Path(full), with: .color(.black.opacity(dim)))
-            return
-        }
-        let corners = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: 0, y: size.height),
-                       CGPoint(x: size.width, y: size.height)]
-        let reach = corners.map { hypot($0.x - origin.x, $0.y - origin.y) }.max() ?? 0
-        let radius = reach * progress
-        func circle(_ r: CGFloat) -> Path {
-            Path(ellipseIn: CGRect(x: origin.x - r, y: origin.y - r, width: r * 2, height: r * 2))
-        }
-        context.fill(circle(radius), with: .color(.black.opacity(dim)))
-        var ring = context
-        ring.addFilter(.blur(radius: 5))
-        ring.blendMode = .plusLighter
-        let fade = 1 - progress
-        ring.stroke(circle(radius + 4), with: .color(fringeRed.opacity(0.5 * fade)), lineWidth: 4)
-        ring.stroke(circle(radius), with: .color(.white.opacity(0.6 * fade)), lineWidth: 4)
-        ring.stroke(circle(max(0, radius - 4)), with: .color(fringeCyan.opacity(0.5 * fade)), lineWidth: 4)
     }
 
     /// 路线按形状缩放进框里，从起点长到 `progress`：底下一层绿色辉光，两侧各错开 1.5pt 的红青色散，再描主线。

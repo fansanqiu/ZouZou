@@ -42,6 +42,7 @@
 		100000000000000000000099 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000099 /* HistoryView.swift */; };
 		100000000000000000000100 /* StartTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000100 /* StartTransition.swift */; };
 		100000000000000000000102 /* StartTransitionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000102 /* StartTransitionView.swift */; };
+		100000000000000000000107 /* WaveContentMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000107 /* WaveContentMap.swift */; };
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
@@ -107,6 +108,7 @@
 		200000000000000000000099 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		200000000000000000000100 /* StartTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransition.swift; sourceTree = "<group>"; };
 		200000000000000000000102 /* StartTransitionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionView.swift; sourceTree = "<group>"; };
+		200000000000000000000107 /* WaveContentMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveContentMap.swift; sourceTree = "<group>"; };
 		200000000000000000000103 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
 		200000000000000000000104 /* StartTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionTests.swift; sourceTree = "<group>"; };
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
@@ -181,6 +183,7 @@
 				200000000000000000000099 /* HistoryView.swift */,
 				200000000000000000000100 /* StartTransition.swift */,
 				200000000000000000000102 /* StartTransitionView.swift */,
+				200000000000000000000107 /* WaveContentMap.swift */,
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
@@ -239,6 +242,9 @@
 			dependencies = (
 			);
 			name = ZouZou;
+			packageProductDependencies = (
+				X0000000000000000000000P2 /* DistortionWavesKit */,
+			);
 			productName = ZouZou;
 			productReference = 20000000000000000000000A /* 走走.app */;
 			productType = "com.apple.product-type.application";
@@ -290,6 +296,9 @@
 				en,
 			);
 			mainGroup = 500000000000000000000001;
+			packageReferences = (
+				X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
+			);
 			productRefGroup = 500000000000000000000004 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -299,6 +308,25 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		X0000000000000000000000P2 /* DistortionWavesKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = X0000000000000000000000P1 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			productName = DistortionWavesKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A000000000000000000000002 /* Resources */ = {
@@ -352,6 +380,7 @@
 				100000000000000000000099 /* HistoryView.swift in Sources */,
 				100000000000000000000100 /* StartTransition.swift in Sources */,
 				100000000000000000000102 /* StartTransitionView.swift in Sources */,
+				100000000000000000000107 /* WaveContentMap.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
 				100000000000000000000070 /* VoiceAnnouncer.swift in Sources */,
@@ -439,7 +468,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -466,7 +495,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou;
 				PRODUCT_MODULE_NAME = ZouZou;
 				PRODUCT_NAME = "走走";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -485,7 +514,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 6.0;
@@ -501,7 +530,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sanqiu.routeplanner.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jinghanpeng.zouzou.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 6.0;

@@ -12,10 +12,11 @@ struct StartTransitionTests {
         var transition = StartTransition(style: .ripple, reduceMotion: false, startedAt: start)
         transition.routeReady(at: at(0.2))
 
+        // 波浪开场 0.67 秒：路线就算马上回来也要等波浪盖满才开始生长（追加六）。
         #expect(transition.phase(at: at(0.1)) == .opening)
         #expect(transition.phase(at: at(1.0)) == .growing)
-        #expect(!transition.entersNavigation(at: at(1.14)))
-        #expect(transition.entersNavigation(at: at(1.16)))
+        #expect(!transition.entersNavigation(at: at(1.45)))
+        #expect(transition.entersNavigation(at: at(1.49)))
     }
 
     @Test func rippleHoldsTheDarkSceneUntilTheRouteArrivesThenGrowsIt() {
@@ -107,8 +108,8 @@ extension StartTransitionTests {
             // 刚开始那一拍：波纹还没扩满 / 模糊还没成形，面板与候选路线都还在。
             #expect(!transition.coversScreen(at: at(0)))
             #expect(!transition.coversScreen(at: at(transition.openingSeconds - 0.01)))
-            // 开场走完（波纹扩满、模糊成形）才算盖住。
-            #expect(transition.coversScreen(at: at(transition.openingSeconds)))
+            // 开场走完（波浪盖满、模糊成形）才算盖住；+0.01 避开 Date 在大数上的量化误差。
+            #expect(transition.coversScreen(at: at(transition.openingSeconds + 0.01)))
         }
     }
 

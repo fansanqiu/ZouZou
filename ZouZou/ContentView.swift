@@ -2,6 +2,7 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
+
 struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
@@ -100,9 +101,9 @@ struct ContentView: View {
     @State private var recentChoiceTask: Task<Void, Never>?
     /// 点「开始」到进导航之间的过场；进了导航、过了 2.5 秒兜底、取消或失败后为 nil。
     @State private var startTransition: StartTransition?
-    /// 波纹起点：「开始」按钮中心（全局坐标）。
-    @State private var startTransitionTouch: CGPoint?
-    /// 过场已经把整屏盖住（波纹扩满 / 模糊成形）：到这一步才撤面板、清候选路线。
+    /// 点「开始」那一刻的地图现场（按钮框、相机、路线）：波浪开场要卷走的旧屏。
+    @State private var startTransitionScene: StartTransitionScene?
+    /// 过场已经把整屏盖住（波浪盖满 / 模糊成形）：到这一步才撤面板、清候选路线。
     @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -198,7 +199,7 @@ struct ContentView: View {
         }
         .overlay {
             if let startTransition {
-                StartTransitionView(transition: startTransition, touch: startTransitionTouch,
+                StartTransitionView(transition: startTransition, scene: startTransitionScene,
                                     route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
@@ -1216,11 +1217,22 @@ struct ContentView: View {
     }
 
     /// 运动设置里点「开始」：进入算路中并起过场，过场决定何时进导航。
-    private func confirmSettings(touch: CGPoint?) {
+    /// 先截取「开始」那一刻的地图现场（按钮框、相机、路线），波浪开场要卷走的旧屏就是这一帧。
+    private func confirmSettings(source: CGRect?) {
+        let scene = StartTransitionScene(
+            source: source,
+            camera: RouteMapView.current?.camera,
+            routes: mapRoutes,
+            selectedRouteID: mapSelectedRouteID,
+            origin: mapOrigin,
+            destination: mapDestination,
+            destinationPin: model.destinationPinCoordinate,
+            centerFallback: mapCenter
+        )
         withAnimation(motion) { model.confirmSettings() }
         guard model.page == .calculating else { return }
         let style = StartTransitionStyle.standard
-        startTransitionTouch = touch
+        startTransitionScene = scene
         startTransition = StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now)
     }
 

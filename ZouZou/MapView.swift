@@ -463,6 +463,7 @@ struct RouteMapView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.install(on: map)
         map.delegate = coordinator
+        RouteMapView.current = map
         return map
     }
 
@@ -475,7 +476,11 @@ struct RouteMapView: UIViewRepresentable {
         map.onLayoutChange = nil
         map.showsUserLocation = false
         coordinator.invalidate()
+        if RouteMapView.current === map { RouteMapView.current = nil }
     }
+
+    /// 正在展示的主地图（弱引用）：过场要复制它的相机做波浪开场。
+    static weak var current: LayoutMap?
 
     final class LayoutMap: MKMapView {
         var onLayoutChange: (() -> Void)?
