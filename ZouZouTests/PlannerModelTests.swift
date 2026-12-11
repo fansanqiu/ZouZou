@@ -947,6 +947,36 @@ struct PlannerModelTests {
         #expect(model.plan == nil)
     }
 
+    @Test func losingPreciseLocationBeforeDepartingRestoresSettings() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+        #expect(model.departureReadyAt != nil)
+
+        model.locationState = .denied
+
+        #expect(model.page == .settings)
+        #expect(model.selectedPlace == destination)
+        #expect(model.departureReadyAt == nil)
+        #expect(model.plan == nil)
+    }
+
+    @Test func consumedDepartureCannotBeCancelledAsPending() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+
+        model.resolveDeparture()
+        model.cancelCalculation()
+        #expect(model.page == .home)
+        #expect(model.departureReadyAt == nil)
+        #expect(model.plan != nil)
+    }
+
     @Test func planTimeoutMovesToFailedAndCancelsInFlightPlan() async throws {
         let model = makeHomeModel(routes: HangingRouteProvider(), planTimeout: .milliseconds(40))
         model.choose(destination)

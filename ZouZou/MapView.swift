@@ -463,7 +463,6 @@ struct RouteMapView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.install(on: map)
         map.delegate = coordinator
-        RouteMapView.current = map
         return map
     }
 
@@ -476,24 +475,6 @@ struct RouteMapView: UIViewRepresentable {
         map.onLayoutChange = nil
         map.showsUserLocation = false
         coordinator.invalidate()
-        if RouteMapView.current === map { RouteMapView.current = nil }
-    }
-
-    /// 正在展示的主地图（弱引用）：波浪开场只截取这一张地图。
-    private static weak var current: LayoutMap?
-
-    @MainActor
-    static func snapshotForStartTransition() -> UIImage? {
-        guard let map = current, map.window != nil else { return nil }
-        let size = map.bounds.size
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
-
-        var complete = false
-        let rect = CGRect(origin: .zero, size: size)
-        let image = UIGraphicsImageRenderer(size: size).image { _ in
-            complete = map.drawHierarchy(in: rect, afterScreenUpdates: false)
-        }
-        return complete ? image : nil
     }
 
     final class LayoutMap: MKMapView {

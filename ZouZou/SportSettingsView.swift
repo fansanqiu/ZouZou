@@ -5,8 +5,8 @@ struct SportSettingsView: View {
     let model: PlannerModel
     let isWideLayout: Bool
     let close: () -> Void
-    /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
-    let confirm: (CGRect?) -> Void
+    let startTransitionSurface: StartTransitionSurfaceController
+    let confirm: () -> Void
     var onDurationEditingChange: (Bool) -> Void = { _ in }
     /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
     var headerAccessory: AnyView? = nil
@@ -19,7 +19,6 @@ struct SportSettingsView: View {
     @State private var liveMinutes: Int?
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
-    @State private var confirmSource: CGRect?
 
     private enum ScrollTarget: Hashable { case duration }
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
@@ -157,9 +156,7 @@ struct SportSettingsView: View {
         .buttonStyle(.plain)
         .disabled(!model.canConfirmSettings)
         .opacity(model.canConfirmSettings ? 1 : 0.35)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { confirmSource = $0 }
+        .background { StartTransitionSurface(controller: startTransitionSurface, role: .source) }
         .padding(.horizontal, horizontalInset)
         .padding(.top, 16)
         .padding(.bottom, 8)
@@ -175,7 +172,7 @@ struct SportSettingsView: View {
         // Commit the typed duration before confirming; ignore a double tap from the previous panel.
         finishDurationEditing()
         guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
-        confirm(confirmSource)
+        confirm()
     }
 
     /// 散步 / 跑步 / 骑行：系统分段控制器，等宽一行。最大字号下不另做回退形态，接受截断（1.3 有意收窄）。

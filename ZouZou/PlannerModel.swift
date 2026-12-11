@@ -255,9 +255,14 @@ final class PlannerModel {
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
         didSet {
-            if manualOrigin == nil && !locationState.isSameCase(as: oldValue) {
-                cancelPlanning()
-                clearPlan()
+            if !locationState.isSameCase(as: oldValue) {
+                if departureReadyAt != nil {
+                    // 路线已回但还没出发时失去定位，保留参数回到运动设置。
+                    cancelCalculation()
+                } else if manualOrigin == nil {
+                    cancelPlanning()
+                    clearPlan()
+                }
             }
             // 先选了绕圈、位置还没到：位置到达后将终点设为起点。
             if isAwaitingOrigin, let origin, let place = selectedPlace {
@@ -284,6 +289,18 @@ final class PlannerModel {
     @ObservationIgnored private(set) var planTimeoutTask: Task<Void, Never>?
     /// 算路成功并可以直接进入导航的次数；界面观察它来开始导航。
     private(set) var departureCount = 0
+    /// 未消费的出发请求；过场退出或 App 恢复前台时仍可接上。
+    private(set) var departureReadyAt: Date?
+
+    func resolveDeparture(failure: String? = nil) {
+        guard departureReadyAt != nil else { return }
+        departureReadyAt = nil
+        if let failure {
+            clearPlan()
+            errorMessage = failure
+            page = .failed
+        }
+    }
     private let planTimeout: Duration?
     private let locatingTimeout: Duration
     private let pinNameDelay: Duration
@@ -488,7 +505,7 @@ final class PlannerModel {
     /// 算路卡片上点「取消」（或失败后返回）：取消规划，回到运动设置；地点、运动方式、时长都保留。
     /// 过场里算路已回来（页面已回首页）、还没进导航时同样可取消；导航中不调用这里。
     func cancelCalculation() {
-        guard page == .calculating || page == .failed || (page == .home && plan != nil) else { return }
+        guard page == .calculating || page == .failed || (page == .home && departureReadyAt != nil) else { return }
         cancelPlanning()
         cancelPlanTimeout()
         clearPlan()
@@ -714,6 +731,7 @@ final class PlannerModel {
             return
         }
         page = .home
+        departureReadyAt = .now
         departureCount += 1
     }
 
@@ -730,6 +748,7 @@ final class PlannerModel {
     }
 
     func clearPlan() {
+        departureReadyAt = nil
         plan = nil
         planOrigin = nil
         planDestination = nil
