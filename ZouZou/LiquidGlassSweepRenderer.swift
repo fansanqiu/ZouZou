@@ -120,6 +120,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private var displayScale: CGFloat = 3.0
     private var buttonRectPt: CGRect = .zero
     private var screenCornerRadiusPt: Double = 0
+    private var holdSourceClearOfWave: Bool = true
     private var waveStyle = LiquidGlassWaveModel.Style()
     private var waveScaleK: Double = 1.0
     private var particles: [LiquidGlassWaveModel.Particle] = []
@@ -198,12 +199,15 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         scale: CGFloat,
         buttonRect: CGRect,
         screenCornerRadius: Double,
-        oldImage: UIImage
+        oldImage: UIImage,
+        erasesSourceFromSnapshot: Bool = true,
+        holdSourceClearOfWave: Bool = true
     ) {
         self.viewportSizePt = viewportSize
         self.displayScale = max(scale, 1.0)
         self.buttonRectPt = buttonRect
         self.screenCornerRadiusPt = screenCornerRadius
+        self.holdSourceClearOfWave = holdSourceClearOfWave
 
         let configured = LiquidGlassWaveModel.Style.centerBlue(
             viewportSize: viewportSize,
@@ -216,7 +220,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
 
         self.contentScreen = buildScreenTextures(
             from: oldImage,
-            erasingButtonRect: buttonRect,
+            erasingButtonRect: erasesSourceFromSnapshot ? buttonRect : nil,
             viewportSizePt: viewportSize,
             farBlurPt: configured.style.blur * configured.scaleK
         )
@@ -297,7 +301,8 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 source: srcScaled,
                 width: vw,
                 height: vh,
-                style: waveStyle
+                style: waveStyle,
+                holdSourceClear: holdSourceClearOfWave
             )
             let lumps = LiquidGlassWaveModel.rimLumps(
                 time: front.time,

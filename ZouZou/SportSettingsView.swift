@@ -8,7 +8,7 @@ struct SportSettingsView: View {
     /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
     let confirm: (CGRect?) -> Void
     var buttonDriver = LiquidGlassButtonDriver()
-    var transitionSurface: StartTransitionSurfaceController? = nil
+    var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
     var onDurationEditingChange: (Bool) -> Void = { _ in }
     /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
     var headerAccessory: AnyView? = nil
@@ -125,11 +125,7 @@ struct SportSettingsView: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .background {
-                    if let transitionSurface {
-                        StartTransitionSurface(controller: transitionSurface, role: .backCancel)
-                    }
-                }
+                .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
                 .accessibilityLabel("返回首页")
                 Text("运动设置")
                     .font(.headline)
@@ -162,11 +158,7 @@ struct SportSettingsView: View {
             interactive: true,
             action: confirmDurationSettings
         )
-        .background {
-            if let transitionSurface {
-                StartTransitionSurface(controller: transitionSurface, role: .source)
-            }
-        }
+        .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { confirmSource = $0 }

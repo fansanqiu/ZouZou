@@ -181,7 +181,16 @@ enum LiquidGlassWaveModel {
     }
 
     /// Computes `WaveFront` for a center ring wave at normalized `progress` in `[0, 1]`.
-    static func waveFront(progress: Double, source: CGRect, width: Double, height: Double, style: Style) -> Front {
+    /// When `holdSourceClear` is `false` (clear glass / native buttons with no separate opaque overlay button),
+    /// `f.hold` is `0` so the blue wave ring and refraction cross the button cleanly without leaving a hole.
+    static func waveFront(
+        progress: Double,
+        source: CGRect,
+        width: Double,
+        height: Double,
+        style: Style,
+        holdSourceClear: Bool = true
+    ) -> Front {
         let dur = style.duration
         let t = min(1.0, max(0.0, progress)) * dur
         let sinceLaunch = t - style.anticipation
@@ -240,7 +249,7 @@ enum LiquidGlassWaveModel {
         f.launched = sinceLaunch > 0
         f.hasCleared = radius > fullyReleased
         f.ring = true
-        f.hold = startRadius
+        f.hold = holdSourceClear ? startRadius : 0.0
         return f
     }
 

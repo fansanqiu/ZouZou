@@ -47,6 +47,7 @@
 		100000000000000000000112 /* LiquidGlassWaveModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000112 /* LiquidGlassWaveModel.swift */; };
 		100000000000000000000113 /* LiquidGlassSweepRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000113 /* LiquidGlassSweepRenderer.swift */; };
 		100000000000000000000114 /* StartTransitionSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000114 /* StartTransitionSurface.swift */; };
+		100000000000000000000115 /* LiquidGlassSweep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000115 /* LiquidGlassSweep.swift */; };
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
@@ -131,6 +132,7 @@
 		200000000000000000000112 /* LiquidGlassWaveModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassWaveModel.swift; sourceTree = "<group>"; };
 		200000000000000000000113 /* LiquidGlassSweepRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassSweepRenderer.swift; sourceTree = "<group>"; };
 		200000000000000000000114 /* StartTransitionSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionSurface.swift; sourceTree = "<group>"; };
+		200000000000000000000115 /* LiquidGlassSweep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassSweep.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -196,6 +198,7 @@
 				200000000000000000000111 /* LiquidGlassActionButton.swift */,
 				200000000000000000000112 /* LiquidGlassWaveModel.swift */,
 				200000000000000000000113 /* LiquidGlassSweepRenderer.swift */,
+				200000000000000000000115 /* LiquidGlassSweep.swift */,
 				20000000000000000000000E /* Formatting.swift */,
 				200000000000000000000071 /* VoiceVolumeControl.swift */,
 				200000000000000000000070 /* VoiceAnnouncer.swift */,
@@ -397,6 +400,7 @@
 				100000000000000000000111 /* LiquidGlassActionButton.swift in Sources */,
 				100000000000000000000112 /* LiquidGlassWaveModel.swift in Sources */,
 				100000000000000000000113 /* LiquidGlassSweepRenderer.swift in Sources */,
+				100000000000000000000115 /* LiquidGlassSweep.swift in Sources */,
 				10000000000000000000000C /* Formatting.swift in Sources */,
 				100000000000000000000071 /* VoiceVolumeControl.swift in Sources */,
 				100000000000000000000070 /* VoiceAnnouncer.swift in Sources */,

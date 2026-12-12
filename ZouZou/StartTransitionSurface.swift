@@ -25,11 +25,16 @@ enum StartTransitionOverlayInteraction: Equatable {
 /// even when `SportSettingsView` is presented inside a UIKit sheet.
 @MainActor
 struct StartTransitionSurface: UIViewRepresentable {
-    enum Role {
+    enum Role: Equatable {
         case window
         case source
+        case sourceID(AnyHashable)
         case backCancel
+        case cancelID(AnyHashable)
     }
+
+    static let defaultSourceKey = AnyHashable("__default_sweep_source__")
+    static let defaultCancelKey = AnyHashable("__default_sweep_cancel__")
 
     let controller: StartTransitionSurfaceController
     var role: Role = .window
@@ -80,21 +85,31 @@ struct StartTransitionSurface: UIViewRepresentable {
 
 @MainActor
 final class StartTransitionSurfaceController {
+    private struct WeakAnchor {
+        weak var view: UIView?
+    }
+
     private weak var windowAnchor: UIView?
-    private weak var sourceAnchor: UIView?
-    private weak var backCancelAnchor: UIView?
+    private var sourceAnchors: [AnyHashable: WeakAnchor] = [:]
+    private var cancelAnchors: [AnyHashable: WeakAnchor] = [:]
     private var overlay: OverlayWindow?
     private var displayLink: CADisplayLink?
     private var isDismissing = false
 
-    /// Captures the full app window (MapKit + floating buttons + presented `SportSettingsView` sheet)
-    /// and exact window-space button frames before mutating state.
-    func captureInitial(fallbackSource: CGRect?) -> StartTransitionCapture? {
+    /// Captures the full app window (MapKit + floating buttons + any presented UIKit sheet)
+    /// and exact window-space button frames for `sourceID` (and optional `cancelID`) before mutating state.
+    func captureInitial(
+        sourceID: AnyHashable = StartTransitionSurface.defaultSourceKey,
+        cancelID: AnyHashable? = StartTransitionSurface.defaultCancelKey,
+        fallbackSource: CGRect? = nil
+    ) -> StartTransitionCapture? {
         guard !UIAccessibility.isReduceMotionEnabled,
               let (window, _, geometry) = currentSurface() else { return nil }
 
-        let sourceInWindow = anchorFrame(sourceAnchor, in: window, fallback: fallbackSource)
-        let backInWindow = anchorFrame(backCancelAnchor, in: window, fallback: nil)
+        let sourceView = sourceAnchors[sourceID]?.view
+        let cancelView = cancelID.flatMap { cancelAnchors[$0]?.view }
+        let sourceInWindow = anchorFrame(sourceView, in: window, fallback: fallbackSource)
+        let backInWindow = anchorFrame(cancelView, in: window, fallback: nil)
         guard let image = renderWindowImage(window: window, geometry: geometry) else { return nil }
         let cornerRadius = window.safeAreaInsets.bottom > 0 ? 55.0 : 0.0
         return StartTransitionCapture(
@@ -213,9 +228,16 @@ final class StartTransitionSurfaceController {
 
     fileprivate func attach(_ anchor: UIView, role: StartTransitionSurface.Role) {
         switch role {
-        case .window: windowAnchor = anchor
-        case .source: sourceAnchor = anchor
-        case .backCancel: backCancelAnchor = anchor
+        case .window:
+            windowAnchor = anchor
+        case .source:
+            sourceAnchors[StartTransitionSurface.defaultSourceKey] = WeakAnchor(view: anchor)
+        case .sourceID(let id):
+            sourceAnchors[id] = WeakAnchor(view: anchor)
+        case .backCancel:
+            cancelAnchors[StartTransitionSurface.defaultCancelKey] = WeakAnchor(view: anchor)
+        case .cancelID(let id):
+            cancelAnchors[id] = WeakAnchor(view: anchor)
         }
     }
 
@@ -226,10 +248,22 @@ final class StartTransitionSurfaceController {
             let onInvalidated = overlay?.onInvalidated
             dismiss()
             Task { @MainActor in onInvalidated?() }
-        case .source where sourceAnchor === anchor:
-            sourceAnchor = nil
-        case .backCancel where backCancelAnchor === anchor:
-            backCancelAnchor = nil
+        case .source:
+            if sourceAnchors[StartTransitionSurface.defaultSourceKey]?.view === anchor {
+                sourceAnchors.removeValue(forKey: StartTransitionSurface.defaultSourceKey)
+            }
+        case .sourceID(let id):
+            if sourceAnchors[id]?.view === anchor {
+                sourceAnchors.removeValue(forKey: id)
+            }
+        case .backCancel:
+            if cancelAnchors[StartTransitionSurface.defaultCancelKey]?.view === anchor {
+                cancelAnchors.removeValue(forKey: StartTransitionSurface.defaultCancelKey)
+            }
+        case .cancelID(let id):
+            if cancelAnchors[id]?.view === anchor {
+                cancelAnchors.removeValue(forKey: id)
+            }
         default:
             break
         }
