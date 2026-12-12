@@ -99,11 +99,14 @@ struct ContentView: View {
     @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
     @State private var recentChoiceTask: Task<Void, Never>?
-    /// 点「开始」到进导航之间的过场；结束时连同地图快照一起从状态移除。
+    /// 点「开始」到进导航之间的过场；结束时连同覆盖窗口一起释放。
     @State private var startTransitionPresentation: StartTransitionPresentation?
     private var startTransition: StartTransition? { startTransitionPresentation?.transition }
-    /// 过场已经把整屏盖住（波浪盖满 / 模糊成形）：到这一步才撤面板、清候选路线。
+    @State private var startTransitionSurface = StartTransitionSurfaceController()
+    @State private var startButtonDriver = LiquidGlassButtonDriver()
+    /// 过场已在覆盖层底下挂载实时导航：到这一步才撤运动设置面板、清规划候选路线。
     @State private var startTransitionCovered = false
+    @State private var navigationPanelSettled = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -190,19 +193,12 @@ struct ContentView: View {
     /// 拆成三段只为缩短每个表达式的推导时间，行为不变。
     private var chrome: some View {
         sensoryContent
+        .background { StartTransitionSurface(controller: startTransitionSurface) }
         .sheet(isPresented: $showingUserCenter) {
             UserCenterSheet()
                 .presentationDetents([.height(UserCenterSheet.detentHeight)])
                 .presentationDragIndicator(.visible)
                 // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
-        }
-        .overlay {
-            if let presentation = startTransitionPresentation {
-                StartTransitionView(transition: presentation.transition, source: presentation.source,
-                                    mapSnapshot: presentation.mapSnapshot,
-                                    route: model.selectedRoute?.coordinates ?? [], cancel: cancelStartTransition)
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
-            }
         }
         .overlay {
             if let endCard {
@@ -288,15 +284,17 @@ struct ContentView: View {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
-            // 取消或失败：撤掉过场，露出运动设置或失败卡片。
-            if page == .settings || page == .failed, let transition = startTransition {
-                withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
+            if page == .failed, let presentation = startTransitionPresentation {
+                beginFailedStartRelease(presentation)
             }
             cancelPlannerLocation()
             didClaimInitialCamera = true
             durationPreEditDetent = nil
             if page == .settings {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
+                if startTransitionPresentation == nil, startButtonDriver.state != .idle {
+                    startButtonDriver.resetToIdle(animated: false)
+                }
             }
         }
         // 搜索词或手动起点变化时重新执行搜索。
@@ -320,39 +318,22 @@ struct ContentView: View {
         .onChange(of: navigationMapMode) { _, _ in
             syncHiddenMap()
         }
-        // 算路成功：模型把页面切回首页并加一次出发计数。过场还在就交给过场决定何时进导航，否则直接进。
+        // 算路成功：过场仍在时记录就绪时刻，由聚拢/波浪时序决定何时挂载导航；没有过场时直接出发。
         .onChange(of: model.departureCount) { _, _ in
             guard let route = model.selectedRoute else { return }
             isDestinationFocused = false
-            if startTransition != nil {
-                startTransitionPresentation?.transition.routeReady(at: .now)
-            } else {
+            if let presentation = startTransitionPresentation {
+                presentation.transition.routeReady(at: .now)
+            } else if !navigation.isActive {
                 depart(on: route)
             }
         }
-        // 过场计时：到点进导航；2.5 秒还没算完就撤掉过场、回到算路卡片，之后算完照常直接进导航。
-        .task(id: startTransition) {
-            guard let transition = startTransition else {
+        .task(id: startTransitionPresentation.map(ObjectIdentifier.init)) {
+            guard let presentation = startTransitionPresentation else {
                 startTransitionCovered = false
                 return
             }
-            while !Task.isCancelled {
-                // 盖住屏幕是撤面板、清候选路线的开关；取消时 coversScreen 为假，面板原样回来。
-                let covered = transition.coversScreen(at: .now)
-                if covered != startTransitionCovered { startTransitionCovered = covered }
-                switch transition.phase(at: .now) {
-                case .entering:
-                    finishStartTransition()
-                    return
-                case .fallback:
-                    withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
-                    return
-                case .cancelled:
-                    return
-                case .opening, .waiting, .growing:
-                    try? await Task.sleep(for: .milliseconds(30))
-                }
-            }
+            await driveStartTransition(presentation)
         }
     }
 
@@ -394,28 +375,27 @@ struct ContentView: View {
     /// 首页、运动设置或算路卡片；在 sheet 与宽屏侧栏中共用。
     @ViewBuilder
     private var panel: some View {
-        switch model.page {
-        case .settings:
+        if isStartTransitionOpening {
+            // 聚拢期间（含算路提前完成返回 .home 或失败回弹的 0.22s 内）：面板保持运动设置原样，不闪回首页或算路卡片。
             settingsPanel
-        case .home:
-            DestinationPickerView(
-                model: model,
-                isDestinationFocused: $isDestinationFocused,
-                isWideLayout: isWideLayout,
-                choose: chooseDestination,
-                choosePin: choosePinDestination,
-                chooseRecent: chooseDestinationRecent,
-                focus: focusSearchResult,
-                showAccount: showUserCenter,
-                closeSearch: closeSearch
-            )
-            .toolbar(.hidden, for: .navigationBar)
-        case .calculating, .failed:
-            if isStartTransitionOpening {
-                // 过场还没盖住屏幕：面板保持运动设置原样，盖住之后才允许收起（#72）。
+        } else {
+            switch model.page {
+            case .settings:
                 settingsPanel
-            } else {
-                // 算路卡片通常浮在地图上；这里是宽屏侧栏的兼容展示。
+            case .home:
+                DestinationPickerView(
+                    model: model,
+                    isDestinationFocused: $isDestinationFocused,
+                    isWideLayout: isWideLayout,
+                    choose: chooseDestination,
+                    choosePin: choosePinDestination,
+                    chooseRecent: chooseDestinationRecent,
+                    focus: focusSearchResult,
+                    showAccount: showUserCenter,
+                    closeSearch: closeSearch
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            case .calculating, .failed:
                 calculatingCard
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
@@ -428,6 +408,8 @@ struct ContentView: View {
             isWideLayout: isWideLayout,
             close: closeRoutePage,
             confirm: confirmSettings,
+            buttonDriver: startButtonDriver,
+            transitionSurface: startTransitionSurface,
             onDurationEditingChange: durationEditingChanged,
             headerAccessory: panelHeaderAccessory
         )
@@ -651,7 +633,10 @@ struct ContentView: View {
         )
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { navigationPanelTopGlobal = $0.minY }
         // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
-        .background(SheetTopReporter { navigationPanelTopWindow = $0 })
+        .background(SheetTopReporter(
+            onChange: { navigationPanelTopWindow = $0 },
+            onSettledChange: { navigationPanelSettled = $0 }
+        ))
         .presentationDetents(navigationPanelDetents, selection: $navigationPanelDetent)
         // 量出来的高度变了，当前档位跟着新值走，别停在一个已经不在档位集合里的旧值。
         .onChange(of: panelCollapsedHeight) { old, new in
@@ -1215,34 +1200,223 @@ struct ContentView: View {
         withAnimation(motion) { model.backToHome() }
     }
 
-    /// 运动设置里点「开始」：进入算路中并起过场，过场决定何时进导航。
-    /// 波浪只卷走「开始」那一刻的地图：在改变页面状态之前截取一帧。
+    /// 运动设置里点「开始」：先抓取整屏快照与按钮坐标，随后把按钮切到「规划中」，同时启动算路与全屏聚拢。
     private func confirmSettings(source: CGRect?) {
-        // 旧面板的重复点按不必再截一帧；这里和模型接受开始的条件一致。
-        guard model.page == .settings, model.selectedPlace != nil else { return }
-        let style = StartTransitionStyle.standard
+        guard startTransitionPresentation == nil, model.page == .settings, model.canConfirmSettings else { return }
+        let startedAt = Date.now
         let reduceMotion = self.reduceMotion
-        let mapSnapshot = style == .ripple && !reduceMotion ? RouteMapView.snapshotForStartTransition() : nil
-        withAnimation(motion) { model.confirmSettings() }
-        guard model.page == .calculating else { return }
-        startTransitionPresentation = StartTransitionPresentation(
-            transition: StartTransition(style: style, reduceMotion: reduceMotion, startedAt: .now),
-            source: source,
-            mapSnapshot: mapSnapshot
+        let capture = !reduceMotion ? startTransitionSurface.captureInitial(fallbackSource: source) : nil
+
+        let renderer: LiquidGlassSweepMetalRenderer?
+        if let capture, let buttonRect = capture.source, let metalRenderer = LiquidGlassSweepMetalRenderer() {
+            metalRenderer.configure(
+                viewportSize: capture.windowBounds.size,
+                scale: capture.scale,
+                buttonRect: buttonRect,
+                screenCornerRadius: capture.screenCornerRadius,
+                oldImage: capture.image
+            )
+            renderer = metalRenderer
+        } else {
+            renderer = nil
+        }
+
+        let transition = StartTransition(
+            reduceMotion: reduceMotion,
+            captureAvailable: renderer != nil && capture?.source != nil,
+            startedAt: startedAt
         )
+        let presentation = StartTransitionPresentation(
+            transition: transition,
+            capture: capture,
+            renderer: renderer,
+            buttonDriver: startButtonDriver,
+            initialDepartureCount: model.departureCount
+        )
+
+        let didPresent = startTransitionSurface.present(
+            capture: transition.usesSweep ? capture : nil,
+            interaction: .modal,
+            onWaveTouchSkip: { [weak presentation] in
+                guard let presentation, startTransitionPresentation === presentation else { return }
+                skipRunningStartWave(presentation)
+            },
+            onInvalidated: { [weak presentation] in
+                guard let presentation, startTransitionPresentation === presentation else { return }
+                abortStartTransitionOnInvalidation(presentation)
+            },
+            content: {
+                StartTransitionView(presentation: presentation, cancel: cancelStartTransition)
+            }
+        )
+
+        if didPresent {
+            startButtonDriver.setState(.pending, animated: !reduceMotion, at: startedAt)
+            startTransitionPresentation = presentation
+            withoutStartAnimation { model.confirmSettings() }
+        } else {
+            withAnimation(motion) { model.confirmSettings() }
+        }
     }
 
-    /// 过场走完（或到 2.5 秒）：进导航，同时撤掉过场；导航面板沿用原来的从底部升起。
-    private func finishStartTransition() {
-        guard let transition = startTransition else { return }
-        if let route = model.selectedRoute { depart(on: route) }
-        withAnimation(StartTransitionView.exitAnimation(for: transition)) { startTransitionPresentation = nil }
+    private func driveStartTransition(_ presentation: StartTransitionPresentation) async {
+        var didEnableTouchSkip = false
+        var didSuppressUIKitSheetAnimation = false
+        func restoreUIKitAnimationsIfNeeded() {
+            if didSuppressUIKitSheetAnimation {
+                didSuppressUIKitSheetAnimation = false
+                UIView.setAnimationsEnabled(true)
+            }
+        }
+        defer { restoreUIKitAnimationsIfNeeded() }
+
+        while !Task.isCancelled, startTransitionPresentation === presentation {
+            if model.departureCount > presentation.initialDepartureCount,
+               model.selectedRoute != nil,
+               presentation.transition.routeReadyAt == nil {
+                presentation.transition.routeReady(at: .now)
+            }
+            if model.page == .failed, presentation.transition.releaseReason == nil {
+                restoreUIKitAnimationsIfNeeded()
+                beginFailedStartRelease(presentation)
+            }
+
+            let now = Date.now
+            if presentation.transition.shouldMountNavigation(at: now), !presentation.didMountNavigation {
+                // SwiftUI `.sheet(isPresented:)` 在下一次事务提交时才真正调用 UIKit `present`；
+                // 在不透明过场窗口遮挡期间短暂关闭 UIKit 动画，让导航底栏一步到位就绪，避免 0.5~0.9s 尾段冻结。
+                if presentation.transition.usesSweep, UIView.areAnimationsEnabled {
+                    didSuppressUIKitSheetAnimation = true
+                    UIView.setAnimationsEnabled(false)
+                }
+                mountNavigationUnderOverlay(presentation)
+                if !presentation.didMountNavigation {
+                    restoreUIKitAnimationsIfNeeded()
+                }
+            }
+
+            if presentation.didMountNavigation, presentation.transition.navigationPresentedAt == nil {
+                let navReady = isWideLayout || (navigationPanelSettled && panelReadingsHeight > 0)
+                let timedOut = presentation.transition.snapEndElapsed.map {
+                    now.timeIntervalSince(presentation.transition.startedAt) >= $0 + StartTransition.navigationMountCapSeconds
+                } ?? false
+                if navReady || timedOut {
+                    restoreUIKitAnimationsIfNeeded()
+                    if let capture = presentation.capture,
+                       let revealedImage = startTransitionSurface.captureRevealedWindow(matching: capture) {
+                        presentation.renderer?.setRevealedImage(revealedImage)
+                    }
+                    presentation.transition.navigationPresented(at: .now)
+                }
+            }
+
+            let phase = presentation.transition.phase(at: .now)
+            switch phase {
+            case .runningWave:
+                presentation.triggerWavePulseIfNeeded(at: .now)
+                if !didEnableTouchSkip {
+                    didEnableTouchSkip = true
+                    startTransitionSurface.updateInteraction(.skipWavePassThrough)
+                }
+            case .entering:
+                completeStartTransitionToNavigation(presentation)
+                return
+            case .cancelled:
+                dismissStartTransitionOverlay()
+                return
+            case .failed:
+                dismissStartTransitionOverlay()
+                withoutStartAnimation { model.returnToSettingsPreservingError() }
+                return
+            case .waiting, .snapping, .awaitingNavigation, .releasing:
+                break
+            }
+
+            try? await Task.sleep(for: .milliseconds(16))
+        }
     }
 
-    /// 过场里点「取消」：先让过场作废（之后不会再进导航），再回到运动设置；过场由页面变化撤掉。
+    private func mountNavigationUnderOverlay(_ presentation: StartTransitionPresentation) {
+        UIView.performWithoutAnimation {
+            withoutStartAnimation {
+                startTransitionCovered = true
+                navigationPanelTopWindow = nil
+                navigationPanelSettled = isWideLayout
+            }
+            if !isWideLayout {
+                startTransitionSurface.dismissPresentedSheetImmediatelyIfNeeded()
+            }
+            withoutStartAnimation {
+                if let route = model.selectedRoute {
+                    depart(on: route)
+                    presentation.didMountNavigation = navigation.isActive
+                }
+            }
+        }
+        if !presentation.didMountNavigation {
+            beginFailedStartRelease(presentation)
+        }
+    }
+
+    private func completeStartTransitionToNavigation(_ presentation: StartTransitionPresentation) {
+        if !presentation.didMountNavigation, let route = model.selectedRoute {
+            withoutStartAnimation { depart(on: route) }
+        }
+        let fadeOut = !presentation.transition.usesSweep
+        if fadeOut { presentation.frozenAt = .now }
+        startButtonDriver.resetToIdle(animated: false)
+        startTransitionSurface.dismiss(duration: fadeOut ? StartTransition.fadeSeconds : 0)
+        withoutStartAnimation {
+            startTransitionPresentation = nil
+            startTransitionCovered = false
+        }
+    }
+
+    private func skipRunningStartWave(_ presentation: StartTransitionPresentation) {
+        presentation.transition.skipWave(at: .now)
+        completeStartTransitionToNavigation(presentation)
+    }
+
+    /// 「规划中」期间点左上角返回：取消算路，聚拢在 0.22s 内平滑回弹到 0，按钮切回「开始」。
     private func cancelStartTransition() {
-        startTransitionPresentation?.transition.cancel()
-        withAnimation(motion) { model.cancelCalculation() }
+        guard let presentation = startTransitionPresentation,
+              !presentation.didMountNavigation,
+              presentation.transition.phase(at: .now) == .waiting else { return }
+        let now = Date.now
+        withoutStartAnimation { model.cancelCalculation() }
+        startButtonDriver.resetToIdle(animated: !reduceMotion, at: now)
+        presentation.transition.beginRelease(.cancelled, at: now)
+    }
+
+    private func beginFailedStartRelease(_ presentation: StartTransitionPresentation) {
+        guard !presentation.didMountNavigation, presentation.transition.releaseReason == nil else { return }
+        let now = Date.now
+        startButtonDriver.resetToIdle(animated: !reduceMotion, at: now)
+        presentation.transition.beginRelease(.failed, at: now)
+    }
+
+    private func abortStartTransitionOnInvalidation(_ presentation: StartTransitionPresentation) {
+        if !presentation.didMountNavigation, let route = model.selectedRoute, model.page == .home {
+            withoutStartAnimation { depart(on: route) }
+        } else if !presentation.didMountNavigation, model.page == .failed {
+            withoutStartAnimation { model.returnToSettingsPreservingError() }
+        }
+        startButtonDriver.resetToIdle(animated: false)
+        dismissStartTransitionOverlay()
+    }
+
+    private func dismissStartTransitionOverlay() {
+        startTransitionSurface.dismiss(duration: 0)
+        withoutStartAnimation {
+            startTransitionPresentation = nil
+            startTransitionCovered = false
+        }
+    }
+
+    private func withoutStartAnimation(_ perform: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, perform)
     }
 
     /// 显示地图 / 隐藏地图：隐藏时让导航只计时、不导航；切回时恢复路线指引。
@@ -1311,13 +1485,6 @@ struct ContentView: View {
         withAnimation(motion) { model.closeRoutePage() }
         if let origin { centerTarget = origin } else if let mapCenter { centerTarget = mapCenter }
     }
-}
-
-/// 画面数据随过场视图一起退场，不参与过场计时器的相等性判断。
-private struct StartTransitionPresentation {
-    var transition: StartTransition
-    let source: CGRect?
-    let mapSnapshot: UIImage?
 }
 
 private struct SearchKey: Equatable {

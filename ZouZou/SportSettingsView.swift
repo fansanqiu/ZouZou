@@ -7,6 +7,8 @@ struct SportSettingsView: View {
     let close: () -> Void
     /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
     let confirm: (CGRect?) -> Void
+    var buttonDriver = LiquidGlassButtonDriver()
+    var transitionSurface: StartTransitionSurfaceController? = nil
     var onDurationEditingChange: (Bool) -> Void = { _ in }
     /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
     var headerAccessory: AnyView? = nil
@@ -78,9 +80,12 @@ struct SportSettingsView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
-                Button("开始", action: confirmDurationSettings)
-                    .disabled(!model.canConfirmSettings)
-                    .accessibilityHint(confirmHint)
+                Button("开始") {
+                    buttonDriver.flashCenter(size: buttonDriver.lastKnownSize, at: .now)
+                    confirmDurationSettings()
+                }
+                .disabled(!model.canConfirmSettings || buttonDriver.state != .idle)
+                .accessibilityHint(confirmHint)
                 Spacer()
                 Button("完成") { finishDurationEditing() }
             }
@@ -120,6 +125,11 @@ struct SportSettingsView: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
+                .background {
+                    if let transitionSurface {
+                        StartTransitionSurface(controller: transitionSurface, role: .backCancel)
+                    }
+                }
                 .accessibilityLabel("返回首页")
                 Text("运动设置")
                     .font(.headline)
@@ -146,17 +156,17 @@ struct SportSettingsView: View {
     }
 
     private var confirmButton: some View {
-        Button(action: confirmDurationSettings) {
-            Text("开始")
-                .font(.headline)
-                .foregroundStyle(Color.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color.accentColor, in: .capsule)
-                .contentShape(.capsule)
+        LiquidGlassActionButton(
+            driver: buttonDriver,
+            isEnabled: model.canConfirmSettings,
+            interactive: true,
+            action: confirmDurationSettings
+        )
+        .background {
+            if let transitionSurface {
+                StartTransitionSurface(controller: transitionSurface, role: .source)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!model.canConfirmSettings)
-        .opacity(model.canConfirmSettings ? 1 : 0.35)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { confirmSource = $0 }
