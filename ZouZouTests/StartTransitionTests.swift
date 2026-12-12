@@ -22,26 +22,25 @@ struct StartTransitionTests {
         #expect(transition.phase(at: at(1.49)) == .waiting)
         #expect(!transition.shouldMountNavigation(at: at(1.49)))
 
-        // 1.5s 满：进入深吸（hold 1.35 -> strike 1.8，时长 0.7 * (1 - 1.35/1.8) = 0.175s），并通知挂载底层导航。
-        #expect(transition.phase(at: at(1.5)) == .snapping)
+        // 1.5s 满：单段连续聚拢直接到位（hold == strike == 1.55，无二次突缩），立即通知无动画挂载底层导航。
         #expect(transition.shouldMountNavigation(at: at(1.5)))
-        #expect(abs(transition.snapDurationSeconds - 0.175) < 1e-6)
+        #expect(transition.snapDurationSeconds == 0)
+        #expect(transition.phase(at: at(1.5)) == .awaitingNavigation)
 
-        // 底层导航在深吸期间就位：1.675s 准时起波。
-        transition.navigationPresented(at: at(1.58))
-        #expect(transition.phase(at: at(1.67)) == .snapping)
-        #expect(transition.phase(at: at(1.68)) == .runningWave)
+        // 底层导航无动画挂载就位（~32ms）：立即无缝起波。
+        transition.navigationPresented(at: at(1.53))
+        #expect(transition.phase(at: at(1.5301)) == .runningWave)
 
         // +0.0001s 避开 Date(timeIntervalSince1970: 1.8e9) 的浮点尾数量化误差。
-        let waveStartFrame = transition.frame(at: at(1.6751))
+        let waveStartFrame = transition.frame(at: at(1.5301))
         #expect(waveStartFrame.mode == .wave)
         #expect(waveStartFrame.triggersButtonPulse)
-        // 起波首帧的旧屏聚拢值与深吸终点 1.8 连续衔接，随后在 0.24s 内松开。
+        // 起波首帧的旧屏聚拢值与聚拢终点 1.55 连续衔接，随后在 0.24s 内松开。
         #expect(abs(waveStartFrame.gather - StartTransition.strikeStrength) < 2e-3)
-        #expect(transition.frame(at: at(1.6751 + 0.25)).gather == 0)
+        #expect(transition.frame(at: at(1.5301 + 0.25)).gather == 0)
 
         // 波浪走完（3.93s）后进入 entering 撤掉覆盖层。
-        let end = 1.675 + StartTransition.waveDurationSeconds
+        let end = 1.53 + StartTransition.waveDurationSeconds
         #expect(transition.phase(at: at(end - 0.02)) == .runningWave)
         #expect(transition.phase(at: at(end + 0.01)) == .entering)
     }
@@ -49,31 +48,30 @@ struct StartTransitionTests {
     @Test func slowRouteHoldsGatherBeyondOneAndAHalfSecondsUntilRouteArrives() {
         var transition = StartTransition(reduceMotion: false, captureAvailable: true, startedAt: start)
 
-        // 超过 2.5s 也不退回旧算路卡片，继续保持 1.35 聚拢等待路线返回。
+        // 超过 2.5s 也不退回旧算路卡片，继续保持单段聚拢终点等待路线返回。
         #expect(transition.phase(at: at(2.8)) == .waiting)
         let held = transition.frame(at: at(2.8))
         #expect(held.mode == .gather)
         #expect(abs(held.gather - StartTransition.holdStrength) < 1e-6)
         #expect(!transition.shouldMountNavigation(at: at(2.8)))
 
-        // 3.2s 路线到达：立即进入 0.175s 深吸，随后起波。
+        // 3.2s 路线到达：不产生二次突缩，立即通知挂载导航并起波。
         transition.routeReady(at: at(3.2))
-        #expect(transition.phase(at: at(3.21)) == .snapping)
         #expect(transition.shouldMountNavigation(at: at(3.21)))
-        transition.navigationPresented(at: at(3.3))
-        #expect(transition.phase(at: at(3.38)) == .runningWave)
+        transition.navigationPresented(at: at(3.23))
+        #expect(transition.phase(at: at(3.24)) == .runningWave)
     }
 
     @Test func awaitingNavigationCapsWaitAndStartsWaveEvenWithoutSheetCallback() {
         var transition = StartTransition(reduceMotion: false, captureAvailable: true, startedAt: start)
         transition.routeReady(at: at(0.4))
 
-        // 1.675s 深吸结束但尚未收到 navigationPresented：进入 awaitingNavigation 保持 1.8 聚拢。
-        #expect(transition.phase(at: at(1.70)) == .awaitingNavigation)
-        #expect(abs(transition.frame(at: at(1.70)).gather - StartTransition.strikeStrength) < 1e-6)
+        // 1.5s 聚拢到位但尚未收到 navigationPresented：进入 awaitingNavigation 平滑保持聚拢终点。
+        #expect(transition.phase(at: at(1.52)) == .awaitingNavigation)
+        #expect(abs(transition.frame(at: at(1.52)).gather - StartTransition.strikeStrength) < 1e-6)
 
-        // 超过 navigationMountCapSeconds (0.95s) 后自动起波兜底，绝不死等。
-        let cappedStart = 1.675 + StartTransition.navigationMountCapSeconds
+        // 超过 navigationMountCapSeconds (0.15s) 后自动起波兜底，绝不拖出尾段停顿。
+        let cappedStart = 1.5 + StartTransition.navigationMountCapSeconds
         #expect(transition.phase(at: at(cappedStart + 0.01)) == .runningWave)
     }
 
@@ -225,7 +223,7 @@ struct StartTransitionTests {
 
         var t = StartTransition(reduceMotion: false, startedAt: start)
         t.routeReady(at: at(0.4))
-        t.navigationPresented(at: at(1.68))
+        t.navigationPresented(at: at(1.53))
 
         // 起点静息无偏移
         let idleEnd = StartTransition.buttonGatherSampleOffset(
@@ -235,7 +233,13 @@ struct StartTransitionTests {
         )
         #expect(idleEnd == .zero)
 
-        // 1.5s hold (gather = 1.35)：按钮左右两端与上下中腰均明显向内吸入（正采样偏移对应画面向中心收缩）
+        // 中段 (0.75s) -> 终点 (1.5s)：单段连续平滑内吸，左右两端与上下中腰明显向内收缩
+        let midGather = t.frame(at: at(0.75)).gather
+        let midRight = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 176.5, y: 0),
+            gather: midGather,
+            viewportSize: viewport
+        )
         let holdGather = t.frame(at: at(1.5)).gather
         let holdRight = StartTransition.buttonGatherSampleOffset(
             at: CGPoint(x: 176.5, y: 0),
@@ -247,10 +251,12 @@ struct StartTransitionTests {
             gather: holdGather,
             viewportSize: viewport
         )
-        #expect(holdRight.dx > 25.0)
+        #expect(midRight.dx > 12.0)
+        #expect(holdRight.dx > midRight.dx)
+        #expect(holdRight.dx > 30.0)
         #expect(abs(holdRight.dx + holdLeft.dx) < 1e-6)
 
-        // 径向透镜特性：中心腰部（x = 0, y = 27）的纵向内吸比例高于外侧端帽（x = 150, y = 27）
+        // 径向透镜特性：中心腰部（x = 0, y = 27）的纵向内吸幅度高于外侧端帽（x = 150, y = 27）
         let holdCenterWaist = StartTransition.buttonGatherSampleOffset(
             at: CGPoint(x: 0, y: 27),
             gather: holdGather,
@@ -263,23 +269,47 @@ struct StartTransitionTests {
         )
         #expect(holdCenterWaist.dy > holdCapWaist.dy)
 
-        // 1.675s strike (gather = 1.8)：深吸阶段内聚幅度进一步加大
-        let strikeGather = t.frame(at: at(1.6751)).gather
-        let strikeRight = StartTransition.buttonGatherSampleOffset(
-            at: CGPoint(x: 176.5, y: 0),
-            gather: strikeGather,
-            viewportSize: viewport
-        )
-        #expect(strikeRight.dx > holdRight.dx)
-
         // 起波 240ms letGo 结束后归零
-        let settledWaveGather = t.frame(at: at(1.68 + 0.25)).gather
+        let settledWaveGather = t.frame(at: at(1.53 + 0.25)).gather
         let releasedEnd = StartTransition.buttonGatherSampleOffset(
             at: CGPoint(x: 176.5, y: 0),
             gather: settledWaveGather,
             viewportSize: viewport
         )
         #expect(releasedEnd == .zero)
+    }
+
+    @Test func gatherCurveHasNoDiscontinuousLateContractionOrVelocitySpike() {
+        var fast = StartTransition(reduceMotion: false, startedAt: start)
+        fast.routeReady(at: at(0.35))
+        fast.navigationPresented(at: at(1.53))
+
+        let dt = 1.0 / 120.0
+        var prevGather = 0.0
+        var prevVel = 0.0
+        var step = 1
+        while Double(step) * dt <= 1.525 {
+            let time = Double(step) * dt
+            let g = fast.frame(at: at(time)).gather
+            let vel = (g - prevGather) / dt
+            // 全程单调不回退
+            #expect(g >= prevGather - 1e-9)
+            // 后半程（0.76s .. 起波前）速度只能平滑衰减到 0，绝不允许在尾段再次突然加速收缩
+            if time >= 0.76 {
+                #expect(vel <= prevVel + 1e-4)
+            }
+            prevGather = g
+            prevVel = vel
+            step += 1
+        }
+
+        // 慢算路（> 1.5s）在路线返回后同样绝不出现二次突缩跳变
+        var slow = StartTransition(reduceMotion: false, startedAt: start)
+        slow.routeReady(at: at(2.1))
+        slow.navigationPresented(at: at(2.13))
+        let gBeforeReady = slow.frame(at: at(2.09)).gather
+        let gAfterReady = slow.frame(at: at(2.12)).gather
+        #expect(abs(gAfterReady - gBeforeReady) < 1e-6)
     }
 }
 

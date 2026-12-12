@@ -1261,6 +1261,15 @@ struct ContentView: View {
 
     private func driveStartTransition(_ presentation: StartTransitionPresentation) async {
         var didEnableTouchSkip = false
+        var didSuppressUIKitSheetAnimation = false
+        func restoreUIKitAnimationsIfNeeded() {
+            if didSuppressUIKitSheetAnimation {
+                didSuppressUIKitSheetAnimation = false
+                UIView.setAnimationsEnabled(true)
+            }
+        }
+        defer { restoreUIKitAnimationsIfNeeded() }
+
         while !Task.isCancelled, startTransitionPresentation === presentation {
             if model.departureCount > presentation.initialDepartureCount,
                model.selectedRoute != nil,
@@ -1268,12 +1277,22 @@ struct ContentView: View {
                 presentation.transition.routeReady(at: .now)
             }
             if model.page == .failed, presentation.transition.releaseReason == nil {
+                restoreUIKitAnimationsIfNeeded()
                 beginFailedStartRelease(presentation)
             }
 
             let now = Date.now
             if presentation.transition.shouldMountNavigation(at: now), !presentation.didMountNavigation {
+                // SwiftUI `.sheet(isPresented:)` 在下一次事务提交时才真正调用 UIKit `present`；
+                // 在不透明过场窗口遮挡期间短暂关闭 UIKit 动画，让导航底栏一步到位就绪，避免 0.5~0.9s 尾段冻结。
+                if presentation.transition.usesSweep, UIView.areAnimationsEnabled {
+                    didSuppressUIKitSheetAnimation = true
+                    UIView.setAnimationsEnabled(false)
+                }
                 mountNavigationUnderOverlay(presentation)
+                if !presentation.didMountNavigation {
+                    restoreUIKitAnimationsIfNeeded()
+                }
             }
 
             if presentation.didMountNavigation, presentation.transition.navigationPresentedAt == nil {
@@ -1282,6 +1301,7 @@ struct ContentView: View {
                     now.timeIntervalSince(presentation.transition.startedAt) >= $0 + StartTransition.navigationMountCapSeconds
                 } ?? false
                 if navReady || timedOut {
+                    restoreUIKitAnimationsIfNeeded()
                     if let capture = presentation.capture,
                        let revealedImage = startTransitionSurface.captureRevealedWindow(matching: capture) {
                         presentation.renderer?.setRevealedImage(revealedImage)

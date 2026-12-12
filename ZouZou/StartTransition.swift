@@ -44,11 +44,10 @@ struct StartTransition: Equatable, Sendable {
 
     /// `SWEEP.gather = 1500ms`：最短聚拢时长。
     static let gatherSeconds: TimeInterval = 1.5
-    /// `SWEEP.hold = 1.35`：等待阶段的聚拢深度。
-    static let holdStrength: Double = 1.35
-    /// `SWEEP.strike = 1.8`：算路完成瞬间的深吸深度。
-    static let strikeStrength: Double = 1.8
-    /// `SWEEP.snap = 700ms`：从 0 到 `strike` 的完整深吸时长；从 `snapFrom` 起算按比例缩短。
+    /// 单段连续内聚终点深度（对齐 `glass-sweep.ts` 的 `whole: hold == strike` 无二次突缩模式，避免 1.5s 末段速度突变产生不连贯的二次抽缩）。
+    static let holdStrength: Double = 1.55
+    static let strikeStrength: Double = 1.55
+    /// `SWEEP.snap = 700ms`：当 `holdStrength == strikeStrength` 时 `snapDurationSeconds == 0`，聚拢一段到底后无缝衔接起波。
     static let snapFullSeconds: TimeInterval = 0.7
     /// `SWEEP.letGo = 240ms`：起波后旧画面聚拢松开的时长。
     static let letGoSeconds: TimeInterval = 0.24
@@ -56,8 +55,8 @@ struct StartTransition: Equatable, Sendable {
     static let releaseSeconds: TimeInterval = 0.22
     /// 全宽胶囊按钮随全局聚拢场一同向中心内聚吸入的 `sinking` 混合系数（与径向指数场 `near` 叠加，保留凹透镜内吸弧度同时让两端明显向内收拢）。
     static let buttonSinkStrength: Double = 0.58
-    /// 底层导航面板最长等待上限，避免异常窗口状态下卡住。
-    static let navigationMountCapSeconds: TimeInterval = 0.95
+    /// 底层导航无动画挂载后的最长等待上限，避免等待系统 sheet 动画造成「规划中」尾段停顿。
+    static let navigationMountCapSeconds: TimeInterval = 0.15
     /// 蓝色中心折射粒子波浪总时长（`WaveStyle('center')` = 3.93s）。
     static let waveDurationSeconds: TimeInterval = LiquidGlassWaveModel.Style().duration
     /// 减弱动态效果：只做 0.2 秒淡入淡出。
@@ -133,7 +132,7 @@ struct StartTransition: Equatable, Sendable {
     private var snapFromGather: Double {
         guard let snapStart = snapStartElapsed else { return 0 }
         let pull = Self.clamp01(snapStart / Self.gatherSeconds)
-        return Self.holdStrength * Self.ease(pull) * pull
+        return Self.holdStrength * Self.ease(pull)
     }
 
     var snapDurationSeconds: TimeInterval {
@@ -318,15 +317,17 @@ struct StartTransition: Equatable, Sendable {
 
     private func waitingOrSnapGather(at elapsed: TimeInterval) -> (gather: Double, haze: Double) {
         let pull = Self.clamp01(elapsed / Self.gatherSeconds)
-        var gather = Self.holdStrength * Self.ease(pull) * pull
-        var haze = 0.0
+        let smooth = Self.ease(pull)
+        var gather = Self.holdStrength * smooth
+        var haze = smooth * pull
         if let snapStart = snapStartElapsed, elapsed >= snapStart {
             let from = snapFromGather
             let top = max(Self.strikeStrength, from)
             let duration = snapDurationSeconds
             let blow = duration > 0 ? Self.clamp01((elapsed - snapStart) / duration) : 1.0
-            gather = from + (top - from) * Self.land(blow)
-            haze = Self.ease(blow)
+            let smoothBlow = Self.ease(blow)
+            gather = from + (top - from) * smoothBlow
+            haze = max(haze, smoothBlow)
         }
         return (gather, haze)
     }
