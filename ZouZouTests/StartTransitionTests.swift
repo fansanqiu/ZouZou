@@ -217,6 +217,70 @@ struct StartTransitionTests {
         #expect(model.page == .settings)
         #expect(model.errorMessage != nil)
     }
+
+    @Test func buttonGatherSampleOffsetPullsButtonInwardWithRadialLensAndReleases() {
+        let viewport = CGSize(width: 393, height: 852)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+
+        var t = StartTransition(reduceMotion: false, startedAt: start)
+        t.routeReady(at: at(0.4))
+        t.navigationPresented(at: at(1.68))
+
+        // 起点静息无偏移
+        let idleEnd = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 176.5, y: 0),
+            gather: t.frame(at: start).gather,
+            viewportSize: viewport
+        )
+        #expect(idleEnd == .zero)
+
+        // 1.5s hold (gather = 1.35)：按钮左右两端与上下中腰均明显向内吸入（正采样偏移对应画面向中心收缩）
+        let holdGather = t.frame(at: at(1.5)).gather
+        let holdRight = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 176.5, y: 0),
+            gather: holdGather,
+            viewportSize: viewport
+        )
+        let holdLeft = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: -176.5, y: 0),
+            gather: holdGather,
+            viewportSize: viewport
+        )
+        #expect(holdRight.dx > 25.0)
+        #expect(abs(holdRight.dx + holdLeft.dx) < 1e-6)
+
+        // 径向透镜特性：中心腰部（x = 0, y = 27）的纵向内吸比例高于外侧端帽（x = 150, y = 27）
+        let holdCenterWaist = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 0, y: 27),
+            gather: holdGather,
+            viewportSize: viewport
+        )
+        let holdCapWaist = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 150, y: 27),
+            gather: holdGather,
+            viewportSize: viewport
+        )
+        #expect(holdCenterWaist.dy > holdCapWaist.dy)
+
+        // 1.675s strike (gather = 1.8)：深吸阶段内聚幅度进一步加大
+        let strikeGather = t.frame(at: at(1.6751)).gather
+        let strikeRight = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 176.5, y: 0),
+            gather: strikeGather,
+            viewportSize: viewport
+        )
+        #expect(strikeRight.dx > holdRight.dx)
+
+        // 起波 240ms letGo 结束后归零
+        let settledWaveGather = t.frame(at: at(1.68 + 0.25)).gather
+        let releasedEnd = StartTransition.buttonGatherSampleOffset(
+            at: CGPoint(x: 176.5, y: 0),
+            gather: settledWaveGather,
+            viewportSize: viewport
+        )
+        #expect(releasedEnd == .zero)
+    }
 }
 
 private struct FailingRouteProvider: RouteProvider {

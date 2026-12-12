@@ -74,12 +74,26 @@ struct StartTransitionView: View {
         .ignoresSafeArea()
     }
 
+    private static let buttonPadX: CGFloat = 28
+    private static let buttonPadTop: CGFloat = 22
+    private static let buttonPadBottom: CGFloat = 50
+
     private func sweepLayers(
         capture: StartTransitionCapture,
         source: CGRect,
         renderer: LiquidGlassSweepMetalRenderer
     ) -> some View {
         let winSize = capture.windowBounds.size
+        let span = max(120.0, Double(min(winSize.width, winSize.height)))
+        let reach = span * 1.15
+        let hostW = source.width + Self.buttonPadX * 2
+        let hostH = source.height + Self.buttonPadTop + Self.buttonPadBottom
+        let centerLocal = CGPoint(
+            x: Self.buttonPadX + source.width * 0.5,
+            y: Self.buttonPadTop + source.height * 0.5
+        )
+        let hostMidY = source.minY - Self.buttonPadTop + hostH * 0.5
+
         return ZStack(alignment: .topLeading) {
             // Absorb non-cancel touches while modal; OverlayWindow switches to pass-through once wave runs.
             Color.clear
@@ -92,16 +106,37 @@ struct StartTransitionView: View {
 
             TimelineView(.animation) { clock in
                 let now = presentation.frozenAt ?? clock.date
-                let opacity = keptButtonOpacity(at: now, source: source, viewportSize: winSize)
-                LiquidGlassActionButton(
-                    driver: presentation.buttonDriver,
-                    isEnabled: true,
-                    interactive: false,
-                    action: {}
+                let frame = presentation.transition.frame(at: now)
+                let opacity = keptButtonOpacity(for: frame, source: source, viewportSize: winSize)
+                let gatherShader = ShaderLibrary.liquidGlassButtonGather(
+                    .float2(Float(centerLocal.x), Float(centerLocal.y)),
+                    .float4(
+                        Float(frame.gather),
+                        Float(span),
+                        Float(reach),
+                        Float(StartTransition.buttonSinkStrength)
+                    )
                 )
-                .frame(width: source.width, height: source.height)
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .frame(width: hostW, height: hostH)
+                    LiquidGlassActionButton(
+                        driver: presentation.buttonDriver,
+                        isEnabled: true,
+                        interactive: false,
+                        action: {}
+                    )
+                    .frame(width: source.width, height: source.height)
+                    .offset(x: Self.buttonPadX, y: Self.buttonPadTop)
+                }
+                .frame(width: hostW, height: hostH)
+                .distortionEffect(
+                    gatherShader,
+                    maxSampleOffset: CGSize(width: 68, height: 32),
+                    isEnabled: frame.gather > 0.0005
+                )
                 .opacity(opacity)
-                .position(x: source.midX, y: source.midY)
+                .position(x: source.midX, y: hostMidY)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -128,8 +163,11 @@ struct StartTransitionView: View {
         .frame(width: winSize.width, height: winSize.height)
     }
 
-    private func keptButtonOpacity(at now: Date, source: CGRect, viewportSize: CGSize) -> Double {
-        let frame = presentation.transition.frame(at: now)
+    private func keptButtonOpacity(
+        for frame: StartTransition.FrameState,
+        source: CGRect,
+        viewportSize: CGSize
+    ) -> Double {
         guard frame.mode == .wave else { return 1.0 }
         let (style, k) = LiquidGlassWaveModel.Style.centerBlue(viewportSize: viewportSize)
         let srcScaled = CGRect(

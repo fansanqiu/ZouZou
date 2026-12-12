@@ -448,30 +448,69 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
 
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
 
-        // Erase the static pre-tap Start button from `oldScreen` using the exact sampled row
-        // 8pt above the button (inside SportSettingsView's 16pt solid footer top padding),
-        // matching `drawDom(..., { skip: el => el === keep })` in glass-gather.ts & glass-sweep.ts!
+        // Erase the static pre-tap Start button (including any +6pt press swell & soft drop shadow)
+        // from `oldScreen` using a feathered capsule SDF filled with the flat center sheet surface
+        // sampled 10pt above the button. Using a rounded capsule SDF instead of an axis-aligned
+        // rectangle keeps floating iOS 26 sheet bottom corners untouched and leaves a clean sheet
+        // backdrop when the live button sucks inward during gather / snap.
         if let buttonRect, viewportSizePt.width > 1, viewportSizePt.height > 1 {
             let sx = Double(widthPx) / Double(viewportSizePt.width)
             let sy = Double(heightPx) / Double(viewportSizePt.height)
-            let sampleY = max(0, min(heightPx - 1, Int(((Double(buttonRect.minY) - 8.0) * sy).rounded())))
-            // Stay strictly inside SportSettingsView's solid footer padding (8pt below buttonRect)
-            // so floating iOS 26 sheet rounded bottom edges and map slivers underneath are never touched.
-            let x0 = max(0, Int(((Double(buttonRect.minX) - 4.0) * sx).rounded(.down)))
-            let x1 = min(widthPx - 1, Int(((Double(buttonRect.maxX) + 4.0) * sx).rounded(.up)))
-            let y0 = max(0, Int(((Double(buttonRect.minY) - 3.0) * sy).rounded(.down)))
-            let y1 = min(heightPx - 1, Int(((Double(buttonRect.maxY) + 6.0) * sy).rounded(.up)))
+            let cxPt = Double(buttonRect.midX)
+            let cyPt = Double(buttonRect.midY) + 2.0
+            let halfWPt = Double(buttonRect.width) * 0.5 + 8.5
+            let halfHPt = Double(buttonRect.height) * 0.5 + 9.5
+            let radiusPt = min(halfWPt, halfHPt)
+
+            let sampleY = max(0, min(heightPx - 1, Int(((Double(buttonRect.minY) - 10.0) * sy).rounded())))
+            let sX0 = max(0, Int(((cxPt - 40.0) * sx).rounded(.down)))
+            let sX1 = min(widthPx - 1, Int(((cxPt + 40.0) * sx).rounded(.up)))
+            var sumR = 0, sumG = 0, sumB = 0, count = 0
+            if sX1 >= sX0 {
+                let sRow = sampleY * bytesPerRow
+                for sxIdx in sX0...sX1 {
+                    let p = sRow + sxIdx * 4
+                    sumR += Int(pixels[p])
+                    sumG += Int(pixels[p + 1])
+                    sumB += Int(pixels[p + 2])
+                    count += 1
+                }
+            }
+            let fillR = count > 0 ? Double(sumR) / Double(count) : 255.0
+            let fillG = count > 0 ? Double(sumG) / Double(count) : 255.0
+            let fillB = count > 0 ? Double(sumB) / Double(count) : 255.0
+
+            let x0 = max(0, Int(((cxPt - halfWPt - 1.0) * sx).rounded(.down)))
+            let x1 = min(widthPx - 1, Int(((cxPt + halfWPt + 1.0) * sx).rounded(.up)))
+            let y0 = max(0, Int(((cyPt - halfHPt - 1.0) * sy).rounded(.down)))
+            let y1 = min(heightPx - 1, Int(((cyPt + halfHPt + 1.0) * sy).rounded(.up)))
             if x1 >= x0, y1 >= y0 {
-                let srcRowOffset = sampleY * bytesPerRow
+                let innerW = halfWPt - radiusPt
+                let innerH = halfHPt - radiusPt
                 for y in y0...y1 {
+                    let pyPt = (Double(y) + 0.5) / sy
+                    let qy = abs(pyPt - cyPt) - innerH
                     let dstRowOffset = y * bytesPerRow
                     for x in x0...x1 {
-                        let sIdx = srcRowOffset + x * 4
+                        let pxPt = (Double(x) + 0.5) / sx
+                        let qx = abs(pxPt - cxPt) - innerW
+                        let sdfPt = hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - radiusPt
+                        guard sdfPt < 0.0 else { continue }
+                        let t = min(1.0, max(0.0, -sdfPt / 3.5))
+                        let alpha = t * t * (3.0 - 2.0 * t)
                         let dIdx = dstRowOffset + x * 4
-                        pixels[dIdx] = pixels[sIdx]
-                        pixels[dIdx + 1] = pixels[sIdx + 1]
-                        pixels[dIdx + 2] = pixels[sIdx + 2]
-                        pixels[dIdx + 3] = 255
+                        if alpha >= 0.999 {
+                            pixels[dIdx] = UInt8(fillR.rounded())
+                            pixels[dIdx + 1] = UInt8(fillG.rounded())
+                            pixels[dIdx + 2] = UInt8(fillB.rounded())
+                            pixels[dIdx + 3] = 255
+                        } else {
+                            let inv = 1.0 - alpha
+                            pixels[dIdx] = UInt8(min(255.0, max(0.0, (Double(pixels[dIdx]) * inv + fillR * alpha).rounded())))
+                            pixels[dIdx + 1] = UInt8(min(255.0, max(0.0, (Double(pixels[dIdx + 1]) * inv + fillG * alpha).rounded())))
+                            pixels[dIdx + 2] = UInt8(min(255.0, max(0.0, (Double(pixels[dIdx + 2]) * inv + fillB * alpha).rounded())))
+                            pixels[dIdx + 3] = 255
+                        }
                     }
                 }
             }

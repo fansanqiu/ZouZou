@@ -54,6 +54,8 @@ struct StartTransition: Equatable, Sendable {
     static let letGoSeconds: TimeInterval = 0.24
     /// `GATHER.release = 220ms`：取消或失败时聚拢平滑回弹的时长。
     static let releaseSeconds: TimeInterval = 0.22
+    /// 全宽胶囊按钮随全局聚拢场一同向中心内聚吸入的 `sinking` 混合系数（与径向指数场 `near` 叠加，保留凹透镜内吸弧度同时让两端明显向内收拢）。
+    static let buttonSinkStrength: Double = 0.58
     /// 底层导航面板最长等待上限，避免异常窗口状态下卡住。
     static let navigationMountCapSeconds: TimeInterval = 0.95
     /// 蓝色中心折射粒子波浪总时长（`WaveStyle('center')` = 3.93s）。
@@ -286,6 +288,32 @@ struct StartTransition: Equatable, Sendable {
         let farthest = corners.map { hypot($0.0 - midX, $0.1 - midY) }.max() ?? 0
         let raw = (frontRadiusPt - farthest - 24.0) / max(0.3 * viewportHeight, 1.0)
         return 1.0 - ease(clamp01(raw))
+    }
+
+    /// 与 `liquidGlassButtonGather` 完全同源的按钮采样偏移计算（供单测校验按钮在聚拢、深吸、起波释放与取消回弹中的内聚形变量）。
+    static func buttonGatherSampleOffset(
+        at offsetFromButtonCenter: CGPoint,
+        gather: Double,
+        viewportSize: CGSize,
+        sink: Double = buttonSinkStrength
+    ) -> CGVector {
+        guard gather > 0.0005 else { return .zero }
+        let span = max(120.0, Double(min(viewportSize.width, viewportSize.height)))
+        let reach = span * 1.15
+        let dx = Double(offsetFromButtonCenter.x)
+        let dy = Double(offsetFromButtonCenter.y)
+        let dist = hypot(dx, dy)
+        let within: Double = {
+            let a = 0.6 * reach
+            let b = reach
+            if dist <= a { return 1.0 }
+            if dist >= b { return 0.0 }
+            return 1.0 - ease((dist - a) / max(b - a, 1e-6))
+        }()
+        let near = exp(-dist / max(0.45 * span, 1.0))
+        let pullFactor = near + (1.0 - near) * clamp01(sink)
+        let factor = gather * 0.16 * pullFactor * within
+        return CGVector(dx: dx * factor, dy: dy * factor)
     }
 
     private func waitingOrSnapGather(at elapsed: TimeInterval) -> (gather: Double, haze: Double) {

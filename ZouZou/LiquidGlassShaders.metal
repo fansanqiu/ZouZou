@@ -183,6 +183,34 @@ static inline float glassHeight(float2 p, float2 halfSize, float radius, float b
     return half4(half3(outPremul), half(outAlpha));
 }
 
+// Radial inward suction lens for the live Start button during gather / snap / letGo / releasing,
+// combining `sweepGatherFragment`'s exact radial exponential field (`near`) with `glass-sweep.ts`'s
+// `sinking` pull (`sink`) so the full-width capsule, its liquid bevel, and its label are visibly
+// drawn inward into the button's center in lockstep with the global screen.
+// - centerLocal: button center in the padded container's local point coordinates
+// - gatherParams: (gather, spanPt, reachPt, sinkMix)
+[[ stitchable ]] float2 liquidGlassButtonGather(
+    float2 position,
+    float2 centerLocal,
+    float4 gatherParams
+) {
+    float gather = gatherParams.x;
+    if (gather <= 0.0005f) {
+        return position;
+    }
+    float span = max(gatherParams.y, 120.0f);
+    float reach = max(gatherParams.z, span);
+    float sink = glClamp01(gatherParams.w);
+
+    float2 d = position - centerLocal;
+    float dist = length(d);
+    float within = 1.0f - smoothstep(0.6f * reach, reach, dist);
+    float near = exp(-dist / max(0.45f * span, 1.0f));
+    float pullFactor = mix(near, 1.0f, sink);
+    float2 move = d * (gather * 0.16f * pullFactor) * within;
+    return position + move;
+}
+
 // MARK: - Part 2: Full-Screen MTKView Shaders (1:1 port of glass-gather.ts & glass-wave-renderer.ts)
 
 struct SweepVertexOut {
