@@ -311,6 +311,79 @@ struct StartTransitionTests {
         let gAfterReady = slow.frame(at: at(2.12)).gather
         #expect(abs(gAfterReady - gBeforeReady) < 1e-6)
     }
+
+    // MARK: - Reusable LiquidGlassSweep Encapsulation (Standard Native Buttons vs Hero Button)
+
+    @MainActor
+    @Test func reusableSweepStandardModePreservesNativeButtonInSnapshotAndAvoidsWaveCenterHole() {
+        let standard = LiquidGlassSweepOverlayOptions.standard
+        #expect(!standard.erasesSourceFromSnapshot)
+        #expect(!standard.holdsSourceClearOfWave)
+        #expect(standard.reducedMotionTitle == nil)
+
+        let driver = LiquidGlassButtonDriver()
+        let hero = LiquidGlassSweepOverlayOptions.heroActionButton(
+            driver: driver,
+            cancelAnchorID: LiquidGlassSweepID.settingsBackCancel
+        )
+        #expect(hero.erasesSourceFromSnapshot)
+        #expect(hero.holdsSourceClearOfWave)
+        #expect(hero.reducedMotionTitle == "规划中")
+
+        let (style, _) = LiquidGlassWaveModel.Style.centerBlue(viewportSize: CGSize(width: 393, height: 852))
+        let refreshRect = CGRect(x: 16, y: 710, width: 361, height: 44)
+        let standardFront = LiquidGlassWaveModel.waveFront(
+            progress: 0.08,
+            source: refreshRect,
+            width: 393,
+            height: 852,
+            style: style,
+            holdSourceClear: standard.holdsSourceClearOfWave
+        )
+        let heroFront = LiquidGlassWaveModel.waveFront(
+            progress: 0.08,
+            source: refreshRect,
+            width: 393,
+            height: 852,
+            style: style,
+            holdSourceClear: hero.holdsSourceClearOfWave
+        )
+        // 原生毛玻璃按钮（如「换一条」）无独立不透明顶层胶囊遮盖，hold 必须为 0，确保蓝波从按钮中心完整涌出无空洞。
+        #expect(standardFront.hold == 0.0)
+        #expect(heroFront.hold == 22.0)
+    }
+
+    @MainActor
+    @Test func reusableSweepCoordinatorExecutesInPlaceWorkCleanlyWhenNoWindowSurfaceAttached() async {
+        let coordinator = LiquidGlassSweepCoordinator()
+        var completions: [LiquidGlassSweepCompletion] = []
+
+        await withCheckedContinuation { continuation in
+            coordinator.trigger(
+                from: LiquidGlassSweepID.navigationRefresh,
+                onComplete: { reason in
+                    completions.append(reason)
+                    continuation.resume()
+                },
+                work: { .reveal }
+            )
+        }
+        #expect(completions == [.revealed])
+        #expect(!coordinator.isRunning)
+
+        await withCheckedContinuation { continuation in
+            coordinator.trigger(
+                from: LiquidGlassSweepID.custom("any.button"),
+                onComplete: { reason in
+                    completions.append(reason)
+                    continuation.resume()
+                },
+                work: { .release }
+            )
+        }
+        #expect(completions == [.revealed, .released])
+        #expect(!coordinator.isRunning)
+    }
 }
 
 private struct FailingRouteProvider: RouteProvider {

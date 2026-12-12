@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 共享一轮开始过场的状态、Metal 渲染器与液态玻璃按钮物理驱动。
+/// 共享一轮液态聚拢与蓝色粒子折射波浪过场的状态、Metal 渲染器与可选顶层保留按钮。
 @MainActor
 @Observable
 final class StartTransitionPresentation {
@@ -13,20 +13,29 @@ final class StartTransitionPresentation {
 
     let capture: StartTransitionCapture?
     let renderer: LiquidGlassSweepMetalRenderer?
-    let buttonDriver: LiquidGlassButtonDriver
+    let buttonDriver: LiquidGlassButtonDriver?
+    let customKeptOverlay: (@MainActor () -> AnyView)?
+    let onWavePulse: (@MainActor (Date) -> Void)?
+    let reducedMotionTitle: String
     let initialDepartureCount: Int
 
     init(
         transition: StartTransition,
         capture: StartTransitionCapture?,
         renderer: LiquidGlassSweepMetalRenderer?,
-        buttonDriver: LiquidGlassButtonDriver,
-        initialDepartureCount: Int
+        buttonDriver: LiquidGlassButtonDriver? = nil,
+        customKeptOverlay: (@MainActor () -> AnyView)? = nil,
+        onWavePulse: (@MainActor (Date) -> Void)? = nil,
+        reducedMotionTitle: String = "规划中",
+        initialDepartureCount: Int = 0
     ) {
         self.transition = transition
         self.capture = capture
         self.renderer = renderer
         self.buttonDriver = buttonDriver
+        self.customKeptOverlay = customKeptOverlay
+        self.onWavePulse = onWavePulse
+        self.reducedMotionTitle = reducedMotionTitle
         self.initialDepartureCount = initialDepartureCount
 
         renderer?.frameProvider = { [weak self] in
@@ -50,7 +59,8 @@ final class StartTransitionPresentation {
         let frame = transition.frame(at: now)
         if frame.triggersButtonPulse {
             didTriggerButtonPulse = true
-            buttonDriver.triggerPulse(at: now)
+            buttonDriver?.triggerPulse(at: now)
+            onWavePulse?(now)
         }
     }
 }
@@ -104,41 +114,49 @@ struct StartTransitionView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            TimelineView(.animation) { clock in
-                let now = presentation.frozenAt ?? clock.date
-                let frame = presentation.transition.frame(at: now)
-                let opacity = keptButtonOpacity(for: frame, source: source, viewportSize: winSize)
-                let gatherShader = ShaderLibrary.liquidGlassButtonGather(
-                    .float2(Float(centerLocal.x), Float(centerLocal.y)),
-                    .float4(
-                        Float(frame.gather),
-                        Float(span),
-                        Float(reach),
-                        Float(StartTransition.buttonSinkStrength)
+            if presentation.buttonDriver != nil || presentation.customKeptOverlay != nil {
+                TimelineView(.animation) { clock in
+                    let now = presentation.frozenAt ?? clock.date
+                    let frame = presentation.transition.frame(at: now)
+                    let opacity = keptButtonOpacity(for: frame, source: source, viewportSize: winSize)
+                    let gatherShader = ShaderLibrary.liquidGlassButtonGather(
+                        .float2(Float(centerLocal.x), Float(centerLocal.y)),
+                        .float4(
+                            Float(frame.gather),
+                            Float(span),
+                            Float(reach),
+                            Float(StartTransition.buttonSinkStrength)
+                        )
                     )
-                )
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: hostW, height: hostH)
-                    LiquidGlassActionButton(
-                        driver: presentation.buttonDriver,
-                        isEnabled: true,
-                        interactive: false,
-                        action: {}
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .frame(width: hostW, height: hostH)
+                        if let driver = presentation.buttonDriver {
+                            LiquidGlassActionButton(
+                                driver: driver,
+                                isEnabled: true,
+                                interactive: false,
+                                action: {}
+                            )
+                            .frame(width: source.width, height: source.height)
+                            .offset(x: Self.buttonPadX, y: Self.buttonPadTop)
+                        } else if let overlay = presentation.customKeptOverlay {
+                            overlay()
+                                .frame(width: source.width, height: source.height)
+                                .offset(x: Self.buttonPadX, y: Self.buttonPadTop)
+                        }
+                    }
+                    .frame(width: hostW, height: hostH)
+                    .distortionEffect(
+                        gatherShader,
+                        maxSampleOffset: CGSize(width: 68, height: 32),
+                        isEnabled: frame.gather > 0.0005
                     )
-                    .frame(width: source.width, height: source.height)
-                    .offset(x: Self.buttonPadX, y: Self.buttonPadTop)
+                    .opacity(opacity)
+                    .position(x: source.midX, y: hostMidY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-                .frame(width: hostW, height: hostH)
-                .distortionEffect(
-                    gatherShader,
-                    maxSampleOffset: CGSize(width: 68, height: 32),
-                    isEnabled: frame.gather > 0.0005
-                )
-                .opacity(opacity)
-                .position(x: source.midX, y: hostMidY)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
 
             // 「规划中」聚拢期间仅保留运动设置左上角「<」可点以取消并平滑回弹（保持节点常驻，避免结构增删引起图层抖动）。
@@ -198,7 +216,7 @@ struct StartTransitionView: View {
                 Color(uiColor: .systemBackground)
                     .opacity(0.88 * frame.fadeOpacity)
                     .ignoresSafeArea()
-                Text("规划中")
+                Text(presentation.reducedMotionTitle)
                     .font(.title3.weight(.semibold))
                     .opacity(frame.fadeOpacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

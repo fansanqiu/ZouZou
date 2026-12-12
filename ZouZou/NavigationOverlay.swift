@@ -175,6 +175,8 @@ struct NavigationPanelContent: View {
     var onActionsHeight: (CGFloat) -> Void = { _ in }
     /// 封顶之后读数区能滚的高度；nil 表示不用滚。
     var readingsHeightLimit: CGFloat?
+    /// 通用液态聚拢与蓝色粒子波浪协调器：「换一条」保留原有毛玻璃外观并触发过场揭开新路线。
+    var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
 
     /// 底部内边距：sheet 已经让出 Home 指示条，这里再加 12。
     static let bottomInset: CGFloat = NavigationPanelLayout.bottomPadding
@@ -370,11 +372,17 @@ struct NavigationPanelContent: View {
         if showsRefresh || navigation.isRefreshingRoute || navigation.refreshMessage != nil {
             VStack(alignment: .leading, spacing: 6) {
                 if showsRefresh || navigation.isRefreshingRoute {
-                    Button {
-                        Task { await navigation.refreshRoute() }
+                    let isSweepingRefresh = sweepCoordinator?.isActive(for: LiquidGlassSweepID.navigationRefresh) ?? false
+                    LiquidGlassSweepButton(
+                        coordinator: sweepCoordinator,
+                        id: LiquidGlassSweepID.navigationRefresh,
+                        prepareReveal: { navigation.isActive }
+                    ) {
+                        let outcome = await navigation.refreshRoute()
+                        return (outcome == .replaced && navigation.isActive) ? .reveal : .release
                     } label: {
                         HStack(spacing: 6) {
-                            if navigation.isRefreshingRoute {
+                            if navigation.isRefreshingRoute && !isSweepingRefresh {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "arrow.clockwise")
