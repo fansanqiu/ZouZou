@@ -497,6 +497,16 @@ final class PlannerModel {
         page = .settings
     }
 
+    /// 开始过场期间算路失败、回弹释放聚拢后回到运动设置：保留 `errorMessage`，由运动设置展示失败原因。
+    func returnToSettingsPreservingError() {
+        guard page == .failed else { return }
+        cancelPlanning()
+        cancelPlanTimeout()
+        clearPlan()
+        durationFloor = nil
+        page = .settings
+    }
+
     /// 运动设置里点返回：回到首页，已选地点和时长保留。
     func backToHome() {
         cancelPlanning()

@@ -1,0 +1,394 @@
+import SwiftUI
+import UIKit
+
+struct StartTransitionCapture {
+    let image: UIImage
+    let source: CGRect?
+    let backButton: CGRect?
+    let screenCornerRadius: Double
+    var windowBounds: CGRect { geometry.bounds }
+    var scale: CGFloat { geometry.scale }
+
+    fileprivate let geometry: StartTransitionWindowGeometry
+}
+
+enum StartTransitionOverlayInteraction: Equatable {
+    /// Absorbs touches across the window; SwiftUI buttons inside the overlay (e.g. `<` back cancel) remain interactive.
+    case modal
+    /// Passes the touch straight through to the live Navigation window underneath and triggers immediate wave dismissal.
+    case skipWavePassThrough
+    /// Completely non-interactive decorative layer.
+    case passThrough
+}
+
+/// Anchors views in the main app `UIWindow` so snapshots and button frames share exact zero-based window coordinates,
+/// even when `SportSettingsView` is presented inside a UIKit sheet.
+@MainActor
+struct StartTransitionSurface: UIViewRepresentable {
+    enum Role {
+        case window
+        case source
+        case backCancel
+    }
+
+    let controller: StartTransitionSurfaceController
+    var role: Role = .window
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.connect(to: controller, role: role)
+        return view
+    }
+
+    func updateUIView(_ view: AnchorView, context: Context) {
+        view.connect(to: controller, role: role)
+    }
+
+    static func dismantleUIView(_ view: AnchorView, coordinator: ()) {
+        view.disconnect()
+    }
+
+    final class AnchorView: UIView {
+        private weak var controller: StartTransitionSurfaceController?
+        private var role: Role = .window
+
+        func connect(to controller: StartTransitionSurfaceController, role: Role) {
+            guard self.controller !== controller || self.role != role else { return }
+            disconnect()
+            self.controller = controller
+            self.role = role
+            if window != nil { controller.attach(self, role: role) }
+        }
+
+        func disconnect() {
+            controller?.detach(self, role: role)
+            controller = nil
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                controller?.attach(self, role: role)
+            } else {
+                controller?.detach(self, role: role)
+            }
+        }
+    }
+}
+
+@MainActor
+final class StartTransitionSurfaceController {
+    private weak var windowAnchor: UIView?
+    private weak var sourceAnchor: UIView?
+    private weak var backCancelAnchor: UIView?
+    private var overlay: OverlayWindow?
+    private var displayLink: CADisplayLink?
+    private var isDismissing = false
+
+    /// Captures the full app window (MapKit + floating buttons + presented `SportSettingsView` sheet)
+    /// and exact window-space button frames before mutating state.
+    func captureInitial(fallbackSource: CGRect?) -> StartTransitionCapture? {
+        guard !UIAccessibility.isReduceMotionEnabled,
+              let (window, _, geometry) = currentSurface() else { return nil }
+
+        let sourceInWindow = anchorFrame(sourceAnchor, in: window, fallback: fallbackSource)
+        let backInWindow = anchorFrame(backCancelAnchor, in: window, fallback: nil)
+        guard let image = renderWindowImage(window: window, geometry: geometry) else { return nil }
+        let cornerRadius = window.safeAreaInsets.bottom > 0 ? 55.0 : 0.0
+        return StartTransitionCapture(
+            image: image,
+            source: sourceInWindow,
+            backButton: backInWindow,
+            screenCornerRadius: cornerRadius,
+            geometry: geometry
+        )
+    }
+
+    /// Captures the live underlying app window (after Navigation has mounted underneath `OverlayWindow`).
+    /// Because `OverlayWindow` is a separate `UIWindow`, `window.drawHierarchy` captures only the clean Navigation screen!
+    func captureRevealedWindow(matching initial: StartTransitionCapture) -> UIImage? {
+        guard let (window, _, geometry) = currentSurface(),
+              geometry == initial.geometry else { return nil }
+        return renderWindowImage(window: window, geometry: geometry)
+    }
+
+    private func renderWindowImage(window: UIWindow, geometry: StartTransitionWindowGeometry) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = geometry.scale
+        format.opaque = true
+        var complete = false
+        let image = UIGraphicsImageRenderer(bounds: geometry.bounds, format: format).image { ctx in
+            let bg = UIColor.systemBackground.resolvedColor(with: window.traitCollection)
+            bg.setFill()
+            ctx.fill(geometry.bounds)
+            complete = window.drawHierarchy(in: geometry.bounds, afterScreenUpdates: false)
+        }
+        return complete ? image : nil
+    }
+
+    @discardableResult
+    func present<Content: View>(
+        capture: StartTransitionCapture? = nil,
+        interaction: StartTransitionOverlayInteraction = .modal,
+        onWaveTouchSkip: (() -> Void)? = nil,
+        onInvalidated: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> Bool {
+        guard let (window, scene, geometry) = currentSurface(),
+              capture.map({ $0.geometry == geometry }) ?? true else { return false }
+
+        let root = AnyView(content().frame(maxWidth: .infinity, maxHeight: .infinity))
+        if let overlay, !isDismissing, overlay.geometry == geometry {
+            overlay.onInvalidated = onInvalidated
+            overlay.onWaveTouchSkip = onWaveTouchSkip
+            overlay.configureInteraction(interaction)
+            overlay.host.rootView = root
+            return true
+        }
+
+        dismiss()
+        let overlay = OverlayWindow(scene: scene, geometry: geometry, root: root)
+        overlay.frame = window.frame
+        overlay.windowLevel = UIWindow.Level(rawValue: window.windowLevel.rawValue + 1)
+        overlay.onInvalidated = onInvalidated
+        overlay.onWaveTouchSkip = onWaveTouchSkip
+        overlay.configureInteraction(interaction)
+        guard geometry.matchesPlacement(of: overlay, in: scene) else { return false }
+
+        self.overlay = overlay
+        overlay.monitor { [weak self, weak overlay] link in
+            guard let self, let overlay else {
+                link?.invalidate()
+                return
+            }
+            guard link != nil, let (_, scene, current) = self.currentSurface(),
+                  current == geometry, geometry.matchesPlacement(of: overlay, in: scene) else {
+                self.invalidateOverlay()
+                return
+            }
+        }
+        displayLink = overlay.startDisplayLink()
+        overlay.isHidden = false
+        overlay.reportAccessibilityChange()
+        return true
+    }
+
+    /// Immediately clears any presented planner sheet beneath the opaque `OverlayWindow`
+    /// so `navigationPanelSheet` can mount without waiting for a 0.35s dismiss animation.
+    func dismissPresentedSheetImmediatelyIfNeeded() {
+        guard let window = windowAnchor?.window,
+              let root = window.rootViewController,
+              root.presentedViewController != nil else { return }
+        root.dismiss(animated: false)
+    }
+
+    func updateInteraction(_ interaction: StartTransitionOverlayInteraction) {
+        overlay?.configureInteraction(interaction)
+    }
+
+    func dismiss(duration: TimeInterval = 0) {
+        guard let overlay else { return }
+        if duration > 0, !isDismissing {
+            isDismissing = true
+            overlay.configureInteraction(.passThrough)
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                overlay.host.view.alpha = 0
+            } completion: { [weak self, weak overlay] _ in
+                guard let self, let overlay, self.overlay === overlay else { return }
+                self.dismiss()
+            }
+        } else if duration <= 0 {
+            displayLink?.invalidate()
+            displayLink = nil
+            overlay.stopMonitoring()
+            self.overlay = nil
+            isDismissing = false
+            overlay.isHidden = true
+            overlay.rootViewController = nil
+            overlay.reportAccessibilityChange()
+        }
+    }
+
+    fileprivate func attach(_ anchor: UIView, role: StartTransitionSurface.Role) {
+        switch role {
+        case .window: windowAnchor = anchor
+        case .source: sourceAnchor = anchor
+        case .backCancel: backCancelAnchor = anchor
+        }
+    }
+
+    fileprivate func detach(_ anchor: UIView, role: StartTransitionSurface.Role) {
+        switch role {
+        case .window where windowAnchor === anchor:
+            windowAnchor = nil
+            let onInvalidated = overlay?.onInvalidated
+            dismiss()
+            Task { @MainActor in onInvalidated?() }
+        case .source where sourceAnchor === anchor:
+            sourceAnchor = nil
+        case .backCancel where backCancelAnchor === anchor:
+            backCancelAnchor = nil
+        default:
+            break
+        }
+    }
+
+    private func invalidateOverlay() {
+        let onInvalidated = overlay?.onInvalidated
+        dismiss()
+        onInvalidated?()
+    }
+
+    private func currentSurface() -> (UIWindow, UIWindowScene, StartTransitionWindowGeometry)? {
+        guard let window = windowAnchor?.window, !window.isHidden, window.alpha > 0,
+              let scene = window.windowScene, scene.activationState == .foregroundActive,
+              let geometry = StartTransitionWindowGeometry(window: window, scene: scene) else { return nil }
+        return (window, scene, geometry)
+    }
+
+    private func anchorFrame(_ anchor: UIView?, in window: UIWindow, fallback: CGRect?) -> CGRect? {
+        if let anchor, anchor.window === window {
+            let rect: CGRect
+            if let visibleAnchor = anchor.layer.presentation(), let visibleWindow = window.layer.presentation() {
+                rect = visibleAnchor.convert(visibleAnchor.bounds, to: visibleWindow)
+            } else {
+                rect = anchor.convert(anchor.bounds, to: window)
+            }
+            return Self.validSource(rect, in: window.bounds)
+        }
+        guard window.rootViewController?.presentedViewController == nil, let fallback else { return nil }
+        return Self.validSource(fallback, in: window.bounds)
+    }
+
+    private static func validSource(_ rect: CGRect, in bounds: CGRect) -> CGRect? {
+        guard rect.isFiniteAndNonempty, bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) else { return nil }
+        return rect
+    }
+}
+
+private struct StartTransitionWindowGeometry: Equatable {
+    let windowID: ObjectIdentifier
+    let sceneID: ObjectIdentifier
+    let bounds: CGRect
+    let frameInScene: CGRect
+    let orientation: UIInterfaceOrientation
+    let scale: CGFloat
+
+    @MainActor
+    init?(window: UIWindow, scene: UIWindowScene) {
+        let coordinateSpace = scene.effectiveGeometry.coordinateSpace
+        let bounds = window.bounds
+        let frame = window.convert(bounds, to: coordinateSpace)
+        let scale = window.traitCollection.displayScale
+        guard bounds.isFiniteAndNonempty, bounds.origin == .zero, frame.isFiniteAndNonempty,
+              scale.isFinite, scale > 0 else { return nil }
+        self.windowID = ObjectIdentifier(window)
+        self.sceneID = ObjectIdentifier(scene)
+        self.bounds = bounds
+        self.frameInScene = frame
+        self.orientation = scene.effectiveGeometry.interfaceOrientation
+        self.scale = scale
+    }
+
+    @MainActor
+    func matchesPlacement(of overlay: UIWindow, in scene: UIWindowScene) -> Bool {
+        overlay.bounds == bounds
+            && overlay.convert(overlay.bounds, to: scene.effectiveGeometry.coordinateSpace) == frameInScene
+    }
+}
+
+private extension CGRect {
+    var isFiniteAndNonempty: Bool {
+        !isEmpty && origin.x.isFinite && origin.y.isFinite && width.isFinite && height.isFinite
+    }
+}
+
+@MainActor
+private final class OverlayWindow: UIWindow {
+    let geometry: StartTransitionWindowGeometry
+    let host: UIHostingController<AnyView>
+    var onInvalidated: (() -> Void)?
+    var onWaveTouchSkip: (() -> Void)?
+    private var checkSurface: ((CADisplayLink?) -> Void)?
+    private var interaction: StartTransitionOverlayInteraction = .modal
+    private var didTriggerTouchSkip = false
+
+    init(scene: UIWindowScene, geometry: StartTransitionWindowGeometry, root: AnyView) {
+        self.geometry = geometry
+        self.host = UIHostingController(rootView: root)
+        super.init(windowScene: scene)
+        backgroundColor = .clear
+        isOpaque = false
+        host.view.backgroundColor = .clear
+        host.view.isOpaque = false
+        host.sizingOptions = []
+        rootViewController = host
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var canBecomeKey: Bool { false }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        switch interaction {
+        case .passThrough:
+            return nil
+        case .skipWavePassThrough:
+            if !didTriggerTouchSkip, event?.type == .touches || event == nil {
+                didTriggerTouchSkip = true
+                let callback = onWaveTouchSkip
+                Task { @MainActor in callback?() }
+            }
+            return nil
+        case .modal:
+            return super.hitTest(point, with: event)
+        }
+    }
+
+    func configureInteraction(_ mode: StartTransitionOverlayInteraction) {
+        if interaction != mode {
+            interaction = mode
+            if mode != .skipWavePassThrough {
+                didTriggerTouchSkip = false
+            }
+        }
+        let pass = (mode != .modal)
+        isUserInteractionEnabled = (mode != .passThrough)
+        accessibilityElementsHidden = pass
+        accessibilityViewIsModal = !pass
+        host.view.accessibilityViewIsModal = !pass
+    }
+
+    func reportAccessibilityChange() {
+        if interaction == .modal && UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+    }
+
+    func monitor(_ check: @escaping (CADisplayLink?) -> Void) {
+        checkSurface = check
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sceneWillDeactivate(_:)),
+            name: UIScene.willDeactivateNotification,
+            object: windowScene
+        )
+    }
+
+    func startDisplayLink() -> CADisplayLink {
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        return link
+    }
+
+    func stopMonitoring() {
+        NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: windowScene)
+        checkSurface = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) { checkSurface?(link) }
+    @objc private func sceneWillDeactivate(_ notification: Notification) { checkSurface?(nil) }
+}

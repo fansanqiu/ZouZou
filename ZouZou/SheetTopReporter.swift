@@ -9,15 +9,19 @@ import UIKit
 struct SheetTopReporter: UIViewRepresentable {
     /// 面板卡片顶边在窗口里的位置；读不到时 nil。
     var onChange: (CGFloat?) -> Void
+    /// 面板呈现动画已停稳时回报 true，正在弹出/收起或逐帧位移中回报 false。
+    var onSettledChange: ((Bool) -> Void)? = nil
 
     func makeUIView(context: Context) -> ReporterView {
         let view = ReporterView()
         view.onChange = onChange
+        view.onSettledChange = onSettledChange
         return view
     }
 
     func updateUIView(_ view: ReporterView, context: Context) {
         view.onChange = onChange
+        view.onSettledChange = onSettledChange
     }
 
     static func dismantleUIView(_ view: ReporterView, coordinator: ()) {
@@ -26,9 +30,12 @@ struct SheetTopReporter: UIViewRepresentable {
 
     final class ReporterView: UIView {
         var onChange: ((CGFloat?) -> Void)?
+        var onSettledChange: ((Bool) -> Void)?
         private var link: CADisplayLink?
         private weak var sheet: UIViewController?
         private var lastReported: CGFloat?
+        private var previousTickTop: CGFloat?
+        private var lastSettled: Bool?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -46,6 +53,8 @@ struct SheetTopReporter: UIViewRepresentable {
             link = nil
             sheet = nil
             lastReported = nil
+            previousTickTop = nil
+            lastSettled = nil
         }
 
         /// 从这个视图往上找承载它的视图控制器，条件是它自己是被 present 出来的那一个。
@@ -67,13 +76,23 @@ struct SheetTopReporter: UIViewRepresentable {
                 sheet = Self.enclosingSheetController(from: self)
             }
             guard let sheet, let window, let presented = sheet.view.layer.presentation() else {
+                previousTickTop = nil
+                reportSettled(false)
                 report(nil)
                 return
             }
             // 一定要落到 window.layer：面板控制器的 view 在容器里，模型坐标是 0，
             // 换算到容器上会得到 0，按钮会被当成「贴不到面板」钉到指南针那边去。
             let inWindow = presented.convert(presented.bounds, to: window.layer)
-            report(inWindow.minY)
+            let top = inWindow.minY
+            let isStill = !sheet.isBeingPresented
+                && !sheet.isBeingDismissed
+                && top.isFinite
+                && top > 0
+                && previousTickTop.map { abs(top - $0) < 0.5 } == true
+            previousTickTop = top
+            reportSettled(isStill)
+            report(top)
         }
 
         /// 位置没变就不写状态，免得每帧都让 SwiftUI 重算一遍。
@@ -82,6 +101,12 @@ struct SheetTopReporter: UIViewRepresentable {
             guard value != lastReported else { return }
             lastReported = value
             onChange?(value)
+        }
+
+        private func reportSettled(_ settled: Bool) {
+            guard settled != lastSettled else { return }
+            lastSettled = settled
+            onSettledChange?(settled)
         }
     }
 }

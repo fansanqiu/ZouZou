@@ -1,0 +1,620 @@
+import Metal
+import MetalKit
+import SwiftUI
+import UIKit
+
+/// Metal renderer porting `glass-gather.ts` and `glass-wave-renderer.ts` 1:1 (including separable
+/// downsampled Gaussian progressive blur textures and the 89 twinkling white particles).
+@MainActor
+final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
+    private struct SweepCopyUniforms {
+        var lod: Float
+    }
+
+    private struct SweepBlurUniforms {
+        var stepUV: SIMD2<Float>
+        var sigma: Float
+        var pad: Float = 0
+    }
+
+    private struct SweepGatherUniforms {
+        var resPt: SIMD2<Float>
+        var originPt: SIMD2<Float>
+        var dpr: Float
+        var span: Float
+        var reach: Float
+        var scale: Float
+        var gather: Float
+        var haze: Float
+        var pull: Float
+        var falloff: Float
+        var hazePx: Float
+        var pad0: Float = 0
+    }
+
+    private struct SweepWaveUniforms {
+        var size: SIMD2<Float>
+        var px: SIMD2<Float>
+        var f0: SIMD4<Float>
+        var f1: SIMD4<Float>
+        var f2: SIMD4<Float>
+        var f3: SIMD4<Float>
+        var f4: SIMD4<Float>
+
+        var contentFlag: Int32
+        var revealedFlag: Int32
+        var lensFlag: Int32
+        var sameFlag: Int32
+        var roundFlag: Int32
+        var palCount: Int32
+        var floorOwn: Float
+        var releaseDist: Float
+
+        var amplitude: Float
+        var lensWidth: Float
+        var aberration: Float
+        var blur: Float
+        var blurAhead: Float
+        var blurBehind: Float
+        var nearBlur: Float
+        var lead: Float
+
+        var tail: Float
+        var strength: Float
+        var rimWidth: Float
+        var rimSoftness: Float
+        var corner: Float
+        var uneven: Float
+        var pulse: Float
+        var hairW: Float
+
+        var hairO: Float
+        var hairWhite: Float
+        var letGoGather: Float
+        var letGoHaze: Float
+        var letGoOrigin: SIMD2<Float>
+        var letGoSpan: Float
+        var letGoReach: Float
+
+        var aheadLab: SIMD4<Float>
+        var behindLab: SIMD4<Float>
+        var palLab: (
+            SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+            SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+            SIMD4<Float>, SIMD4<Float>, SIMD4<Float>
+        )
+        var lumps: (
+            SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+            SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+            SIMD4<Float>
+        )
+    }
+
+    private struct SweepDotUniforms {
+        var size: SIMD2<Float>
+        var pointSizePx: Float
+        var scalePxPerUnit: Float
+    }
+
+    private struct ScreenTextures {
+        let sharp: MTLTexture
+        let near: MTLTexture
+        let far: MTLTexture
+        let widthPx: Int
+        let heightPx: Int
+    }
+
+    let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let copyPipeline: MTLRenderPipelineState
+    private let blurPipeline: MTLRenderPipelineState
+    private let gatherPipeline: MTLRenderPipelineState
+    private let wavePipeline: MTLRenderPipelineState
+    private let dotPipeline: MTLRenderPipelineState
+    private let blankTexture: MTLTexture
+
+    private var contentScreen: ScreenTextures?
+    private var revealedScreen: ScreenTextures?
+
+    private var viewportSizePt: CGSize = .zero
+    private var displayScale: CGFloat = 3.0
+    private var buttonRectPt: CGRect = .zero
+    private var screenCornerRadiusPt: Double = 0
+    private var waveStyle = LiquidGlassWaveModel.Style()
+    private var waveScaleK: Double = 1.0
+    private var particles: [LiquidGlassWaveModel.Particle] = []
+    private var dotFloats: [Float] = []
+
+    /// Driven by `StartTransitionView` on every frame.
+    var frameProvider: (() -> StartTransition.FrameState)?
+
+    init?(metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+        guard let device = metalDevice,
+              let queue = device.makeCommandQueue(),
+              let library = device.makeDefaultLibrary(),
+              let quadVert = library.makeFunction(name: "sweepQuadVertex"),
+              let copyFrag = library.makeFunction(name: "sweepCopyFragment"),
+              let blurFrag = library.makeFunction(name: "sweepBlurFragment"),
+              let gatherFrag = library.makeFunction(name: "sweepGatherFragment"),
+              let waveFrag = library.makeFunction(name: "sweepWaveMainFragment"),
+              let dotVert = library.makeFunction(name: "sweepDotVertex"),
+              let dotFrag = library.makeFunction(name: "sweepDotFragment") else {
+            return nil
+        }
+        self.device = device
+        self.commandQueue = queue
+
+        func makeQuadPipeline(fragment: MTLFunction, pixelFormat: MTLPixelFormat, premultipliedBlend: Bool) throws -> MTLRenderPipelineState {
+            let desc = MTLRenderPipelineDescriptor()
+            desc.vertexFunction = quadVert
+            desc.fragmentFunction = fragment
+            desc.colorAttachments[0].pixelFormat = pixelFormat
+            if premultipliedBlend {
+                desc.colorAttachments[0].isBlendingEnabled = true
+                desc.colorAttachments[0].rgbBlendOperation = .add
+                desc.colorAttachments[0].alphaBlendOperation = .add
+                desc.colorAttachments[0].sourceRGBBlendFactor = .one
+                desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                desc.colorAttachments[0].sourceAlphaBlendFactor = .one
+                desc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
+            return try device.makeRenderPipelineState(descriptor: desc)
+        }
+
+        let dotDesc = MTLRenderPipelineDescriptor()
+        dotDesc.vertexFunction = dotVert
+        dotDesc.fragmentFunction = dotFrag
+        dotDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        dotDesc.colorAttachments[0].isBlendingEnabled = true
+        dotDesc.colorAttachments[0].rgbBlendOperation = .add
+        dotDesc.colorAttachments[0].alphaBlendOperation = .add
+        dotDesc.colorAttachments[0].sourceRGBBlendFactor = .one
+        dotDesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        dotDesc.colorAttachments[0].sourceAlphaBlendFactor = .one
+        dotDesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+
+        let blankDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        blankDesc.usage = [.shaderRead]
+
+        do {
+            self.copyPipeline = try makeQuadPipeline(fragment: copyFrag, pixelFormat: .rgba8Unorm, premultipliedBlend: false)
+            self.blurPipeline = try makeQuadPipeline(fragment: blurFrag, pixelFormat: .rgba8Unorm, premultipliedBlend: false)
+            self.gatherPipeline = try makeQuadPipeline(fragment: gatherFrag, pixelFormat: .bgra8Unorm, premultipliedBlend: false)
+            self.wavePipeline = try makeQuadPipeline(fragment: waveFrag, pixelFormat: .bgra8Unorm, premultipliedBlend: false)
+            self.dotPipeline = try device.makeRenderPipelineState(descriptor: dotDesc)
+            guard let blank = device.makeTexture(descriptor: blankDesc) else { return nil }
+            var zero: UInt32 = 0
+            blank.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 4)
+            self.blankTexture = blank
+        } catch {
+            return nil
+        }
+
+        super.init()
+    }
+
+    func configure(
+        viewportSize: CGSize,
+        scale: CGFloat,
+        buttonRect: CGRect,
+        screenCornerRadius: Double,
+        oldImage: UIImage
+    ) {
+        self.viewportSizePt = viewportSize
+        self.displayScale = max(scale, 1.0)
+        self.buttonRectPt = buttonRect
+        self.screenCornerRadiusPt = screenCornerRadius
+
+        let configured = LiquidGlassWaveModel.Style.centerBlue(
+            viewportSize: viewportSize,
+            screenCornerRadiusPt: screenCornerRadius
+        )
+        self.waveStyle = configured.style
+        self.waveScaleK = configured.scaleK
+        self.particles = LiquidGlassWaveModel.makeParticles(style: configured.style)
+        self.dotFloats = Array(repeating: 0, count: configured.style.particleCount * 3)
+
+        self.contentScreen = buildScreenTextures(
+            from: oldImage,
+            erasingButtonRect: buttonRect,
+            viewportSizePt: viewportSize,
+            farBlurPt: configured.style.blur * configured.scaleK
+        )
+    }
+
+    var hasRevealedScreen: Bool { revealedScreen != nil }
+
+    func setRevealedImage(_ image: UIImage) {
+        self.revealedScreen = buildScreenTextures(
+            from: image,
+            erasingButtonRect: nil,
+            viewportSizePt: viewportSizePt,
+            farBlurPt: waveStyle.blur * waveScaleK
+        )
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        guard let frame = frameProvider?(),
+              let content = contentScreen,
+              let drawable = view.currentDrawable,
+              let passDesc = view.currentRenderPassDescriptor,
+              let cmd = commandQueue.makeCommandBuffer() else {
+            return
+        }
+
+        passDesc.colorAttachments[0].loadAction = .clear
+        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        passDesc.colorAttachments[0].storeAction = .store
+
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: passDesc) else { return }
+
+        let wPt = max(Double(viewportSizePt.width), 1.0)
+        let hPt = max(Double(viewportSizePt.height), 1.0)
+
+        switch frame.mode {
+        case .reducedFade:
+            enc.endEncoding()
+            cmd.present(drawable)
+            cmd.commit()
+            return
+
+        case .gather:
+            let span = max(120.0, min(wPt, hPt))
+            let reach = span * 1.15
+            let scale = min(1.0, max(0.25, span / 600.0))
+            var uniforms = SweepGatherUniforms(
+                resPt: SIMD2(Float(wPt), Float(hPt)),
+                originPt: SIMD2(Float(buttonRectPt.midX), Float(buttonRectPt.midY)),
+                dpr: Float(displayScale),
+                span: Float(span),
+                reach: Float(reach),
+                scale: Float(scale),
+                gather: Float(frame.gather),
+                haze: Float(frame.haze),
+                pull: 0.16,
+                falloff: 0.45,
+                hazePx: 16.0
+            )
+            enc.setRenderPipelineState(gatherPipeline)
+            enc.setFragmentTexture(content.sharp, index: 0)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<SweepGatherUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        case .wave:
+            let k = waveScaleK
+            let vw = wPt / k
+            let vh = hPt / k
+            let srcScaled = CGRect(
+                x: Double(buttonRectPt.minX) / k,
+                y: Double(buttonRectPt.minY) / k,
+                width: Double(buttonRectPt.width) / k,
+                height: Double(buttonRectPt.height) / k
+            )
+            let front = LiquidGlassWaveModel.waveFront(
+                progress: frame.waveProgress,
+                source: srcScaled,
+                width: vw,
+                height: vh,
+                style: waveStyle
+            )
+            let lumps = LiquidGlassWaveModel.rimLumps(
+                time: front.time,
+                width: vw,
+                height: vh,
+                cornerRadius: waveStyle.cornerRadius,
+                pulse: waveStyle.rimPulse
+            )
+            let revealed = revealedScreen ?? content
+            let isSame = (revealedScreen == nil)
+            let acting = front.energy > 0
+            let releaseDist = LiquidGlassWaveModel.coverZone + waveStyle.swell + 12.0
+
+            let palColors = waveStyle.palette.colors.map(LiquidGlassWaveModel.oklab(srgb255:))
+            func palAt(_ idx: Int) -> SIMD4<Float> {
+                idx < palColors.count ? palColors[idx] : .zero
+            }
+            func lumpAt(_ idx: Int) -> SIMD4<Float> {
+                idx < lumps.count ? lumps[idx] : .zero
+            }
+
+            let spanScaled = max(120.0, min(wPt, hPt)) / k
+            let reachScaled = spanScaled * 1.15
+            let drawableSize = view.drawableSize
+
+            var waveU = SweepWaveUniforms(
+                size: SIMD2(Float(vw), Float(vh)),
+                px: SIMD2(Float(max(drawableSize.width, 1)), Float(max(drawableSize.height, 1))),
+                f0: SIMD4(Float(front.ox), Float(front.oy), Float(front.spine), Float(front.radius)),
+                f1: SIMD4(Float(front.squash), Float(front.time), Float(front.energy), Float(front.swell)),
+                f2: SIMD4(Float(front.width), Float(front.height), Float(front.gravity), Float(front.glow)),
+                f3: SIMD4(Float(front.clearRadius), Float(front.rim), Float(front.tilt), front.ring ? 1 : 0),
+                f4: SIMD4(Float(front.hold), front.launched ? 1 : 0, Float(front.hairClearRadius), 0),
+                contentFlag: front.hasCleared ? 0 : 1,
+                revealedFlag: front.launched ? 1 : 0,
+                lensFlag: (acting || front.gravity > 0) ? 1 : 0,
+                sameFlag: isSame ? 1 : 0,
+                roundFlag: 0, // iOS continuous superellipse screen corners
+                palCount: Int32(min(palColors.count, 9)),
+                floorOwn: 0,
+                releaseDist: Float(isSame ? 0 : releaseDist),
+                amplitude: Float(waveStyle.amplitude),
+                lensWidth: Float(waveStyle.lensWidth),
+                aberration: Float(waveStyle.aberration),
+                blur: Float(acting ? max(waveStyle.blur, LiquidGlassWaveModel.nearBlurPt) : 0),
+                blurAhead: Float(waveStyle.blurAhead),
+                blurBehind: Float(waveStyle.blurBehind),
+                nearBlur: Float(LiquidGlassWaveModel.nearBlurPt),
+                lead: Float(waveStyle.lead),
+                tail: Float(waveStyle.tail),
+                strength: Float(waveStyle.strength),
+                rimWidth: Float(waveStyle.rimWidth),
+                rimSoftness: Float(waveStyle.rimSoftness),
+                corner: Float(waveStyle.cornerRadius),
+                uneven: Float(waveStyle.rimUnevenness),
+                pulse: Float(waveStyle.rimPulse),
+                hairW: Float(waveStyle.hairlineWidth),
+                hairO: Float(waveStyle.hairlineOpacity),
+                hairWhite: Float(waveStyle.hairlineWhite),
+                letGoGather: Float(frame.gather),
+                letGoHaze: Float(frame.haze),
+                letGoOrigin: SIMD2(Float(srcScaled.midX), Float(srcScaled.midY)),
+                letGoSpan: Float(spanScaled),
+                letGoReach: Float(reachScaled),
+                aheadLab: LiquidGlassWaveModel.oklab(srgb255: waveStyle.palette.ahead),
+                behindLab: LiquidGlassWaveModel.oklab(srgb255: waveStyle.palette.behind),
+                palLab: (palAt(0), palAt(1), palAt(2), palAt(3), palAt(4), palAt(5), palAt(6), palAt(7), palAt(8)),
+                lumps: (lumpAt(0), lumpAt(1), lumpAt(2), lumpAt(3), lumpAt(4), lumpAt(5), lumpAt(6))
+            )
+
+            enc.setRenderPipelineState(wavePipeline)
+            enc.setFragmentTexture(content.sharp, index: 0)
+            enc.setFragmentTexture(content.near, index: 1)
+            enc.setFragmentTexture(content.far, index: 2)
+            enc.setFragmentTexture(revealed.sharp, index: 3)
+            enc.setFragmentTexture(revealed.near, index: 4)
+            enc.setFragmentTexture(revealed.far, index: 5)
+            enc.setFragmentBytes(&waveU, length: MemoryLayout<SweepWaveUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+            // Second pass: 89 twinkling white particles in the wave's wake.
+            var activeDots = 0
+            for particle in particles {
+                let spot = LiquidGlassWaveModel.particleAt(particle, front: front, source: srcScaled, style: waveStyle)
+                guard spot.a > 0.002 else { continue }
+                let packed = floor(particle.size * 10.0) + min(spot.a, 0.999)
+                let base = activeDots * 3
+                if base + 2 < dotFloats.count {
+                    dotFloats[base] = Float(spot.x)
+                    dotFloats[base + 1] = Float(spot.y)
+                    dotFloats[base + 2] = Float(packed)
+                    activeDots += 1
+                }
+            }
+
+            if activeDots > 0 {
+                let scalePxPerUnit = Double(drawableSize.width) / max(vw, 1.0)
+                let pointPx = ceil((waveStyle.particleSize + 1.0) * scalePxPerUnit) + 2.0
+                var dotU = SweepDotUniforms(
+                    size: SIMD2(Float(vw), Float(vh)),
+                    pointSizePx: Float(pointPx),
+                    scalePxPerUnit: Float(scalePxPerUnit)
+                )
+                enc.setRenderPipelineState(dotPipeline)
+                dotFloats.withUnsafeBytes { rawBuffer in
+                    if let baseAddress = rawBuffer.baseAddress {
+                        enc.setVertexBytes(baseAddress, length: activeDots * 3 * MemoryLayout<Float>.stride, index: 0)
+                    }
+                }
+                enc.setVertexBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
+                enc.setFragmentBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
+                enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: activeDots)
+            }
+        }
+
+        enc.endEncoding()
+        cmd.present(drawable)
+        cmd.commit()
+    }
+
+    // MARK: - Texture Upload & Separable Downsampled Gaussian Blur (WaveRenderer.blurred)
+
+    private func buildScreenTextures(
+        from image: UIImage,
+        erasingButtonRect buttonRect: CGRect?,
+        viewportSizePt: CGSize,
+        farBlurPt: Double
+    ) -> ScreenTextures? {
+        guard let cgImage = image.cgImage else { return nil }
+        let widthPx = cgImage.width
+        let heightPx = cgImage.height
+        guard widthPx > 2, heightPx > 2 else { return nil }
+
+        let bytesPerRow = widthPx * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * heightPx)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels,
+                  width: widthPx,
+                  height: heightPx,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+
+        // Erase the static pre-tap Start button from `oldScreen` using the exact sampled row
+        // 8pt above the button (inside SportSettingsView's 16pt solid footer top padding),
+        // matching `drawDom(..., { skip: el => el === keep })` in glass-gather.ts & glass-sweep.ts!
+        if let buttonRect, viewportSizePt.width > 1, viewportSizePt.height > 1 {
+            let sx = Double(widthPx) / Double(viewportSizePt.width)
+            let sy = Double(heightPx) / Double(viewportSizePt.height)
+            let sampleY = max(0, min(heightPx - 1, Int(((Double(buttonRect.minY) - 8.0) * sy).rounded())))
+            // Stay strictly inside SportSettingsView's solid footer padding (8pt below buttonRect)
+            // so floating iOS 26 sheet rounded bottom edges and map slivers underneath are never touched.
+            let x0 = max(0, Int(((Double(buttonRect.minX) - 4.0) * sx).rounded(.down)))
+            let x1 = min(widthPx - 1, Int(((Double(buttonRect.maxX) + 4.0) * sx).rounded(.up)))
+            let y0 = max(0, Int(((Double(buttonRect.minY) - 3.0) * sy).rounded(.down)))
+            let y1 = min(heightPx - 1, Int(((Double(buttonRect.maxY) + 6.0) * sy).rounded(.up)))
+            if x1 >= x0, y1 >= y0 {
+                let srcRowOffset = sampleY * bytesPerRow
+                for y in y0...y1 {
+                    let dstRowOffset = y * bytesPerRow
+                    for x in x0...x1 {
+                        let sIdx = srcRowOffset + x * 4
+                        let dIdx = dstRowOffset + x * 4
+                        pixels[dIdx] = pixels[sIdx]
+                        pixels[dIdx + 1] = pixels[sIdx + 1]
+                        pixels[dIdx + 2] = pixels[sIdx + 2]
+                        pixels[dIdx + 3] = 255
+                    }
+                }
+            }
+        }
+
+        let mipLevels = Int(floor(log2(Double(max(widthPx, heightPx))))) + 1
+        let sharpDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: widthPx,
+            height: heightPx,
+            mipmapped: true
+        )
+        sharpDesc.mipmapLevelCount = max(1, mipLevels)
+        sharpDesc.usage = [.shaderRead]
+        guard let sharp = device.makeTexture(descriptor: sharpDesc) else { return nil }
+        sharp.replace(
+            region: MTLRegionMake2D(0, 0, widthPx, heightPx),
+            mipmapLevel: 0,
+            withBytes: pixels,
+            bytesPerRow: bytesPerRow
+        )
+
+        guard let cmd = commandQueue.makeCommandBuffer() else { return nil }
+        if sharp.mipmapLevelCount > 1, let blit = cmd.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: sharp)
+            blit.endEncoding()
+        }
+
+        let pxPerPt = Double(widthPx) / max(Double(viewportSizePt.width), 1.0)
+        let nearSigmaPt = LiquidGlassWaveModel.nearBlurPt * waveScaleK
+        let farSigmaPt = max(farBlurPt, nearSigmaPt)
+
+        guard let nearTex = encodeDownsampledGaussianBlur(
+            cmd: cmd,
+            sharp: sharp,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            sigmaPx: nearSigmaPt * pxPerPt
+        ), let farTex = encodeDownsampledGaussianBlur(
+            cmd: cmd,
+            sharp: sharp,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            sigmaPx: farSigmaPt * pxPerPt
+        ) else {
+            return nil
+        }
+
+        cmd.commit()
+        return ScreenTextures(sharp: sharp, near: nearTex, far: farTex, widthPx: widthPx, heightPx: heightPx)
+    }
+
+    private func encodeDownsampledGaussianBlur(
+        cmd: MTLCommandBuffer,
+        sharp: MTLTexture,
+        widthPx: Int,
+        heightPx: Int,
+        sigmaPx: Double
+    ) -> MTLTexture? {
+        let factor = max(1, Int((sigmaPx / 5.0).rounded()))
+        let dw = max(1, Int((Double(widthPx) / Double(factor)).rounded()))
+        let dh = max(1, Int((Double(heightPx) / Double(factor)).rounded()))
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: dw, height: dh, mipmapped: false)
+        desc.usage = [.shaderRead, .renderTarget]
+        guard let small = device.makeTexture(descriptor: desc),
+              let scratch = device.makeTexture(descriptor: desc) else {
+            return nil
+        }
+
+        func makePass(target: MTLTexture) -> MTLRenderPassDescriptor {
+            let p = MTLRenderPassDescriptor()
+            p.colorAttachments[0].texture = target
+            p.colorAttachments[0].loadAction = .dontCare
+            p.colorAttachments[0].storeAction = .store
+            return p
+        }
+
+        // 1. Mipmapped downsample copy
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: makePass(target: small)) {
+            var u = SweepCopyUniforms(lod: Float(log2(Double(factor))))
+            enc.setRenderPipelineState(copyPipeline)
+            enc.setFragmentTexture(sharp, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<SweepCopyUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+
+        let sigma = Float(max(sigmaPx / Double(factor), 0.01))
+
+        // 2. Horizontal Gaussian pass
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: makePass(target: scratch)) {
+            var u = SweepBlurUniforms(stepUV: SIMD2(1.0 / Float(dw), 0), sigma: sigma)
+            enc.setRenderPipelineState(blurPipeline)
+            enc.setFragmentTexture(small, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<SweepBlurUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+
+        // 3. Vertical Gaussian pass
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: makePass(target: small)) {
+            var u = SweepBlurUniforms(stepUV: SIMD2(0, 1.0 / Float(dh)), sigma: sigma)
+            enc.setRenderPipelineState(blurPipeline)
+            enc.setFragmentTexture(scratch, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<SweepBlurUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+
+        return small
+    }
+}
+
+/// SwiftUI wrapper around `MTKView` driving `LiquidGlassSweepMetalRenderer` at display refresh rate (60/120Hz).
+struct LiquidGlassSweepMetalView: UIViewRepresentable {
+    let renderer: LiquidGlassSweepMetalRenderer
+
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: renderer.device)
+        view.colorPixelFormat = .bgra8Unorm
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.framebufferOnly = true
+        view.preferredFramesPerSecond = 120
+        view.isPaused = false
+        view.enableSetNeedsDisplay = false
+        view.isUserInteractionEnabled = false
+        if let metalLayer = view.layer as? CAMetalLayer {
+            metalLayer.isOpaque = false
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        }
+        view.delegate = renderer
+        return view
+    }
+
+    func updateUIView(_ uiView: MTKView, context: Context) {
+        uiView.delegate = renderer
+    }
+
+    static func dismantleUIView(_ uiView: MTKView, coordinator: ()) {
+        uiView.isPaused = true
+        uiView.delegate = nil
+    }
+}
