@@ -19,10 +19,44 @@ enum PinAddress: Equatable {
     case failed(Coordinate)
 }
 
-/// 首页的定位提示条：正在找位置，或位置拿不到。
-enum LocationBanner: Equatable {
-    case locating
-    case failed
+/// 首页定位入口与「定位未开启」弹窗的唯一文案来源：入口标签、弹窗标题、描述、取消按钮和设置去向都从这里来。
+struct LocationNotice: Equatable, Sendable {
+    var entryLabel: String
+    var title: String
+    var detail: String
+    var cancelLabel: String
+    var settingsDestination: SettingsDestination
+
+    enum SettingsDestination: Equatable, Sendable {
+        /// 走走的系统设置页；系统定位总开关没有公开深链，真正路径写在 `detail` 里。
+        case app
+    }
+}
+
+private extension LocationNotice {
+    static let denied = LocationNotice(
+        entryLabel: "未开启定位",
+        title: "未开启定位",
+        detail: "仍可把地图上的点设为起点继续规划；实时导航需要定位。",
+        cancelLabel: "这次先不开启",
+        settingsDestination: .app
+    )
+
+    static let servicesOff = LocationNotice(
+        entryLabel: "定位服务已关闭",
+        title: "定位服务已关闭",
+        detail: "在「设置 › 隐私与安全性 › 定位服务」打开它。仍可把地图上的点设为起点继续规划；实时导航需要定位。",
+        cancelLabel: "先不开定位服务",
+        settingsDestination: .app
+    )
+
+    static let approximate = LocationNotice(
+        entryLabel: "只开启了大致位置",
+        title: "只开启了大致位置",
+        detail: "在「设置 › 隐私与安全性 › 定位服务 › 走走」打开「精确位置」。仍可把地图上的点设为起点继续规划；实时导航需要精确位置。",
+        cancelLabel: "先不开精确位置",
+        settingsDestination: .app
+    )
 }
 
 @MainActor
@@ -135,44 +169,23 @@ final class PlannerModel {
         Self.estimatedDistanceMeters(activity: activity, minutes: durationMinutes)
     }
 
-    // MARK: - 定位提示条
+    // MARK: - 定位入口
 
-    /// 首页定位提示条：拿不到权限立即显示失败；有权限但还没坐标时先「正在找位置」，超时后改为失败。
-    var locationBanner: LocationBanner? {
+    /// 首页定位入口：未决定和精确位置（有坐标或无坐标）不显示；受限与拒绝共用一份文案，
+    /// 因为设备限制同样打不开权限，处理方式一致。
+    var locationNotice: LocationNotice? {
         switch locationState {
-        case .notDetermined: nil
-        case .denied, .restricted, .servicesOff, .approximate: .failed
-        case .precise(let coordinate): coordinate != nil ? nil : (locatingTimedOut ? .failed : .locating)
+        case .notDetermined, .precise: nil
+        case .denied, .restricted: .denied
+        case .servicesOff: .servicesOff
+        case .approximate: .approximate
         }
     }
 
-    var locationBannerText: String? {
-        switch locationBanner {
-        case .locating: "正在找你的位置…"
-        case .failed: "打开定位后才能规划路线 · 去设置"
-        case nil: nil
-        }
-    }
-
-    private(set) var locatingTimedOut = false
-    @ObservationIgnored private(set) var locatingTask: Task<Void, Never>?
-
-    /// 进入「有权限但没坐标」时开始计时；位置到了或权限变了就停。
-    private func refreshLocating(restart: Bool) {
-        guard case .precise(nil) = locationState else {
-            locatingTask?.cancel()
-            locatingTimedOut = false
-            return
-        }
-        guard restart else { return }
-        locatingTask?.cancel()
-        locatingTimedOut = false
-        let timeout = locatingTimeout
-        locatingTask = Task {
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled else { return }
-            locatingTimedOut = true
-        }
+    /// 权限正常但还没有坐标：首页显示一行普通文字「正在找你的位置…」。
+    var isLocatingCurrentLocation: Bool {
+        if case .precise(nil) = locationState { return true }
+        return false
     }
 
     /// 是否绕圈：终点离起点不到绕圈半径（`RoutePlanner.loopRadius`）。
@@ -268,7 +281,6 @@ final class PlannerModel {
             // 算路中等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点「开始」时规划。
             if manualOrigin == nil, page == .calculating, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
             if page == .settings { originMovedInSettings() }
-            refreshLocating(restart: oldValue != .precise(nil))
         }
     }
 
@@ -286,7 +298,6 @@ final class PlannerModel {
     /// 算路成功并可以直接进入导航的次数；界面观察它来开始导航。
     private(set) var departureCount = 0
     private let planTimeout: Duration?
-    private let locatingTimeout: Duration
     private let pinNameDelay: Duration
 
     init(
@@ -295,11 +306,9 @@ final class PlannerModel {
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined,
         planTimeout: Duration? = .seconds(8),
-        locatingTimeout: Duration = .seconds(10),
         pinNameDelay: Duration = .milliseconds(700)
     ) {
         self.planTimeout = planTimeout
-        self.locatingTimeout = locatingTimeout
         self.pinNameDelay = pinNameDelay
         self.planner = planner
         self.placeSearch = placeSearch
@@ -326,7 +335,6 @@ final class PlannerModel {
             preferences.removeObject(forKey: PreferenceKey.lastDeparture)
         }
         recentPlaces = RecentPlaces.load(from: preferences)
-        refreshLocating(restart: true)
     }
 
     /// 有效期望总耗时 = max(记住的期望总耗时, 时长下限)。
@@ -904,16 +912,8 @@ final class PlannerModel {
     var origin: Coordinate? { manualOrigin ?? preciseOrigin }
 
 
-    /// 起点区提示；未决定和精确位置时不显示。
-    var locationPrompt: String? {
-        switch locationState {
-        case .denied, .restricted, .servicesOff: "实时导航需要定位，可在地图上设置起点"
-        case .approximate: "实时导航需要精确位置，可在地图上设置起点"
-        case .notDetermined, .precise: nil
-        }
-    }
-
-    /// 起点行文字；有提示（locationPrompt）时不显示。
+    /// 起点行文字；没有手动起点时按定位状态描述起点。
+    /// 旧的 `locationPrompt`、`offersLocationSettings`、`locationBannerText` 已并到 `locationNotice`。
     var originStatus: String {
         if manualOrigin != nil { return "地图上选定的起点" }
         return switch locationState {
@@ -922,9 +922,6 @@ final class PlannerModel {
         case .denied, .restricted, .servicesOff, .approximate, .precise(_): "当前位置"
         }
     }
-
-    /// 是否显示"前往设置"按钮。
-    var offersLocationSettings: Bool { locationPrompt != nil }
 }
 
 private extension LocationState {
