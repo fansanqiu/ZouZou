@@ -11,7 +11,7 @@ struct RoutePlanner: Sendable {
     static let loopRadius: Double = 200
     /// 从起点出发和回到起点的同一段路不算回头路：起点周边这个半径内的路段不计。
     static let homeExclusionRadius: Double = 200
-    /// 绕圈时的时长下限（分钟）：转盘最低档。
+    /// 绕圈时的时长下限（分钟）：刻度尺最小值。
     static let loopMinimumMinutes = TargetDuration.minimum
     /// 绕圈中间点到起点的距离 = 目标距离 × 该系数（再乘 0.9–1.1 的扰动）。
     /// 等边三角形周长为 3r，按道路绕行约 1.33 倍折算，取 0.25。
@@ -32,7 +32,7 @@ struct RoutePlanner: Sendable {
     struct Basis: Sendable {
         /// 直达路线；绕圈时为 nil。
         let direct: RawRoute?
-        /// 时长下限（分钟）：绕圈为 `loopMinimumMinutes`，否则为直达预计耗时向上取整到档位。
+        /// 时长下限（分钟）：绕圈为 `loopMinimumMinutes`，否则为直达预计耗时向上取整到整分钟。
         let durationFloorMinutes: Int
 
         var isLoop: Bool { direct == nil }

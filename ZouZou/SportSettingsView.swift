@@ -9,112 +9,45 @@ struct SportSettingsView: View {
     let confirm: (CGRect?) -> Void
     var buttonDriver = LiquidGlassButtonDriver()
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
-    var onDurationEditingChange: (Bool) -> Void = { _ in }
     /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
     var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @FocusState private var isDurationFocused: Bool
-    @State private var isEditingDuration = false
-    @State private var draft = ""
-    @State private var selection: TextSelection?
     @State private var liveMinutes: Int?
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
 
-    private enum ScrollTarget: Hashable { case duration }
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
-    private var displayedMinutes: Int {
-        isEditingDuration ? model.rememberedDuration : (liveMinutes ?? model.rememberedDuration)
-    }
+    private var displayedMinutes: Int { liveMinutes ?? model.settingsDuration }
 
     var body: some View {
-        // The compact sheet has no enclosing navigation stack to host a keyboard toolbar.
-        if isWideLayout {
-            settings
-        } else {
-            NavigationStack {
-                settings.toolbar(.hidden, for: .navigationBar)
-            }
-        }
-    }
-
-    private var settings: some View {
         VStack(spacing: 0) {
             header
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 12) {
-                        sports
-                        durationControl
-                    }
-                    .padding(.horizontal, horizontalInset)
-                    .padding(.top, 12)
-                    .background(alignment: .center) { blankTapArea }
+            ScrollView {
+                VStack(spacing: 12) {
+                    sports
+                    durationControl
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollDismissesKeyboard(.never)
-                .background { blankTapArea }
-                .onChange(of: isEditingDuration) { _, editing in
-                    if editing { proxy.scrollTo(ScrollTarget.duration, anchor: .center) }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                    // The keyboard and the parent sheet detent can resize the viewport after focus.
-                    if isEditingDuration { proxy.scrollTo(ScrollTarget.duration, anchor: .center) }
-                }
-                .onChange(of: typeSize) {
-                    if isEditingDuration { proxy.scrollTo(ScrollTarget.duration, anchor: .center) }
-                }
+                .padding(.horizontal, horizontalInset)
+                .padding(.top, 12)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // The native keyboard toolbar can cover the footer in the compact sheet.
-            if !isEditingDuration {
-                confirmButton
-                    .background { blankTapArea.background(Color(uiColor: .systemBackground)) }
-            }
+            confirmButton
+                .background(Color(uiColor: .systemBackground))
         }
-        .background { blankTapArea.background(Color(uiColor: .systemBackground)) }
+        .background(Color(uiColor: .systemBackground))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Button("开始") {
-                    buttonDriver.flashCenter(size: buttonDriver.lastKnownSize, at: .now)
-                    confirmDurationSettings()
-                }
-                .disabled(!model.canConfirmSettings || buttonDriver.state != .idle)
-                .accessibilityHint(confirmHint)
-                Spacer()
-                Button("完成") { finishDurationEditing() }
-            }
-        }
         .onAppear { appearedAt = .now }
-        .onChange(of: isDurationFocused) { _, focused in
-            if focused {
-                beginDurationEditing(selectAll: true)
-            } else {
-                finishDurationEditing()
-            }
-        }
-        .onDisappear {
-            finishDurationEditing()
-        }
-    }
-
-    private var blankTapArea: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture { finishDurationEditing() }
-            .accessibilityHidden(true)
     }
 
     private var header: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
                 Button {
-                    finishDurationEditing()
                     close()
                 } label: {
                     Image(systemName: "chevron.left")
@@ -169,13 +102,14 @@ struct SportSettingsView: View {
     }
 
     private var confirmHint: LocalizedStringKey {
+        if model.origin == nil { return "正在找你的位置" }
+        if model.settingsFloor == .loading { return "正在算最短时间" }
         guard model.canConfirmSettings else { return "正在找你的位置" }
         return "按这些设置找路线"
     }
 
     private func confirmDurationSettings() {
-        // Commit the typed duration before confirming; ignore a double tap from the previous panel.
-        finishDurationEditing()
+        // Ignore a double tap from the previous panel.
         guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
         confirm(confirmSource)
     }
@@ -184,351 +118,350 @@ struct SportSettingsView: View {
     private var sports: some View {
         Picker("运动方式", selection: Binding(
             get: { model.activity },
-            set: { activity in
-                finishDurationEditing()
-                model.chooseActivity(activity)
-            }
+            set: { model.chooseActivity($0) }
         )) {
             ForEach(Activity.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented)
     }
 
+    /// 上方大数字，下方弧形刻度尺（参考 @rohitcreates_ 的「Select weight」），只能拖动调整。
     private var durationControl: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 4))
-            : AnyLayout(ZStackLayout())
-        return VStack(spacing: 0) {
-            layout {
-                durationEntry.zIndex(1)
-                DurationDial(
-                    minutes: model.rememberedDuration,
-                    finishEditing: finishDurationEditing,
-                    onPreview: { liveMinutes = $0 },
-                    onChange: { model.chooseDuration($0) }
-                )
+        VStack(spacing: 8) {
+            durationReadout
+                .padding(.top, 20)
+            DurationArcRuler(
+                minutes: model.settingsDuration,
+                minimum: model.settingsMinimum,
+                // 最短时间超过 12 小时时刻度尺锁定在最短时间上，刻度仍要画到那里。
+                maximum: max(TargetDuration.maximum, model.settingsMinimum),
+                isEnabled: model.canAdjustDuration,
+                onPreview: { liveMinutes = $0 },
+                onCommit: { model.chooseDuration($0) }
+            )
+            .frame(height: DurationArcRuler.height)
+            .padding(.horizontal, -horizontalInset)
+            .opacity(model.canAdjustDuration ? 1 : 0.4)
+            .animation(.easeOut(duration: 0.2), value: model.canAdjustDuration)
+            HStack(spacing: 6) {
+                if model.settingsFloor == .loading {
+                    ProgressView().controlSize(.small)
+                }
+                Text(model.durationRangeText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Text("10 分钟")
-                Spacer(minLength: 8)
-                Text("4 小时")
-            }
-            .font(.caption)
+            .font(.footnote)
             .foregroundStyle(.secondary)
-            .frame(width: DurationDial.endLabelsWidth)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
     }
 
-    private var durationEntry: some View {
+    private var durationReadout: some View {
         let accessible = typeSize.isAccessibilitySize
-        return VStack(spacing: 4) {
-            TextField("时长", text: Binding(
-                get: { isEditingDuration ? draft : String(displayedMinutes) },
-                set: { text in
-                    // A hardware key can arrive before the focus observer runs.
-                    if isDurationFocused { beginDurationEditing(selectAll: false) }
-                    draft = DurationDialScale.digits(in: text)
-                }
-            ), selection: $selection, prompt: Text(" "))
-            .keyboardType(.numberPad)
-            .submitLabel(.done)
-            .onSubmit { finishDurationEditing() }
-            .focused($isDurationFocused)
-            .multilineTextAlignment(.center)
-            .font((accessible ? Font.largeTitle.bold() : .system(size: 48, weight: .bold)).monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(width: accessible ? nil : 90)
-            .frame(minHeight: 54)
-            .overlay {
-                if isDurationFocused {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.accentColor, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
+        let numberFont = (accessible ? Font.largeTitle.bold() : .system(size: 52, weight: .bold)).monospacedDigit()
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            ForEach(Array(TargetDuration.parts(displayedMinutes).enumerated()), id: \.offset) { _, part in
+                Text("\(part.value)")
+                    .font(numberFont)
+                    .contentTransition(.numericText(value: Double(part.value)))
+                Text(part.unit)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
             }
-            .overlay(alignment: .trailing) {
-                if !isDurationFocused {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.accentColor)
-                        .alignmentGuide(.trailing) { $0[.leading] - 4 }
-                        .offset(x: accessible ? 0 : 7)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
-            }
-            .accessibilityLabel("时长（分钟）")
-            .accessibilityIdentifier("duration-field")
-            .accessibilitySortPriority(3)
-            Text("分钟")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-                .padding(.bottom, -2)
         }
-        .frame(width: accessible ? nil : 120)
-        .id(ScrollTarget.duration)
-    }
-
-    private func beginDurationEditing(selectAll: Bool) {
-        guard !isEditingDuration else { return }
-        draft = String(model.rememberedDuration)
-        isEditingDuration = true
-        if selectAll { selection = TextSelection(range: draft.startIndex..<draft.endIndex) }
-        onDurationEditingChange(true)
-    }
-
-    /// Commit before closing, confirming, or using the handle, not on a later focus update.
-    @discardableResult
-    private func finishDurationEditing() -> Int {
-        let previous = model.rememberedDuration
-        guard isEditingDuration else {
-            isDurationFocused = false
-            return previous
-        }
-        let minutes = DurationDialScale.commit(draft, previous: previous)
-        model.chooseDuration(minutes)
-        isEditingDuration = false
-        isDurationFocused = false
-        selection = nil
-        onDurationEditingChange(false)
-        return minutes
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .frame(minHeight: 62)
+        .accessibilityHidden(true)
     }
 }
 
-private struct DurationDial: View {
+/// 弧形时长刻度尺：指针固定在顶部中央，左右拖动让刻度在指针下转动；松手带惯性并吸附到整分钟。
+/// 每 1 分钟一格，每 5 分钟中长刻度，每 10 分钟长刻度并标数字，整点标「1 小时」等。
+private struct DurationArcRuler: View {
     let minutes: Int
-    let finishEditing: () -> Int
+    let minimum: Int
+    let maximum: Int
+    let isEnabled: Bool
     let onPreview: (Int?) -> Void
-    let onChange: (Int) -> Void
+    let onCommit: (Int) -> Void
 
-    nonisolated private static let diameter: CGFloat = 340
-    /// The 44pt handle stays inside the frame.
-    nonisolated private static let radius: CGFloat = diameter / 2 - 22
-    /// 「10 分钟」「4 小时」 sit under the two ends of the arc, as they did on the 212pt dial (176pt).
-    nonisolated static let endLabelsWidth: CGFloat = diameter * 176 / 212
-    nonisolated private static let start = 210.0
-    nonisolated private static let end = 510.0
-    private static let coordinateSpace = "duration-dial-ring"
+    static let height: CGFloat = 112
+    /// 每分钟沿弧的间距（pt）。
+    private static let spacing: Double = 9
+    /// 指针露在弧上方的高度。
+    private static let topInset: CGFloat = 14
+    /// 越界时橡皮筋最多拉出的分钟数。
+    private static let rubberLimit: Double = 10
+    /// 松手后的减速：与 UIScrollView 的 normal 一致，每毫秒保留 0.998。
+    private static let deceleration = 0.998
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @GestureState private var touchingHandle = false
-    @State private var drag: DragSession?
-    @State private var feedbackCount = 0
+    @GestureState private var touching = false
+    /// 拖动、惯性或过渡动画期间的实时值；为 nil 时跟随 `minutes`。
+    @State private var live: Double?
+    @State private var dragStart: Double?
+    /// 这次触摸真的改动了时长（拖动过，或按停了惯性）：只有这时才记住新值。
+    @State private var interacted = false
+    @State private var motion: Task<Void, Never>?
+    @State private var tickCount = 0
+    @State private var edgeCount = 0
+    /// 自己提交的值：模型随后更新 `minutes` 时不再做过渡动画。
+    @State private var committed: Int?
 
-    private struct DragSession {
-        var angle: Double
-        var previousTouch: Double?
-        var slot: Int
-        var changedAngle = false
-    }
-
-    private var angle: Double { drag?.angle ?? DurationDialScale.angle(for: Double(minutes)) }
-
-    private var trackColor: Color {
-        colorScheme == .dark ? Self.rgb(0x353539) : Self.rgb(0xE8E8ED)
-    }
+    private var shown: Double { live ?? Double(minutes) }
+    private var lower: Double { Double(minimum) }
+    private var upper: Double { Double(max(minimum, maximum)) }
 
     var body: some View {
-        ZStack {
-            ZStack {
-                if contrast == .increased {
-                    DialArc(end: Self.end)
-                        .stroke(.secondary, style: StrokeStyle(lineWidth: 22, lineCap: .round))
+        ZStack(alignment: .top) {
+            ticks
+                .mask {
+                    LinearGradient(
+                        stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2),
+                                .init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
+                        startPoint: .leading, endPoint: .trailing
+                    )
                 }
-                DialArc(end: Self.end)
-                    .stroke(trackColor, style: StrokeStyle(lineWidth: 20, lineCap: .round))
-                DialArc(end: angle)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 20, lineCap: .round))
-                ticks
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: 4, height: 34)
+                .padding(.top, Self.topInset - 10)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .highPriorityGesture(drag, including: isEnabled ? .all : .none)
+        .sensoryFeedback(.selection, trigger: tickCount)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: edgeCount)
+        .onChange(of: touching) { _, isTouching in
+            // GestureState 在拖动被系统手势或视图变化取消时也会复位：就地吸附。
+            if !isTouching, dragStart != nil {
+                dragStart = nil
+                settle(at: shown)
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            handle
-                .rotationEffect(.degrees(-angle))
-                .offset(y: -Self.radius)
-                .rotationEffect(.degrees(angle))
         }
-        .frame(width: Self.diameter, height: Self.diameter)
-        .coordinateSpace(name: Self.coordinateSpace)
-        .sensoryFeedback(.selection, trigger: feedbackCount)
-        .onChange(of: touchingHandle) { _, touching in
-            // GestureState also resets if a scroll, system gesture, or a view change cancels the drag.
-            if !touching, drag != nil { clearDrag() }
+        .onChange(of: minutes) { old, new in
+            if new == committed {
+                committed = nil
+                return
+            }
+            // 外部变化（最短时间回来后抬高下限）：不在交互中时以动画移过去，不触发反馈也不记住。
+            guard dragStart == nil, motion == nil, !reduceMotion else { return }
+            tween(from: Double(old), to: Double(new)) { live = nil }
         }
+        .onDisappear { stopMotion() }
+        .accessibilityElement()
+        .accessibilityLabel("期望总耗时")
+        .accessibilityValue(TargetDuration.label(Int(shown.rounded())))
+        .accessibilityAdjustableAction { direction in adjust(direction) }
+        .accessibilityIdentifier("duration-ruler")
     }
+
+    // MARK: - 绘制
 
     private var ticks: some View {
-        let color = colorScheme == .dark ? Self.rgb(0xB5B5BB) : Self.rgb(0x696970)
-        return Canvas { context, _ in
+        Canvas { context, size in
+            let radius = max(Double(size.width) * 1.15, 360)
+            let center = CGPoint(x: size.width / 2, y: Self.topInset + radius)
+            let anglePerMinute = Self.spacing / radius
+            let halfAngle = asin(min(1, (Double(size.width) / 2 + 24) / radius))
+            let halfSpan = halfAngle / anglePerMinute
+            let value = shown
+            let first = max(minimum, Int((value - halfSpan).rounded(.down)))
+            let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
+            guard first <= last else { return }
             var major = Path()
+            var middle = Path()
             var minor = Path()
-            for stop in DurationDialScale.stops {
-                let degrees = DurationDialScale.angle(for: Double(stop))
-                if stop.isMultiple(of: 10) {
-                    major.move(to: Self.point(at: degrees, radius: Self.radius - 19))
-                    major.addLine(to: Self.point(at: degrees, radius: Self.radius - 12))
+            for minute in first...last {
+                let angle = (Double(minute) - value) * anglePerMinute
+                let length: Double = minute.isMultiple(of: 10) ? 20 : minute.isMultiple(of: 5) ? 13 : 8
+                let outer = Self.point(center: center, radius: radius, angle: angle)
+                let inner = Self.point(center: center, radius: radius - length, angle: angle)
+                if minute.isMultiple(of: 10) {
+                    major.move(to: outer); major.addLine(to: inner)
+                    let label = minute.isMultiple(of: 60) ? "\(minute / 60) 小时" : "\(minute)"
+                    let text = context.resolve(
+                        Text(label)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color(uiColor: .secondaryLabel))
+                    )
+                    let anchor = Self.point(center: center, radius: radius - 34, angle: angle)
+                    context.drawLayer { layer in
+                        layer.translateBy(x: anchor.x, y: anchor.y)
+                        layer.rotate(by: .radians(angle))
+                        layer.draw(text, at: .zero)
+                    }
+                } else if minute.isMultiple(of: 5) {
+                    middle.move(to: outer); middle.addLine(to: inner)
                 } else {
-                    minor.move(to: Self.point(at: degrees, radius: Self.radius - 13))
-                    minor.addLine(to: Self.point(at: degrees, radius: Self.radius - 9))
+                    minor.move(to: outer); minor.addLine(to: inner)
                 }
             }
-            context.stroke(major, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            context.stroke(minor, with: .color(color), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-            let labels: [(Int, LocalizedStringKey)] = [(30, "30"), (60, "60"), (120, "2 小时"), (180, "3 小时")]
-            for (minutes, label) in labels {
-                let degrees = DurationDialScale.angle(for: Double(minutes))
-                let text = Text(label)
-                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(color)
-                context.draw(text, at: Self.point(at: degrees, radius: Self.radius - 27))
-            }
+            context.stroke(major, with: .color(Color(uiColor: .label).opacity(0.75)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            context.stroke(middle, with: .color(Color(uiColor: .secondaryLabel)),
+                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            context.stroke(minor, with: .color(Color(uiColor: .tertiaryLabel)),
+                           style: StrokeStyle(lineWidth: 1, lineCap: .round))
         }
+        .accessibilityHidden(true)
     }
 
-    private static func rgb(_ value: UInt32) -> Color {
-        Color(red: Double((value >> 16) & 0xff) / 255,
-              green: Double((value >> 8) & 0xff) / 255,
-              blue: Double(value & 0xff) / 255)
+    private static func point(center: CGPoint, radius: Double, angle: Double) -> CGPoint {
+        CGPoint(x: center.x + radius * sin(angle), y: center.y - radius * cos(angle))
     }
 
-    private var handle: some View {
-        Circle()
-            .fill(.white)
-            .overlay { Circle().strokeBorder(Color.accentColor, lineWidth: 2) }
-            .overlay {
-                HStack(spacing: 3.4) {
-                    Capsule().frame(width: 1.6, height: 6)
-                    Capsule().frame(width: 1.6, height: 6)
-                }
-                .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: 28, height: 28)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .highPriorityGesture(handleDrag)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("调整时长")
-            .accessibilityValue("\(drag.map { Int(DurationDialScale.minutes(at: $0.angle).rounded()) } ?? minutes) 分钟")
-            .accessibilitySortPriority(2)
-            .accessibilityAdjustableAction { direction in adjust(direction) }
-            .accessibilityIdentifier("duration-dial")
-    }
+    // MARK: - 拖动
 
-    private var handleDrag: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpace))
-            .updating($touchingHandle) { _, touching, _ in touching = true }
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($touching) { _, state, _ in state = true }
             .onChanged { value in
-                guard var session = drag else {
-                    drag = beginDrag(at: value.location)
-                    return
+                if dragStart == nil {
+                    // 按下即停住惯性；按停本身也算改动。
+                    interacted = motion != nil
+                    stopMotion()
+                    dragStart = shown
                 }
-                update(&session, at: value.location)
-                drag = session
+                guard let start = dragStart else { return }
+                if abs(value.translation.width) >= 1 { interacted = true }
+                // 向左拖，刻度左移，时长变大。
+                update(to: rubberBanded(start - value.translation.width / Self.spacing), haptics: true)
             }
             .onEnded { value in
-                guard var session = drag else { return }
-                update(&session, at: value.location)
-                if session.changedAngle {
-                    settle(at: session.slot)
-                } else {
-                    clearDrag()
+                guard let start = dragStart else { return }
+                dragStart = nil
+                let current = rubberBanded(start - value.translation.width / Self.spacing)
+                update(to: current, haptics: true)
+                guard interacted else {
+                    clear()
+                    return
                 }
+                coast(from: current, velocity: -value.velocity.width / Self.spacing)
             }
     }
 
-    private func beginDrag(at point: CGPoint) -> DragSession {
-        let committed = finishEditing()
-        return DragSession(angle: DurationDialScale.angle(for: Double(committed)),
-                           previousTouch: touchAngle(at: point),
-                           slot: DurationDialScale.nearest(to: Double(committed)))
+    /// 越界部分按橡皮筋衰减，最多拉出 `rubberLimit` 分钟。
+    private func rubberBanded(_ raw: Double) -> Double {
+        func rubber(_ excess: Double) -> Double {
+            (1 - 1 / (excess * 0.55 / Self.rubberLimit + 1)) * Self.rubberLimit
+        }
+        if raw < lower { return lower - rubber(lower - raw) }
+        if raw > upper { return upper + rubber(raw - upper) }
+        return raw
     }
 
-    private func update(_ session: inout DragSession, at point: CGPoint) {
-        let previous = session.previousTouch
-        let touch = touchAngle(at: point)
-        // Passing close to the center invalidates angular tracking until we get a new baseline.
-        session.previousTouch = touch
-        guard let previous, let touch else { return }
-        let delta = (touch - previous).remainder(dividingBy: 360)
-        // Accumulate from the clamped value so reversing at an endpoint takes effect immediately.
-        let nextAngle = min(Self.end, max(Self.start, session.angle + delta))
-        guard nextAngle != session.angle else { return }
-        session.angle = nextAngle
-        session.changedAngle = true
-        let live = DurationDialScale.minutes(at: nextAngle)
-        onPreview(Int(live.rounded()))
-        let slot = DurationDialScale.nearest(to: live)
-        if slot != session.slot {
-            session.slot = slot
-            feedbackCount += 1
+    private func update(to value: Double, haptics: Bool) {
+        let previous = shown
+        live = value
+        let inRange = { (v: Double) in v >= lower && v <= upper }
+        if haptics {
+            if inRange(previous), !inRange(value) {
+                edgeCount += 1
+            } else if inRange(value), Int(previous.rounded()) != Int(value.rounded()) {
+                tickCount += 1
+            }
+        }
+        onPreview(Int(min(upper, max(lower, value)).rounded()))
+    }
+
+    /// 松手后的惯性：减速到停或碰到上下限，再吸附到整分钟。越界松手直接回弹。
+    private func coast(from start: Double, velocity: Double) {
+        stopMotion()
+        guard start >= lower, start <= upper, abs(velocity) > 4 else {
+            settle(at: start)
+            return
+        }
+        motion = Task { @MainActor in
+            var value = start
+            var speed = velocity
+            var last = ContinuousClock.now
+            while abs(speed) > 4 {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled else { return }
+                let now = ContinuousClock.now
+                let elapsed = (now - last) / .seconds(1)
+                last = now
+                speed *= pow(Self.deceleration, elapsed * 1000)
+                value += speed * elapsed
+                if value <= lower || value >= upper {
+                    value = min(upper, max(lower, value))
+                    update(to: value, haptics: false)
+                    edgeCount += 1
+                    break
+                }
+                update(to: value, haptics: true)
+            }
+            motion = nil
+            settle(at: value)
         }
     }
 
-    private func clearDrag() {
-        drag = nil
+    /// 吸附到最近的整分钟并记住。
+    private func settle(at value: Double) {
+        let target = Int(min(upper, max(lower, value)).rounded())
+        let commit = {
+            if target != minutes { committed = target }
+            onCommit(target)
+            clear()
+        }
+        guard !reduceMotion, abs(Double(target) - value) > 0.01 else {
+            commit()
+            return
+        }
+        tween(from: value, to: Double(target), then: commit)
+    }
+
+    /// 0.25 秒缓出过渡；期间不给触觉反馈。
+    private func tween(from start: Double, to end: Double, then completion: @escaping () -> Void) {
+        stopMotion()
+        live = start
+        motion = Task { @MainActor in
+            let duration = 0.25
+            let began = ContinuousClock.now
+            while true {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled else { return }
+                let t = min(1, ((ContinuousClock.now - began) / .seconds(1)) / duration)
+                let eased = 1 - pow(1 - t, 3)
+                live = start + (end - start) * eased
+                if t >= 1 { break }
+            }
+            motion = nil
+            completion()
+        }
+    }
+
+    private func stopMotion() {
+        motion?.cancel()
+        motion = nil
+    }
+
+    private func clear() {
+        live = nil
+        interacted = false
         onPreview(nil)
     }
 
-    private func settle(at slot: Int) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-            onChange(slot)
-            clearDrag()
-        }
-    }
-
+    /// VoiceOver 上下轻扫：每次 ±5 分钟，受上下限约束。
     private func adjust(_ direction: AccessibilityAdjustmentDirection) {
-        let committed = finishEditing()
-        let stops = DurationDialScale.stops
-        let next: Int?
+        guard isEnabled else { return }
+        stopMotion()
+        let current = minutes
+        let next: Int
         switch direction {
-        case .increment: next = stops.first { $0 > committed }
-        case .decrement: next = stops.last { $0 < committed }
-        @unknown default: next = nil
+        case .increment: next = min(Int(upper), current + 5)
+        case .decrement: next = max(minimum, current - 5)
+        @unknown default: return
         }
-        if let next {
-            feedbackCount += 1
-            settle(at: next)
-        }
-    }
-
-    private func touchAngle(at point: CGPoint) -> Double? {
-        let dx = point.x - Self.diameter / 2
-        let dy = point.y - Self.diameter / 2
-        guard hypot(dx, dy) >= 25 else { return nil }
-        return Double(atan2(dx, -dy)) * 180 / .pi
-    }
-
-    nonisolated private static func point(at degrees: Double, radius: CGFloat) -> CGPoint {
-        let radians = degrees * .pi / 180
-        return CGPoint(x: diameter / 2 + radius * CGFloat(sin(radians)),
-                       y: diameter / 2 - radius * CGFloat(cos(radians)))
-    }
-
-    private struct DialArc: Shape {
-        var end: Double
-
-        var animatableData: Double {
-            get { end }
-            set { end = newValue }
-        }
-
-        func path(in rect: CGRect) -> Path {
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            var path = Path()
-            guard end > DurationDial.start else { return path }
-            path.addArc(center: center, radius: DurationDial.radius,
-                        startAngle: .degrees(DurationDial.start - 90),
-                        endAngle: .degrees(end - 90), clockwise: false)
-            return path
-        }
+        guard next != current else { return }
+        tickCount += 1
+        committed = next
+        onCommit(next)
+        clear()
     }
 }

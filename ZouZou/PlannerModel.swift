@@ -33,7 +33,7 @@ final class PlannerModel {
     private(set) var activity: Activity = .cycling
     /// 记住的期望总耗时：只有在运动设置里拨动转盘才改变并写回偏好存储。
     private(set) var rememberedDuration = TargetDuration.initial
-    /// 时长下限：直达预计耗时向上取整到 5 分钟一格（不设上限）；尚未得到直达预计耗时时为 nil。
+    /// 时长下限：直达预计耗时向上取整到整分钟（不设上限）；尚未得到直达预计耗时时为 nil。
     private(set) var durationFloor: Int?
     private(set) var pace = Pace.initial(for: .cycling)
     /// 选点页三选一模式（v25 §1）：记住上次选择。
@@ -267,6 +267,7 @@ final class PlannerModel {
             if origin == nil, page == .home { isAwaitingOrigin = false }
             // 算路中等到了当前位置（或授权恢复后有了位置）时开始规划；运动设置里只在点「开始」时规划。
             if manualOrigin == nil, page == .calculating, oldValue.preciseCoordinate == nil, origin != nil { startPlanning() }
+            if page == .settings { originMovedInSettings() }
             refreshLocating(restart: oldValue != .precise(nil))
         }
     }
@@ -343,6 +344,137 @@ final class PlannerModel {
         return "你设的 \(rememberedDuration) 分钟走不到这里，已按直达时长调整为 \(floor) 分钟。"
     }
 
+    // MARK: - 运动设置页的最短时间
+
+    /// 运动设置页刻度尺的下限：进入设置页就请求直达路线，得到最短时间。
+    enum SettingsFloor: Equatable {
+        /// 还没有可用的下限（首次请求中或在等位置）：刻度尺不可拖，「开始」不可点。
+        case loading
+        case ready(Int)
+        /// 请求失败：退回 10 分钟下限，仍可开始。
+        case unavailable
+    }
+
+    /// 留在设置页时定位偏移超过这个距离（米）才重算最短时间。
+    nonisolated static let floorRefreshDistance: Double = 200
+    /// 点「开始」时起点偏移不超过这个距离（米）才复用设置页取得的直达路线，保证路线起点就在脚下。
+    nonisolated static let basisReuseDistance: Double = 30
+
+    private(set) var settingsFloor: SettingsFloor = .unavailable
+
+    /// 设置页取得的规划依据及其输入。
+    struct PrefetchedBasis {
+        let origin: Coordinate
+        let destination: Coordinate
+        let activity: Activity
+        let pace: Pace
+        let basis: RoutePlanner.Basis
+
+        func matches(origin current: Coordinate, destination target: Coordinate, activity kind: Activity, pace speed: Pace) -> Bool {
+            destination == target && activity == kind && pace == speed
+                && origin.distance(to: current) <= PlannerModel.basisReuseDistance
+        }
+    }
+
+    @ObservationIgnored private var prefetchedBasis: PrefetchedBasis?
+    /// 点「开始」时交给下一次规划的依据，用完即清。
+    @ObservationIgnored private var reusableBasis: PrefetchedBasis?
+    /// 当前（或最近一次）最短时间请求；测试可等待它完成。
+    @ObservationIgnored private(set) var floorTask: Task<Void, Never>?
+    @ObservationIgnored private var floorGeneration = 0
+    /// 最近一次最短时间请求所用的起点，用来判断定位偏移。
+    @ObservationIgnored private var floorOrigin: Coordinate?
+
+    /// 刻度尺最小值：取得最短时间前或请求失败时为 10 分钟。
+    var settingsMinimum: Int {
+        if case .ready(let minutes) = settingsFloor { return minutes }
+        return TargetDuration.minimum
+    }
+
+    /// 刻度尺显示的时长：记住的时长低于最短时间时显示最短时间，但不改写记住的时长。
+    var settingsDuration: Int { max(rememberedDuration, settingsMinimum) }
+
+    /// 刻度尺能否拖动：等最短时间时不能；最短时间已到 12 小时也不能。
+    var canAdjustDuration: Bool {
+        settingsFloor != .loading && settingsMinimum < TargetDuration.maximum
+    }
+
+    /// 刻度尺下方的小字。
+    var durationRangeText: String {
+        switch settingsFloor {
+        case .loading:
+            return "正在算最短时间…"
+        case .ready(let minutes) where minutes > TargetDuration.maximum:
+            return "直达也要 \(TargetDuration.label(minutes))，已超过 12 小时"
+        default:
+            return "最短 \(TargetDuration.label(settingsMinimum)) · 最长 12 小时"
+        }
+    }
+
+    /// 请求最短时间。`keepingCurrent` 为 true 时（定位偏移后重算）保留当前下限，刻度尺仍可拖。
+    private func refreshSettingsFloor(keepingCurrent: Bool) {
+        floorTask?.cancel()
+        floorGeneration += 1
+        prefetchedBasis = nil
+        guard page == .settings, !isAwaitingOrigin, let origin, let place = selectedPlace else {
+            floorOrigin = nil
+            settingsFloor = page == .settings ? .loading : .unavailable
+            return
+        }
+        floorOrigin = origin
+        if isLoop {
+            settingsFloor = .ready(RoutePlanner.loopMinimumMinutes)
+            return
+        }
+        if !keepingCurrent || settingsFloor == .loading { settingsFloor = .loading }
+        let generation = floorGeneration
+        let request = request(from: origin, to: place, changingBatch: false)
+        let activity = activity
+        let pace = pace
+        let planner = planner
+        floorTask = Task {
+            do {
+                let basis = try await planner.basis(for: request)
+                guard generation == floorGeneration else { return }
+                prefetchedBasis = PrefetchedBasis(origin: origin, destination: place.coordinate,
+                                                  activity: activity, pace: pace, basis: basis)
+                settingsFloor = .ready(basis.durationFloorMinutes)
+            } catch {
+                guard generation == floorGeneration, !Task.isCancelled else { return }
+                // 偏移后重算失败时保留旧的下限；首次失败退回 10 分钟。
+                if settingsFloor == .loading { settingsFloor = .unavailable }
+            }
+        }
+    }
+
+    /// 离开设置页：作废进行中的最短时间请求。
+    private func stopSettingsFloor() {
+        floorTask?.cancel()
+        floorGeneration += 1
+        prefetchedBasis = nil
+        floorOrigin = nil
+        settingsFloor = .unavailable
+    }
+
+    /// 设置页上定位变了：位置刚到就请求；偏移超过 200 米才重算。
+    private func originMovedInSettings() {
+        guard let origin, !isAwaitingOrigin else { return }
+        guard let floorOrigin else {
+            refreshSettingsFloor(keepingCurrent: false)
+            return
+        }
+        if origin.distance(to: floorOrigin) > Self.floorRefreshDistance {
+            refreshSettingsFloor(keepingCurrent: true)
+        }
+    }
+
+    private func matchingPrefetchedBasis() -> PrefetchedBasis? {
+        guard let prefetchedBasis, let origin, let place = selectedPlace,
+              prefetchedBasis.matches(origin: origin, destination: place.coordinate, activity: activity, pace: pace)
+        else { return nil }
+        return prefetchedBasis
+    }
+
     /// 终点离起点的直线距离（米）；没有起点或终点时为 nil。
     var destinationDistance: Double? {
         guard !isAwaitingOrigin, let origin, let place = selectedPlace else { return nil }
@@ -388,6 +520,7 @@ final class PlannerModel {
         pace = Pace.initial(for: value)
         preferences.set(value.rawValue, forKey: PreferenceKey.activity)
         parametersChanged()
+        if page == .settings { refreshSettingsFloor(keepingCurrent: false) }
     }
 
     /// 选配速：只接受三档预设，其它值取最近的预设。
@@ -397,9 +530,10 @@ final class PlannerModel {
         pace = preset
         durationFloor = nil
         parametersChanged()
+        if page == .settings { refreshSettingsFloor(keepingCurrent: false) }
     }
 
-    /// 记住有效整数分钟。拖动档位由界面处理，直接输入不取整。
+    /// 记住有效整数分钟：只在用户亲手拖动刻度尺后调用。
     func chooseDuration(_ minutes: Int) {
         guard (TargetDuration.minimum...TargetDuration.maximum).contains(minutes), minutes != rememberedDuration else { return }
         rememberedDuration = minutes
@@ -431,6 +565,7 @@ final class PlannerModel {
         snapLoopDestination()
         durationFloor = nil
         page = .settings
+        refreshSettingsFloor(keepingCurrent: false)
     }
 
     /// 运动设置里点「开始」：进入算路中并开始规划；成功后直接出发，失败停在同一张卡片上。
@@ -438,7 +573,10 @@ final class PlannerModel {
         // 界面上「开始」在等位置时不可点（canConfirmSettings）；模型层仍允许先进算路中、位置到了再规划。
         guard page == .settings, selectedPlace != nil else { return }
         snapLoopDestination()
-        durationFloor = nil
+        // 设置页已取得的直达路线交给这次规划复用；还在路上的请求作废，由规划自己请求。
+        reusableBasis = matchingPrefetchedBasis()
+        stopSettingsFloor()
+        durationFloor = reusableBasis?.basis.durationFloorMinutes
         recordLastDeparture(mode: isLoop ? .loop : .destination, place: isLoop ? nil : selectedPlace)
         page = .calculating
         startPlanning()
@@ -472,7 +610,7 @@ final class PlannerModel {
 
     /// 运动设置里「好」可点：要有终点且有用户的位置。
     var canConfirmSettings: Bool {
-        guard page == .settings, origin != nil, !isAwaitingOrigin else { return false }
+        guard page == .settings, origin != nil, !isAwaitingOrigin, settingsFloor != .loading else { return false }
         return selectedPlace != nil
     }
 
@@ -495,6 +633,7 @@ final class PlannerModel {
         errorMessage = nil
         durationFloor = nil
         page = .settings
+        refreshSettingsFloor(keepingCurrent: false)
     }
 
     /// 开始过场期间算路失败、回弹释放聚拢后回到运动设置：保留 `errorMessage`，由运动设置展示失败原因。
@@ -505,6 +644,7 @@ final class PlannerModel {
         clearPlan()
         durationFloor = nil
         page = .settings
+        refreshSettingsFloor(keepingCurrent: false)
     }
 
     /// 运动设置里点返回：回到首页，已选地点和时长保留。
@@ -516,6 +656,7 @@ final class PlannerModel {
         durationFloor = nil
         isAwaitingOrigin = false
         page = .home
+        stopSettingsFloor()
     }
 
     /// 关闭运动设置或算路卡片：取消进行中的规划，清空批次，回到首页并取消选中的地点。
@@ -528,6 +669,7 @@ final class PlannerModel {
         selectedPlace = nil
         isAwaitingOrigin = false
         page = .home
+        stopSettingsFloor()
     }
 
     // MARK: - 最近使用
@@ -666,7 +808,15 @@ final class PlannerModel {
         guard let origin, let place = selectedPlace else { return }
         do {
             // 先得到规划依据（是否绕圈、时长下限），再按有效期望总耗时完整规划（复用其中的直达请求）。
-            let basis = try await planner.basis(for: request(from: origin, to: place, changingBatch: changingBatch))
+            // 设置页已取得且输入未变的规划依据只用一次；重试、换一批都重新请求。
+            let reused = reusableBasis.flatMap { $0.matches(origin: origin, destination: place.coordinate, activity: activity, pace: pace) ? $0.basis : nil }
+            reusableBasis = nil
+            let basis: RoutePlanner.Basis
+            if let reused {
+                basis = reused
+            } else {
+                basis = try await planner.basis(for: request(from: origin, to: place, changingBatch: changingBatch))
+            }
             guard generation == planGeneration else { return }
             durationFloor = basis.durationFloorMinutes
             // 设定的时长走不到终点：只给直达路线，不绕行。
