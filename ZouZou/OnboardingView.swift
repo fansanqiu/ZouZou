@@ -5,8 +5,8 @@ import UserNotifications
 /// 首次启动三屏引导：创作初衷 → 规划走（定位）→ 自由走（通知）。
 /// 套全局 systemBlue 主题，插画用设计导出的三张 PNG。点主按钮逐屏推进。
 struct OnboardingView: View {
-    /// 引导完成后置位：主界面接管。
-    var onFinish: () -> Void
+    /// 根视图持有的引导完成标记：第三屏主按钮置位后，根视图切到主界面。
+    let onboarding: OnboardingState
 
     @State private var page = 0
     @State private var location = LocationService()
@@ -57,7 +57,7 @@ struct OnboardingView: View {
 
             Spacer()
 
-            // 底部主按钮（+ 第三屏副操作）
+            // 底部主按钮
             VStack(spacing: 12) {
                 Button(action: primaryAction) {
                     Text(primaryButtonTitle)
@@ -68,15 +68,6 @@ struct OnboardingView: View {
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .accessibilityIdentifier("onboarding-primary")
-
-                if page == Page.free {
-                    Button("暂不开启") {
-                        onFinish()
-                    }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityIdentifier("onboarding-skip-notification")
-                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
@@ -191,11 +182,10 @@ struct OnboardingView: View {
         }
     }
 
-    /// 屏 3 动作都直接完成引导：通知可拒绝、放行进主界面（散步模式再请求），
-    /// 所以先置位 onFinish（不依赖异步权限结果，避免权限弹窗打断后 onFinish 丢失），
-    /// 再发通知授权请求（弹窗照常，完成后主界面已就位）。
+    /// 屏 3 主按钮：先完成引导，再请求通知授权。
+    /// 授权允许、拒绝或系统弹窗没出现，都离开引导；弹窗照常出现。
     private func requestNotificationThenFinish() {
-        onFinish()
-        Task { _ = await notifications.requestAuthorization() }
+        let scheduler = notifications
+        onboarding.completeAndRequestNotifications { await scheduler.requestAuthorization() }
     }
 }
