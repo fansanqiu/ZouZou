@@ -365,7 +365,7 @@ struct PlannerModelTests {
         #expect(makeBareModel(preferences: preferences).durationMinutes == 37)
     }
 
-    @Test(arguments: [(241, 240), (105, 105), (5, 10), (72, 72), (73, 73)])
+    @Test(arguments: [(721, 720), (241, 241), (105, 105), (5, 10), (72, 72), (73, 73)])
     func rememberedDurationIsClampedWithoutRounding(stored: Int, expected: Int) {
         let preferences = isolatedPreferences()
         preferences.set(stored, forKey: "duration")
@@ -375,29 +375,24 @@ struct PlannerModelTests {
     @Test func durationOutsideRangeCannotBeChosen() {
         let model = makeBareModel(preferences: isolatedPreferences())
         model.chooseDuration(9)
-        model.chooseDuration(241)
+        model.chooseDuration(721)
         #expect(model.durationMinutes == 30)
-        model.chooseDuration(240)
-        #expect(model.durationMinutes == 240)
+        model.chooseDuration(720)
+        #expect(model.durationMinutes == 720)
     }
 
-    @Test func nonuniformDialScaleMapsFixedStopsAndSnapsTiesUp() {
-        #expect(DurationDialScale.stops == [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
-                                            70, 80, 90, 100, 110, 120, 135, 150, 165, 180, 210, 240])
-        #expect(DurationDialScale.angle(for: 60) == 360)
-        #expect(DurationDialScale.angle(for: 120) == 455)
-        for minutes in 10...240 {
-            #expect(abs(DurationDialScale.minutes(at: DurationDialScale.angle(for: Double(minutes))) - Double(minutes)) < 1e-9)
-        }
-        #expect(DurationDialScale.nearest(to: 37) == 35)
-        #expect(DurationDialScale.nearest(to: 37.5) == 40)
-        #expect(DurationDialScale.nearest(to: 127.5) == 135)
+    @Test(arguments: [(0, 10), (360, 10), (1_390, 24), (1_440, 24), (1_836, 31), (48_000, 800)] as [(Double, Int)])
+    func floorRoundsDirectDurationUpToWholeMinute(seconds: Double, expected: Int) {
+        #expect(TargetDuration.floor(directSeconds: seconds) == expected)
     }
 
-    @Test(arguments: [("３７", 37), ("", 61), ("3", 10), ("000", 10), ("00037", 37),
-                      ("241", 240), ("99999999999999999999999999999", 240)])
-    func numericDurationInputClampsAndPreservesExactMinutes(input: String, expected: Int) {
-        #expect(DurationDialScale.commit(input, previous: 61) == expected)
+    @Test func floorIgnoresFloatingPointNoiseAboveWholeMinute() {
+        #expect(TargetDuration.floor(directSeconds: 1_440.000_000_1) == 24)
+    }
+
+    @Test(arguments: [(45, "45 分钟"), (60, "1 小时"), (95, "1 小时 35 分"), (120, "2 小时"), (720, "12 小时")] as [(Int, String)])
+    func durationLabelSwitchesToHoursFromSixtyMinutes(minutes: Int, expected: String) {
+        #expect(TargetDuration.label(minutes) == expected)
     }
 
     @Test func changingDurationClearsBatch() async {
@@ -553,14 +548,16 @@ struct PlannerModelTests {
 
     // MARK: - 等待位置（isAwaitingOrigin）
 
-    @Test func pinPreservesDroppedDestinationWhileWaitingForPreciseOrigin() {
-        let model = PlannerModel(placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
+    @Test func pinPreservesDroppedDestinationWhileWaitingForPreciseOrigin() async {
+        let model = PlannerModel(planner: RoutePlanner(routing: StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))),
+                                 placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
                                  locationState: .precise(nil))
         model.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
         #expect(!model.canConfirmSettings)
         model.locationState = .precise(origin)
+        await model.floorTask?.value
         #expect(model.canConfirmSettings)
         #expect(model.selectedPlace?.coordinate == destination.coordinate)
     }
@@ -575,6 +572,7 @@ struct PlannerModelTests {
         #expect(model.preciseOrigin == nil)
         model.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
+        await model.floorTask?.value
         #expect(model.canConfirmSettings)
         #expect(model.selectedPlace?.coordinate == destination.coordinate)
         model.confirmSettings()
@@ -786,27 +784,27 @@ struct PlannerModelTests {
     // MARK: - 时长下限
 
     @Test func raisesRememberedDurationToFloorWithoutWritingBack() async {
-        // 跑步 6 分/公里：直达 5.1 公里 = 30.6 分钟，向上取整到 35 分钟档。记忆值 20。
+        // 跑步 6 分/公里：直达 5.1 公里 = 30.6 分钟，向上取整到 31 分钟。记忆值 20。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeModel(routes: routes, durationMinutes: 20)
 
         await model.planning?.value
 
-        #expect(model.durationFloor == 35)
-        #expect(model.durationMinutes == 35)
-        #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 35 分钟。")
+        #expect(model.durationFloor == 31)
+        #expect(model.durationMinutes == 31)
+        #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 31 分钟。")
         #expect(model.preferences.integer(forKey: "duration") == 20)
         #expect(model.errorMessage == nil)
         #expect(model.plan != nil)
-        #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
+        #expect(model.navigationContext?.targetDurationSeconds == 1_860.0)
     }
 
     @Test func manualDurationChoiceWritesBackWithoutChangingRoutingFloor() async {
-        // 直达 5.1 公里 = 30.6 分钟，下限 35。
+        // 直达 5.1 公里 = 30.6 分钟，下限 31。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         await model.planning?.value
-        #expect(model.durationMinutes == 35)
+        #expect(model.durationMinutes == 31)
         #expect(model.preferences.integer(forKey: "duration") == 20)
 
         model.chooseDuration(50)
@@ -843,13 +841,143 @@ struct PlannerModelTests {
         #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 35 分钟。")
         #expect(model.navigationContext?.targetDurationSeconds == 2_100.0)
 
-        // 骑行 24 公里/小时 = 12.5 分钟，下限 15，低于记忆值：不再提示。
+        // 骑行 24 公里/小时 = 12.5 分钟，下限 13，低于记忆值：不再提示。
         model.chooseActivity(.cycling)
         await replan(model)
-        #expect(model.durationFloor == 15)
+        #expect(model.durationFloor == 13)
         #expect(model.durationMinutes == 20)
         #expect(model.durationAdjustmentNotice == nil)
         #expect(model.preferences.integer(forKey: "duration") == 20)
+    }
+
+    // MARK: - 运动设置页的最短时间
+
+    @Test func settingsFetchesShortestTimeWithoutRewritingRememberedDuration() async {
+        // 跑步 6 分/公里：直达 5.1 公里 = 30.6 分钟 → 最短 31 分钟；记忆值 20。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 20)
+        #expect(model.settingsFloor == .loading)
+        #expect(!model.canConfirmSettings)
+        #expect(!model.canAdjustDuration)
+        #expect(model.durationRangeText == "正在算最短时间…")
+
+        await model.floorTask?.value
+
+        #expect(model.settingsFloor == .ready(31))
+        #expect(model.settingsDuration == 31)
+        #expect(model.canConfirmSettings)
+        #expect(model.canAdjustDuration)
+        #expect(model.durationRangeText == "最短 31 分钟 · 最长 12 小时")
+        #expect(model.rememberedDuration == 20)
+        #expect(model.preferences.integer(forKey: "duration") == 20)
+    }
+
+    @Test func settingsKeepsRememberedDurationAboveShortestTime() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 45)
+        await model.floorTask?.value
+        #expect(model.settingsFloor == .ready(10))
+        #expect(model.settingsDuration == 45)
+    }
+
+    @Test func failedShortestTimeFallsBackToTenMinutesAndAllowsStart() async {
+        let routes = StubRouteProvider(direct: .failure(StubError()))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 20)
+        await model.floorTask?.value
+        #expect(model.settingsFloor == .unavailable)
+        #expect(model.settingsMinimum == 10)
+        #expect(model.settingsDuration == 20)
+        #expect(model.canConfirmSettings)
+        #expect(model.canAdjustDuration)
+    }
+
+    @Test func shortestTimeOverTwelveHoursLocksRuler() async {
+        // 跑步 6 分/公里：直达 130 公里 = 780 分钟。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 130_000)))
+        let model = makeSettingsModel(routes: routes)
+        await model.floorTask?.value
+        #expect(model.settingsDuration == 780)
+        #expect(!model.canAdjustDuration)
+        #expect(model.canConfirmSettings)
+        #expect(model.durationRangeText == "直达也要 13 小时，已超过 12 小时")
+    }
+
+    @Test func loopUsesTenMinuteFloorWithoutRequest() {
+        let routes = StubRouteProvider(direct: .failure(StubError()))
+        let model = makeSettingsModel(routes: routes, place: Place.pin(at: Coordinate(latitude: 0.001, longitude: 0)))
+        #expect(model.settingsFloor == .ready(10))
+        #expect(model.canConfirmSettings)
+        #expect(routes.directRequestCount == 0)
+    }
+
+    @Test func changingActivityRefetchesShortestTime() async {
+        // 直达 5 公里：跑步 30 分钟，骑行 12.5 → 13 分钟。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 10)
+        await model.floorTask?.value
+        #expect(model.settingsFloor == .ready(30))
+
+        model.chooseActivity(.cycling)
+        #expect(model.settingsFloor == .loading)
+        await model.floorTask?.value
+        #expect(model.settingsFloor == .ready(13))
+        #expect(routes.directRequestCount == 2)
+    }
+
+    @Test func startReusesPrefetchedDirectRoute() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 20)
+        await model.floorTask?.value
+        #expect(routes.directRequestCount == 1)
+
+        model.confirmSettings()
+        #expect(model.durationMinutes == 31)
+        await model.planning?.value
+
+        #expect(routes.directRequestCount == 1)
+        #expect(model.durationFloor == 31)
+        #expect(model.plan != nil)
+    }
+
+    @Test func startAfterActivityChangeDoesNotReuseStaleRoute() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 10)
+        await model.floorTask?.value
+        // 切换后新请求还没回来就点开始（模型层允许）：规划自己重新请求。
+        model.chooseActivity(.cycling)
+        model.confirmSettings()
+        await model.planning?.value
+        // 复用旧结果会得到跑步的 30 分钟。
+        #expect(model.durationFloor == 13)
+    }
+
+    @Test func originDriftOverTwoHundredMetersRefetchesShortestTime() async {
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
+        let model = makeSettingsModel(routes: routes, durationMinutes: 20)
+        await model.floorTask?.value
+        #expect(routes.directRequestCount == 1)
+
+        // 约 111 米：不重算。
+        model.locationState = .precise(Coordinate(latitude: 0.001, longitude: 0))
+        await model.floorTask?.value
+        #expect(routes.directRequestCount == 1)
+
+        // 约 333 米：重算，期间保留旧下限、刻度尺仍可拖。
+        routes.direct = .success(route(row: 0, meters: 6_000))
+        model.locationState = .precise(Coordinate(latitude: 0.003, longitude: 0))
+        #expect(model.settingsFloor == .ready(31))
+        #expect(model.canAdjustDuration)
+        await model.floorTask?.value
+        #expect(routes.directRequestCount == 2)
+        #expect(model.settingsFloor == .ready(36))
+    }
+
+    @Test func leavingSettingsCancelsShortestTime() async {
+        let model = makeSettingsModel(provider: HangingRouteProvider())
+        #expect(model.settingsFloor == .loading)
+        model.backToHome()
+        await model.floorTask?.value
+        #expect(model.settingsFloor == .unavailable)
     }
 
     // MARK: - R1 首页重做：页面状态
@@ -1245,6 +1373,35 @@ struct PlannerModelTests {
     }
 
 
+    /// 停在运动设置页，不点「开始」。
+    private func makeSettingsModel(
+        routes: StubRouteProvider,
+        durationMinutes: Int = 30,
+        place: Place? = nil
+    ) -> PlannerModel {
+        makeSettingsModel(provider: routes, durationMinutes: durationMinutes, place: place)
+    }
+
+    private func makeSettingsModel(
+        provider routes: any RouteProvider,
+        durationMinutes: Int = 30,
+        place: Place? = nil
+    ) -> PlannerModel {
+        let model = PlannerModel(
+            planner: RoutePlanner(routing: routes),
+            placeSearch: StubPlaceSearch(),
+            preferences: isolatedPreferences(),
+            locationState: .precise(origin),
+            planTimeout: nil,
+            locatingTimeout: .seconds(60)
+        )
+        model.chooseActivity(.running)
+        model.chooseDuration(durationMinutes)
+        if let place, place.isPin { model.mapDidStop(at: place.coordinate) }
+        model.choose(place ?? destination)
+        return model
+    }
+
     private func makeModel(
         routes: StubRouteProvider,
         durationMinutes: Int = 30,
@@ -1300,6 +1457,7 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
     var direct: Result<RawRoute, Error>
     private var detours: [Result<RawRoute, Error>]
     private(set) var detourRequestCount = 0
+    private(set) var directRequestCount = 0
 
     init(direct: Result<RawRoute, Error>, detours: [Result<RawRoute, Error>] = []) {
         self.direct = direct
@@ -1312,7 +1470,10 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
 
     func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
         let result: Result<RawRoute, Error> = lock.withLock {
-            guard !waypoints.isEmpty else { return direct }
+            guard !waypoints.isEmpty else {
+                directRequestCount += 1
+                return direct
+            }
             detourRequestCount += 1
             return detours.isEmpty ? .failure(StubError()) : detours.removeFirst()
         }

@@ -78,7 +78,6 @@ struct ContentView: View {
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
     @State private var navigationGestureEnds = 0
-    @State private var durationPreEditDetent: PresentationDetent?
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
     @State private var plannerViewport: PlannerMapViewport?
@@ -290,7 +289,6 @@ struct ContentView: View {
         .onChange(of: model.page) { _, page in
             cancelPlannerLocation()
             didClaimInitialCamera = true
-            durationPreEditDetent = nil
             if page == .settings {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
                 if !isSettingsStartSweepActive, startButtonDriver.state != .idle {
@@ -402,7 +400,6 @@ struct ContentView: View {
             confirm: confirmSettings,
             buttonDriver: startButtonDriver,
             sweepCoordinator: sweepCoordinator,
-            onDurationEditingChange: durationEditingChanged,
             headerAccessory: panelHeaderAccessory
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -416,18 +413,6 @@ struct ContentView: View {
         )
         .frame(maxWidth: 420)
         .padding(16)
-    }
-
-    private func durationEditingChanged(_ editing: Bool) {
-        guard model.page == .settings, !isWideLayout else { return }
-        if editing {
-            guard durationPreEditDetent == nil else { return }
-            durationPreEditDetent = sheetDetent
-            sheetDetent = .large
-        } else if let previous = durationPreEditDetent {
-            durationPreEditDetent = nil
-            sheetDetent = previous
-        }
     }
 
     /// 首页 44pt 设置图标：打开设置页。

@@ -61,75 +61,32 @@ enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 设置允许精确到分钟；直达算路下限仍按原来的 5 分钟向上取整。
+/// 期望总耗时：刻度尺按 1 分钟一格拖动，10 分钟到 12 小时。
 enum TargetDuration {
     static let initial = 30
     static let minimum = 10
-    static let maximum = 240
+    static let maximum = 720
 
     static func sanitized(_ minutes: Int) -> Int {
         min(maximum, max(minimum, minutes))
     }
 
+    /// 时长下限：直达预计耗时向上取整到整分钟（不设上限），不低于 `minimum`。
     static func floor(directSeconds: TimeInterval) -> Int {
-        let routingStep = 5
-        return max(minimum, Int((directSeconds / 60 / Double(routingStep)).rounded(.up)) * routingStep)
-    }
-}
-
-enum DurationDialScale {
-    static let stops = Array(stride(from: 10, through: 60, by: 5))
-        + Array(stride(from: 70, through: 120, by: 10))
-        + Array(stride(from: 135, through: 180, by: 15)) + [210, 240]
-    private struct Point { let minutes: Double; let angle: Double
-        init(_ minutes: Double, _ angle: Double) { self.minutes = minutes; self.angle = angle }
-    }
-    private static let points: [Point] = [
-        .init(10, 210), .init(60, 360), .init(90, 420), .init(120, 455), .init(180, 490), .init(240, 510)
-    ]
-
-    static func angle(for minutes: Double) -> Double { interpolate(minutes, \.minutes, \.angle) }
-    static func minutes(at angle: Double) -> Double { interpolate(angle, \.angle, \.minutes) }
-
-    private static func interpolate(
-        _ value: Double,
-        _ input: KeyPath<Point, Double>,
-        _ output: KeyPath<Point, Double>
-    ) -> Double {
-        if value <= points[0][keyPath: input] { return points[0][keyPath: output] }
-        for (lower, upper) in zip(points, points.dropFirst()) where value <= upper[keyPath: input] {
-            let t = (value - lower[keyPath: input]) / (upper[keyPath: input] - lower[keyPath: input])
-            return lower[keyPath: output] + t * (upper[keyPath: output] - lower[keyPath: output])
-        }
-        return points[points.count - 1][keyPath: output]
+        // 减去极小量，避免 1440.0000001 秒这类浮点误差多进一分钟。
+        max(minimum, Int((directSeconds / 60 - 1e-6).rounded(.up)))
     }
 
-    static func nearest(to minutes: Double) -> Int {
-        var best = stops[0]
-        for candidate in stops.dropFirst() {
-            // 插值会带来浮点舍入误差；在精确的中点仍取较大档。
-            if abs(Double(candidate) - minutes) <= abs(Double(best) - minutes) + 1e-9 { best = candidate }
-        }
-        return best
+    /// 时长的数字与单位分段：「45 分钟」「1 小时 35 分」「2 小时」。
+    static func parts(_ minutes: Int) -> [(value: Int, unit: String)] {
+        guard minutes >= 60 else { return [(minutes, "分钟")] }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? [(hours, "小时")] : [(hours, "小时"), (rest, "分")]
     }
 
-    static func digits(in text: String) -> String {
-        String(text.unicodeScalars.compactMap { scalar in
-            switch scalar.value {
-            case 48...57: Character(scalar)
-            case 0xFF10...0xFF19: UnicodeScalar(scalar.value - 0xFF10 + 48).map(Character.init)
-            default: nil
-            }
-        })
-    }
-
-    static func commit(_ text: String, previous: Int) -> Int {
-        let digits = digits(in: text)
-        guard !digits.isEmpty else { return previous }
-        let significant = digits.drop(while: { $0 == "0" })
-        if significant.isEmpty { return TargetDuration.minimum }
-        guard significant.prefix(4).count <= 3, let value = Int(significant) else { return TargetDuration.maximum }
-        return TargetDuration.sanitized(value)
+    static func label(_ minutes: Int) -> String {
+        parts(minutes).map { "\($0.value) \($0.unit)" }.joined(separator: " ")
     }
 }
 
