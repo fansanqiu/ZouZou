@@ -20,7 +20,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     /// 定位状态：未决定、已拒绝、受限、服务关闭、模糊位置、精确位置。
     var state: LocationState {
         guard locationServicesEnabled else { return .servicesOff }
-        switch authorizationStatus {
+        return switch authorizationStatus {
         case .notDetermined: .notDetermined
         case .denied: .denied
         case .restricted: .restricted
