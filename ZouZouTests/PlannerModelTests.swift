@@ -4,6 +4,31 @@ import MapKit
 import Testing
 @testable import ZouZou
 
+/// 期望文案直接照产品规格写死，不从实现的常量抄。
+private let deniedLocationNotice = LocationNotice(
+    entryLabel: "未开启定位",
+    title: "未开启定位",
+    detail: "仍可把地图上的点设为起点继续规划；实时导航需要定位。",
+    cancelLabel: "这次先不开启",
+    settingsDestination: .app
+)
+
+private let servicesOffLocationNotice = LocationNotice(
+    entryLabel: "定位服务已关闭",
+    title: "定位服务已关闭",
+    detail: "在「设置 › 隐私与安全性 › 定位服务」打开它。仍可把地图上的点设为起点继续规划；实时导航需要定位。",
+    cancelLabel: "先不开定位服务",
+    settingsDestination: .app
+)
+
+private let approximateLocationNotice = LocationNotice(
+    entryLabel: "只开启了大致位置",
+    title: "只开启了大致位置",
+    detail: "在「设置 › 隐私与安全性 › 定位服务 › 走走」打开「精确位置」。仍可把地图上的点设为起点继续规划；实时导航需要精确位置。",
+    cancelLabel: "先不开精确位置",
+    settingsDestination: .app
+)
+
 /// 接缝 1：规划页面状态。注入路线提供者替身、地点搜索替身、独立偏好存储和定位状态，像用户一样操作。
 @MainActor
 struct PlannerModelTests {
@@ -246,18 +271,18 @@ struct PlannerModelTests {
     }
 
     @Test(arguments: [
-        (LocationState.notDetermined, nil as String?, false),
-        (.denied, "实时导航需要定位，可在地图上设置起点", true),
-        (.restricted, "实时导航需要定位，可在地图上设置起点", true),
-        (.approximate(Coordinate(latitude: 0, longitude: 0)), "实时导航需要精确位置，可在地图上设置起点", true),
+        (LocationState.notDetermined, nil as String?),
+        (.denied, "未开启定位"),
+        (.restricted, "未开启定位"),
+        (.servicesOff, "定位服务已关闭"),
+        (.approximate(Coordinate(latitude: 0, longitude: 0)), "只开启了大致位置"),
     ])
-    func cannotPlanWithoutPreciseLocation(state: LocationState, prompt: String?, offersSettings: Bool) async {
+    func cannotPlanWithoutPreciseLocation(state: LocationState, entryLabel: String?) async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: state)
 
         #expect(model.page == .home)
-        #expect(model.locationPrompt == prompt)
-        #expect(model.offersLocationSettings == offersSettings)
+        #expect(model.locationNotice?.entryLabel == entryLabel)
         await model.planning?.value
         #expect(model.plan == nil)
     }
@@ -266,8 +291,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20, locationState: .precise(nil))
         #expect(model.page == .calculating)
-        #expect(model.locationPrompt == nil)
-        #expect(model.offersLocationSettings == false)
+        #expect(model.locationNotice == nil)
         await model.planning?.value
         #expect(model.plan == nil)
         #expect(model.errorMessage == nil)
@@ -631,7 +655,7 @@ struct PlannerModelTests {
             preferences: isolatedPreferences(),
             locationState: .denied
         )
-        #expect(model.locationPrompt == "实时导航需要定位，可在地图上设置起点")
+        #expect(model.locationNotice?.entryLabel == "未开启定位")
         model.mapWillMove()
         #expect(model.isLocatingPin)
         model.mapDidStop(at: center)
@@ -751,7 +775,7 @@ struct PlannerModelTests {
         #expect(model.destinationQuery == "终点")
     }
 
-    @Test(arguments: [LocationState.approximate(nil), .denied, .restricted])
+    @Test(arguments: [LocationState.approximate(nil), .denied, .restricted, .servicesOff])
     func placesAreNotChoosableWithoutPreciseLocation(state: LocationState) {
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
@@ -761,8 +785,7 @@ struct PlannerModelTests {
         )
 
         #expect(model.canChooseDestination == false)
-        #expect(model.locationPrompt != nil)
-        #expect(model.offersLocationSettings)
+        #expect(model.locationNotice != nil)
 
         model.choose(destination)
 
@@ -778,7 +801,7 @@ struct PlannerModelTests {
             locationState: .precise(origin)
         )
         #expect(model.canChooseDestination)
-        #expect(model.offersLocationSettings == false)
+        #expect(model.locationNotice == nil)
     }
 
     // MARK: - 时长下限
@@ -986,13 +1009,12 @@ struct PlannerModelTests {
         routes: any RouteProvider,
         locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
         search: any PlaceSearching = StubPlaceSearch(),
-        planTimeout: Duration? = nil,
-        locatingTimeout: Duration = .seconds(10)
+        planTimeout: Duration? = nil
     ) -> PlannerModel {
         PlannerModel(
             planner: RoutePlanner(routing: routes), placeSearch: search,
             preferences: isolatedPreferences(), locationState: locationState,
-            planTimeout: planTimeout, locatingTimeout: locatingTimeout, pinNameDelay: .zero
+            planTimeout: planTimeout, pinNameDelay: .zero
         )
     }
 
@@ -1294,42 +1316,73 @@ struct PlannerModelTests {
         #expect(model.pace == Pace.initial(for: .running))
     }
 
-    // MARK: - R1 首页重做：定位
+    // MARK: - R1 首页重做：定位入口
 
-    @Test func locatingBannerFlipsToFailureCopyAfterTimeout() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  locationState: .precise(nil), locatingTimeout: .milliseconds(40))
-        #expect(model.locationBanner == .locating)
-        #expect(model.locationBannerText == "正在找你的位置…")
-
-        await model.locatingTask?.value
-
-        #expect(model.locationBanner == .failed)
-        #expect(model.locationBannerText == "打开定位后才能规划路线 · 去设置")
-
-        model.locationState = .precise(origin)
-        #expect(model.locationBanner == nil)
-        #expect(model.locationBannerText == nil)
-    }
-
-    @Test func locatingBannerDisappearsWhenFixArrivesBeforeTimeout() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  locationState: .precise(nil), locatingTimeout: .milliseconds(60))
-        model.locationState = .precise(origin)
-        await model.locatingTask?.value
-        #expect(model.locationBanner == nil)
-    }
-
-    @Test(arguments: [LocationState.denied, .restricted, .approximate(nil)])
-    func missingPermissionShowsFailureBannerImmediately(state: LocationState) {
+    @Test(arguments: [
+        (LocationState.notDetermined, nil as LocationNotice?),
+        (.denied, deniedLocationNotice),
+        (.restricted, deniedLocationNotice),
+        (.servicesOff, servicesOffLocationNotice),
+        (.approximate(nil), approximateLocationNotice),
+        (.precise(nil), nil),
+        (.precise(Coordinate(latitude: 31.2, longitude: 121.6)), nil),
+    ])
+    func locationNoticeComesOnlyFromLocationState(state: LocationState, expected: LocationNotice?) {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
-        #expect(model.locationBanner == .failed)
-        #expect(model.locationBannerText == "打开定位后才能规划路线 · 去设置")
+        #expect(model.locationNotice == expected)
     }
 
-    @Test func firstLaunchShowsNoLocationBannerAndModelAsksForNothing() {
+    @Test func locatingCurrentLocationIsPlainTextAndOffersNoEntry() {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  locationState: .precise(nil))
+        #expect(model.isLocatingCurrentLocation)
+        #expect(model.locationNotice == nil)
+
+        model.locationState = .precise(origin)
+        #expect(!model.isLocatingCurrentLocation)
+        #expect(model.locationNotice == nil)
+    }
+
+    @Test func permissionStateChangesRemoveTheEntryWithoutManualDismissal() {
+        // 从设置页授权返回：状态变化后入口自动消失。
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  locationState: .denied)
+        #expect(model.locationNotice != nil)
+        model.locationState = .precise(origin)
+        #expect(model.locationNotice == nil)
+    }
+
+    @Test func firstLaunchShowsNoLocationEntryAndModelAsksForNothing() {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: .notDetermined)
-        #expect(model.locationBanner == nil)
+        #expect(model.locationNotice == nil)
+        #expect(!model.isLocatingCurrentLocation)
+    }
+
+    // MARK: - 统一的定位未开启提示
+
+    @Test(arguments: [
+        (PlannerLocationError.denied, deniedLocationNotice as LocationNotice?),
+        (.servicesOff, servicesOffLocationNotice),
+        (.preciseRequired, approximateLocationNotice),
+        (.unavailable, nil as LocationNotice?),
+        (.lowAccuracy, nil),
+    ])
+    func recenterFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
+        error: PlannerLocationError, expected: LocationNotice?
+    ) {
+        #expect(error.notice == expected)
+    }
+
+    @Test(arguments: [
+        (LocationState.notDetermined, nil as PlannerLocationError?),
+        (.denied, PlannerLocationError.denied),
+        (.restricted, .denied),
+        (.servicesOff, .servicesOff),
+        (.approximate(nil), .preciseRequired),
+        (.precise(nil), nil),
+    ])
+    func choosingWithoutAStartShowsTheBlockingReason(state: LocationState, expected: PlannerLocationError?) {
+        #expect(PlannerLocationError(blocked: state) == expected)
     }
 
     @Test func locationServiceDoesNotRequestAuthorizationUntilAsked() {
@@ -1348,6 +1401,33 @@ struct PlannerModelTests {
         let service = LocationService(manager: manager)
         service.requestAuthorizationIfNeeded()
         #expect(manager.authorizationRequests == 0)
+    }
+
+    /// 系统定位服务关闭时，即使授权结果是被拒或受限，状态也报「服务关闭」。
+    @Test(arguments: [CLAuthorizationStatus.notDetermined, .denied, .restricted])
+    func disabledSystemLocationServicesOverrideAuthorization(status: CLAuthorizationStatus) async {
+        let manager = SpyLocationManager(status: status)
+        let services = LocationServicesSwitch(false)
+        let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
+
+        await service.locationServicesTask?.value
+
+        #expect(service.state == .servicesOff)
+    }
+
+    /// 系统定位服务重新打开后，状态回到实际授权结果。
+    @Test func reenablingSystemLocationServicesReturnsToAuthorization() async {
+        let manager = SpyLocationManager(status: .denied)
+        let services = LocationServicesSwitch(false)
+        let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
+        await service.locationServicesTask?.value
+        #expect(service.state == .servicesOff)
+
+        services.isEnabled = true
+        service.refreshLocationServicesEnabled()
+        await service.locationServicesTask?.value
+
+        #expect(service.state == .denied)
     }
 
     // MARK: - Helpers
@@ -1392,8 +1472,7 @@ struct PlannerModelTests {
             placeSearch: StubPlaceSearch(),
             preferences: isolatedPreferences(),
             locationState: .precise(origin),
-            planTimeout: nil,
-            locatingTimeout: .seconds(60)
+            planTimeout: nil
         )
         model.chooseActivity(.running)
         model.chooseDuration(durationMinutes)
@@ -1424,8 +1503,7 @@ struct PlannerModelTests {
             preferences: UserDefaults(suiteName: suite)!,
             locationState: locationState ?? .precise(origin),
             // 假算路不与真实时间竞速，超时行为由专门的用例验证。
-            planTimeout: nil,
-            locatingTimeout: .seconds(60)
+            planTimeout: nil
         )
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
@@ -1532,6 +1610,19 @@ private final class SpyLocationManager: CLLocationManager {
     override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
     override func startUpdatingLocation() {}
     override func stopUpdatingLocation() {}
+}
+
+/// 可在测试线程和后台查询线程之间安全翻转的系统定位服务开关。
+private final class LocationServicesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled: Bool
+
+    init(_ enabled: Bool) { self.enabled = enabled }
+
+    var isEnabled: Bool {
+        get { lock.withLock { enabled } }
+        set { lock.withLock { enabled = newValue } }
+    }
 }
 
 private struct StubPlaceSearch: PlaceSearching {

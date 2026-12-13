@@ -269,7 +269,11 @@ struct ContentView: View {
         .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
-            if phase == .active { continuePlannerLocation() }
+            if phase == .active {
+                // 从设置回来时系统定位服务开关可能变了，后台重查一次。
+                location.refreshLocationServicesEnabled()
+                continuePlannerLocation()
+            }
         }
         .onChange(of: plannerLocationAvailable) { _, available in
             if !available { cancelPlannerLocation() }
@@ -289,6 +293,7 @@ struct ContentView: View {
         .onChange(of: model.page) { _, page in
             cancelPlannerLocation()
             didClaimInitialCamera = true
+            if page == .home { location.refreshLocationServicesEnabled() }
             if page == .settings {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
                 if !isSettingsStartSweepActive, startButtonDriver.state != .idle {
@@ -1075,11 +1080,7 @@ struct ContentView: View {
 
     private func chooseDestination(_ place: Place) {
         guard model.canChooseDestination else {
-            // 起点要用当前位置时，第一次点「去这里」才弹系统定位授权。
-            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
-                awaitAuthorization(for: .place(place))
-                location.requestAuthorizationIfNeeded()
-            }
+            presentBlockedLocationOrAuthorize { awaitAuthorization(for: .place(place)) }
             return
         }
         choose(place)
@@ -1088,13 +1089,23 @@ struct ContentView: View {
     /// 大头针下的「去这里」：位置还没到手时先要授权，允许后接着把这一按做完。
     private func choosePinDestination() {
         guard model.canChoosePin else {
-            if model.manualOrigin == nil, location.authorizationStatus == .notDetermined {
-                awaitAuthorization(for: .pin)
-                location.requestAuthorizationIfNeeded()
-            }
+            // 地图还在动或还没停稳：这次点击不算。
+            guard !model.isPinMoving, model.lastMapCenter != nil else { return }
+            presentBlockedLocationOrAuthorize { awaitAuthorization(for: .pin) }
             return
         }
         choose(model.pinPlace)
+    }
+
+    /// 点「去这里」拿不到起点：被拒、服务关闭或只有大致位置时弹首页同一份提示；
+    /// 权限还没问过就直接请求系统授权，不弹提示。
+    private func presentBlockedLocationOrAuthorize(authorize: () -> Void) {
+        if let error = PlannerLocationError(blocked: model.locationState) {
+            plannerLocationError = error
+        } else if location.authorizationStatus == .notDetermined {
+            authorize()
+            location.requestAuthorizationIfNeeded()
+        }
     }
 
     /// 授权回来、位置就绪（大头针选点还要等地图停稳）才执行；条件没齐就继续等，由超时丢弃。
@@ -1416,30 +1427,6 @@ struct RecenterButton: View {
     }
 }
 
-private enum PlannerLocationError: Equatable {
-    case unavailable, lowAccuracy, denied, preciseRequired, servicesOff
-
-    var title: String { "暂时无法获取当前位置" }
-
-    /// 权限没给或系统定位关掉时，只有「去设置」能解决。
-    var needsSettings: Bool {
-        switch self {
-        case .denied, .preciseRequired, .servicesOff: true
-        case .unavailable, .lowAccuracy: false
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .unavailable: "地图保持不变，请稍后再试。"
-        case .lowAccuracy: "当前定位不够准，请到空旷处再试。"
-        case .denied: "请在设置中允许走走使用定位。"
-        case .preciseRequired: "地图保持不变。你可以在设置的「位置」中开启「精确位置」。"
-        case .servicesOff: "请在设置中打开定位服务。"
-        }
-    }
-}
-
 /// Present one native alert on the frontmost view, keeping recenter failures separate from business errors.
 private struct ErrorAlert: ViewModifier {
     let isPresented: Bool
@@ -1452,13 +1439,15 @@ private struct ErrorAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         let currentError = plannerError
+        let notice = currentError?.notice
+        let generic = currentError?.genericMessage
         let close = currentError == nil ? dismiss : dismissPlannerError
-        return content.alert(currentError?.title ?? "提示", isPresented: Binding(
+        return content.alert(notice?.title ?? generic?.title ?? "提示", isPresented: Binding(
             get: { currentError != nil || isPresented }, set: { if !$0 { close() } }
         )) {
-            if currentError?.needsSettings == true {
-                Button("去设置", action: settings)
-                Button("取消", role: .cancel, action: close)
+            if let notice {
+                Button("在设置中打开", action: settings)
+                Button(notice.cancelLabel, role: .cancel, action: close)
             } else if currentError != nil {
                 Button("重试", action: retry)
                 Button("取消", role: .cancel, action: close)
@@ -1466,8 +1455,10 @@ private struct ErrorAlert: ViewModifier {
                 Button("好", action: dismiss)
             }
         } message: {
-            if let currentError {
-                Text(currentError.detail)
+            if let notice {
+                Text(notice.detail)
+            } else if let generic {
+                Text(generic.detail)
             } else {
                 Text(message)
             }

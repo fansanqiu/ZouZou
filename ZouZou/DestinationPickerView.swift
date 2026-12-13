@@ -44,6 +44,9 @@ struct DestinationPickerView: View {
         .animation(motion, value: model.searchResults.map(\.id))
         .animation(motion, value: model.isLocatingPin)
         .animation(motion, value: model.homeRecents.map(\.id))
+        // 定位入口出现与消失：开启「减弱动效」时不做动画。
+        .animation(reduceMotion ? nil : Animation.default, value: model.locationNotice)
+        .animation(reduceMotion ? nil : Animation.default, value: model.isLocatingCurrentLocation)
     }
 
     // MARK: - 顶部
@@ -114,15 +117,21 @@ struct DestinationPickerView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 44)
-        .modifier(SearchFieldSurface(reduceTransparency: reduceTransparency))
+        .modifier(GlassCapsuleSurface(reduceTransparency: reduceTransparency))
     }
 
     // MARK: - 内容
 
     @ViewBuilder
     private var content: some View {
-        if let text = model.locationBannerText {
-            locationBanner(text)
+        if let notice = model.locationNotice {
+            locationEntry(notice)
+        } else if model.isLocatingCurrentLocation {
+            Text("正在找你的位置…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
         }
         if isSearchActive {
             searchResultsCard
@@ -137,31 +146,39 @@ struct DestinationPickerView: View {
         !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// 定位被拒或还在找位置：一行 tintSoft 提示；失败时可点去系统设置。
-    private func locationBanner(_ text: String) -> some View {
+    /// 搜索框下方的玻璃胶囊：说明缺哪一种定位条件，点它打开走走的系统设置页。
+    private func locationEntry(_ notice: LocationNotice) -> some View {
         Button {
-            guard model.locationBanner == .failed,
-                  let url = URL(string: UIApplication.openSettingsURLString) else { return }
-            openURL(url)
+            openSettings(notice.settingsDestination)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: model.locationBanner == .failed ? "location.slash" : "location")
+                Image(systemName: "location.slash")
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
-                Text(text)
+                Text(notice.entryLabel)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color.accentSoft, in: .rect(cornerRadius: 12))
-            .contentShape(.rect)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .modifier(GlassCapsuleSurface(reduceTransparency: reduceTransparency))
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .disabled(model.locationBanner != .failed)
         .padding(.horizontal, 16)
-        .accessibilityHint(model.locationBanner == .failed ? "打开系统设置" : "")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // 读屏一次念完状态和它带来的后果。
+        .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
+        .accessibilityHint("打开走走的系统设置")
+    }
+
+    /// 设置去向：走走的系统设置页；系统定位总开关没有公开深链。
+    private func openSettings(_ destination: LocationNotice.SettingsDestination) {
+        switch destination {
+        case .app:
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            openURL(url)
+        }
     }
 
     /// 大头针下的地址（反向地理编码的三态）+「去这里」。
@@ -401,9 +418,9 @@ enum PickerLayout {
     }
 }
 
-/// 搜索框玻璃底：`.regular in: .capsule`；
+/// 搜索框和定位入口共用的玻璃胶囊底：`.regular in: .capsule`；
 /// 开启「减弱透明度」时退回实底胶囊，保住对比度。
-private struct SearchFieldSurface: ViewModifier {
+private struct GlassCapsuleSurface: ViewModifier {
     let reduceTransparency: Bool
 
     func body(content: Content) -> some View {
