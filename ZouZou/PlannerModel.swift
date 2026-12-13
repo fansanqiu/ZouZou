@@ -89,21 +89,19 @@ enum PlannerLocationError: Equatable {
     /// 统一提示；nil 表示这是通用错误，用「重试 / 取消」。
     var notice: LocationNotice? {
         switch self {
-        case .denied: LocationNotice.forState(.denied)
-        case .servicesOff: LocationNotice.forState(.servicesOff)
-        case .preciseRequired: LocationNotice.forState(.approximate(nil))
+        case .denied: LocationNotice.denied
+        case .servicesOff: LocationNotice.servicesOff
+        case .preciseRequired: LocationNotice.approximate
         case .unavailable, .lowAccuracy: nil
         }
     }
 
-    var title: String { "暂时无法获取当前位置" }
-
-    var detail: String {
+    /// 通用失败的标题与描述；三种权限原因由 `notice` 给出文案，这里 return nil。
+    var genericMessage: (title: String, detail: String)? {
         switch self {
-        case .unavailable: "地图保持不变，请稍后再试。"
-        case .lowAccuracy: "当前定位不够准，请到空旷处再试。"
-        // 需要设置的三种原因由 `notice` 给出文案，不会走到这里。
-        case .denied, .preciseRequired, .servicesOff: ""
+        case .unavailable: ("暂时无法获取当前位置", "地图保持不变，请稍后再试。")
+        case .lowAccuracy: ("暂时无法获取当前位置", "当前定位不够准，请到空旷处再试。")
+        case .denied, .preciseRequired, .servicesOff: nil
         }
     }
 }
@@ -955,7 +953,6 @@ final class PlannerModel {
 
 
     /// 起点行文字；没有手动起点时按定位状态描述起点。
-    /// 旧的 `locationPrompt`、`offersLocationSettings`、`locationBannerText` 已并到 `locationNotice`。
     var originStatus: String {
         if manualOrigin != nil { return "地图上选定的起点" }
         return switch locationState {

@@ -1440,8 +1440,9 @@ private struct ErrorAlert: ViewModifier {
     func body(content: Content) -> some View {
         let currentError = plannerError
         let notice = currentError?.notice
+        let generic = currentError?.genericMessage
         let close = currentError == nil ? dismiss : dismissPlannerError
-        return content.alert(notice?.title ?? currentError?.title ?? "提示", isPresented: Binding(
+        return content.alert(notice?.title ?? generic?.title ?? "提示", isPresented: Binding(
             get: { currentError != nil || isPresented }, set: { if !$0 { close() } }
         )) {
             if let notice {
@@ -1456,8 +1457,8 @@ private struct ErrorAlert: ViewModifier {
         } message: {
             if let notice {
                 Text(notice.detail)
-            } else if let currentError {
-                Text(currentError.detail)
+            } else if let generic {
+                Text(generic.detail)
             } else {
                 Text(message)
             }
