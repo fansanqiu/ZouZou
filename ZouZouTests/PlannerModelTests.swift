@@ -249,6 +249,7 @@ struct PlannerModelTests {
         (LocationState.notDetermined, nil as String?, false),
         (.denied, "实时导航需要定位，可在地图上设置起点", true),
         (.restricted, "实时导航需要定位，可在地图上设置起点", true),
+        (.servicesOff, "实时导航需要定位，可在地图上设置起点", true),
         (.approximate(Coordinate(latitude: 0, longitude: 0)), "实时导航需要精确位置，可在地图上设置起点", true),
     ])
     func cannotPlanWithoutPreciseLocation(state: LocationState, prompt: String?, offersSettings: Bool) async {
@@ -751,7 +752,7 @@ struct PlannerModelTests {
         #expect(model.destinationQuery == "终点")
     }
 
-    @Test(arguments: [LocationState.approximate(nil), .denied, .restricted])
+    @Test(arguments: [LocationState.approximate(nil), .denied, .restricted, .servicesOff])
     func placesAreNotChoosableWithoutPreciseLocation(state: LocationState) {
         let model = PlannerModel(
             planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
@@ -1320,7 +1321,7 @@ struct PlannerModelTests {
         #expect(model.locationBanner == nil)
     }
 
-    @Test(arguments: [LocationState.denied, .restricted, .approximate(nil)])
+    @Test(arguments: [LocationState.denied, .restricted, .servicesOff, .approximate(nil)])
     func missingPermissionShowsFailureBannerImmediately(state: LocationState) {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
         #expect(model.locationBanner == .failed)
@@ -1348,6 +1349,33 @@ struct PlannerModelTests {
         let service = LocationService(manager: manager)
         service.requestAuthorizationIfNeeded()
         #expect(manager.authorizationRequests == 0)
+    }
+
+    /// 系统定位服务关闭时，即使授权结果是被拒或受限，状态也报「服务关闭」。
+    @Test(arguments: [CLAuthorizationStatus.notDetermined, .denied, .restricted])
+    func disabledSystemLocationServicesOverrideAuthorization(status: CLAuthorizationStatus) async {
+        let manager = SpyLocationManager(status: status)
+        let services = LocationServicesSwitch(false)
+        let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
+
+        await service.locationServicesTask?.value
+
+        #expect(service.state == .servicesOff)
+    }
+
+    /// 系统定位服务重新打开后，状态回到实际授权结果。
+    @Test func reenablingSystemLocationServicesReturnsToAuthorization() async {
+        let manager = SpyLocationManager(status: .denied)
+        let services = LocationServicesSwitch(false)
+        let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
+        await service.locationServicesTask?.value
+        #expect(service.state == .servicesOff)
+
+        services.isEnabled = true
+        service.refreshLocationServicesEnabled()
+        await service.locationServicesTask?.value
+
+        #expect(service.state == .denied)
     }
 
     // MARK: - Helpers
@@ -1532,6 +1560,19 @@ private final class SpyLocationManager: CLLocationManager {
     override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
     override func startUpdatingLocation() {}
     override func stopUpdatingLocation() {}
+}
+
+/// 可在测试线程和后台查询线程之间安全翻转的系统定位服务开关。
+private final class LocationServicesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled: Bool
+
+    init(_ enabled: Bool) { self.enabled = enabled }
+
+    var isEnabled: Bool {
+        get { lock.withLock { enabled } }
+        set { lock.withLock { enabled = newValue } }
+    }
 }
 
 private struct StubPlaceSearch: PlaceSearching {

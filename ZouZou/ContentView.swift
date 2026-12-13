@@ -269,7 +269,11 @@ struct ContentView: View {
         .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelPlannerLocation() }
-            if phase == .active { continuePlannerLocation() }
+            if phase == .active {
+                // 从设置回来时系统定位服务开关可能变了，后台重查一次。
+                location.refreshLocationServicesEnabled()
+                continuePlannerLocation()
+            }
         }
         .onChange(of: plannerLocationAvailable) { _, available in
             if !available { cancelPlannerLocation() }
@@ -289,6 +293,7 @@ struct ContentView: View {
         .onChange(of: model.page) { _, page in
             cancelPlannerLocation()
             didClaimInitialCamera = true
+            if page == .home { location.refreshLocationServicesEnabled() }
             if page == .settings {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
                 if !isSettingsStartSweepActive, startButtonDriver.state != .idle {

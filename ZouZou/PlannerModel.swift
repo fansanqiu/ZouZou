@@ -141,7 +141,7 @@ final class PlannerModel {
     var locationBanner: LocationBanner? {
         switch locationState {
         case .notDetermined: nil
-        case .denied, .restricted, .approximate: .failed
+        case .denied, .restricted, .servicesOff, .approximate: .failed
         case .precise(let coordinate): coordinate != nil ? nil : (locatingTimedOut ? .failed : .locating)
         }
     }
@@ -907,7 +907,7 @@ final class PlannerModel {
     /// 起点区提示；未决定和精确位置时不显示。
     var locationPrompt: String? {
         switch locationState {
-        case .denied, .restricted: "实时导航需要定位，可在地图上设置起点"
+        case .denied, .restricted, .servicesOff: "实时导航需要定位，可在地图上设置起点"
         case .approximate: "实时导航需要精确位置，可在地图上设置起点"
         case .notDetermined, .precise: nil
         }
@@ -919,7 +919,7 @@ final class PlannerModel {
         return switch locationState {
         case .notDetermined: "等待定位授权"
         case .precise(.none): "正在获取当前位置"
-        default: "当前位置"
+        case .denied, .restricted, .servicesOff, .approximate, .precise(_): "当前位置"
         }
     }
 
@@ -937,7 +937,7 @@ private extension LocationState {
     func isSameCase(as other: LocationState) -> Bool {
         switch (self, other) {
         case (.notDetermined, .notDetermined), (.denied, .denied), (.restricted, .restricted),
-             (.approximate, .approximate), (.precise, .precise): true
+             (.servicesOff, .servicesOff), (.approximate, .approximate), (.precise, .precise): true
         default: false
         }
     }

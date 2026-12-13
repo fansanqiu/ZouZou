@@ -10,11 +10,16 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     private(set) var coordinate: Coordinate?
     private(set) var authorizationStatus: CLAuthorizationStatus
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
+    private(set) var locationServicesEnabled = true
     private(set) var errorMessage: String?
     @ObservationIgnored private var plannerAccess: PlannerLocationAccess
+    @ObservationIgnored private let queryLocationServicesEnabled: @Sendable () -> Bool
+    /// 最近一次后台查询；测试等它完成。
+    @ObservationIgnored private(set) var locationServicesTask: Task<Void, Never>?
 
-    /// 定位状态：未决定、已拒绝、受限、模糊位置、精确位置。
+    /// 定位状态：未决定、已拒绝、受限、服务关闭、模糊位置、精确位置。
     var state: LocationState {
+        guard locationServicesEnabled else { return .servicesOff }
         switch authorizationStatus {
         case .notDetermined: .notDetermined
         case .denied: .denied
@@ -23,8 +28,12 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    init(manager: CLLocationManager = CLLocationManager()) {
+    init(
+        manager: CLLocationManager = CLLocationManager(),
+        locationServicesEnabled: @escaping @Sendable () -> Bool = { CLLocationManager.locationServicesEnabled() }
+    ) {
         self.manager = manager
+        self.queryLocationServicesEnabled = locationServicesEnabled
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         plannerAccess = PlannerLocationAccess(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
@@ -34,6 +43,19 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         // 起点要跟上实际位置：位置移动超过 5 米才回报，避免无谓刷新。
         manager.distanceFilter = 5
         refreshUpdates()
+        refreshLocationServicesEnabled()
+    }
+
+    /// 后台查询系统定位服务总开关：Core Location 提示该查询可能阻塞主线程。
+    /// 授权变化、回到前台、进入首页时调用。
+    func refreshLocationServicesEnabled() {
+        locationServicesTask?.cancel()
+        let query = queryLocationServicesEnabled
+        locationServicesTask = Task { [weak self] in
+            let enabled = await Task.detached { query() }.value
+            guard !Task.isCancelled else { return }
+            self?.locationServicesEnabled = enabled
+        }
     }
 
     // The prompt completion can precede our delegate update. Remember when access changed
@@ -90,6 +112,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         refreshUpdates()
+        refreshLocationServicesEnabled()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -256,6 +279,8 @@ enum LocationState: Equatable, Sendable {
     case notDetermined
     case denied
     case restricted
+    /// iOS 的定位服务总开关关闭：所有 App 都拿不到位置，与权限被拒是两件事。
+    case servicesOff
     case approximate(Coordinate?)
     case precise(Coordinate?)
 }
