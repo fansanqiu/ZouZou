@@ -59,6 +59,55 @@ private extension LocationNotice {
     )
 }
 
+extension LocationNotice {
+    /// 定位状态对应的提示：首页入口、点“回到当前位置”失败、点“去这里”被挡住都从这里取。
+    /// 未决定和精确位置不提示。
+    static func forState(_ state: LocationState) -> LocationNotice? {
+        switch state {
+        case .notDetermined, .precise: nil
+        case .denied, .restricted: .denied
+        case .servicesOff: .servicesOff
+        case .approximate: .approximate
+        }
+    }
+}
+
+/// “回到当前位置”失败的原因。三种权限问题换成「定位未开启」的统一提示，其余是通用错误，可以重试。
+enum PlannerLocationError: Equatable {
+    case unavailable, lowAccuracy, denied, preciseRequired, servicesOff
+
+    /// 点“去这里”被定位状态挡住时对应的失败原因；未决定或精确位置可用时 return nil（直接请求系统授权）。
+    init?(blocked state: LocationState) {
+        switch state {
+        case .denied, .restricted: self = .denied
+        case .servicesOff: self = .servicesOff
+        case .approximate: self = .preciseRequired
+        case .notDetermined, .precise: return nil
+        }
+    }
+
+    /// 统一提示；nil 表示这是通用错误，用「重试 / 取消」。
+    var notice: LocationNotice? {
+        switch self {
+        case .denied: LocationNotice.forState(.denied)
+        case .servicesOff: LocationNotice.forState(.servicesOff)
+        case .preciseRequired: LocationNotice.forState(.approximate(nil))
+        case .unavailable, .lowAccuracy: nil
+        }
+    }
+
+    var title: String { "暂时无法获取当前位置" }
+
+    var detail: String {
+        switch self {
+        case .unavailable: "地图保持不变，请稍后再试。"
+        case .lowAccuracy: "当前定位不够准，请到空旷处再试。"
+        // 需要设置的三种原因由 `notice` 给出文案，不会走到这里。
+        case .denied, .preciseRequired, .servicesOff: ""
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class PlannerModel {
@@ -173,14 +222,7 @@ final class PlannerModel {
 
     /// 首页定位入口：未决定和精确位置（有坐标或无坐标）不显示；受限与拒绝共用一份文案，
     /// 因为设备限制同样打不开权限，处理方式一致。
-    var locationNotice: LocationNotice? {
-        switch locationState {
-        case .notDetermined, .precise: nil
-        case .denied, .restricted: .denied
-        case .servicesOff: .servicesOff
-        case .approximate: .approximate
-        }
-    }
+    var locationNotice: LocationNotice? { LocationNotice.forState(locationState) }
 
     /// 权限正常但还没有坐标：首页显示一行普通文字「正在找你的位置…」。
     var isLocatingCurrentLocation: Bool {
@@ -550,7 +592,7 @@ final class PlannerModel {
         parametersChanged()
     }
 
-    /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有精确定位时不响应。
+    /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有起点时不响应（手动起点或系统精确位置）。
     func choose(_ place: Place) {
         guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
         cancelPlanning()

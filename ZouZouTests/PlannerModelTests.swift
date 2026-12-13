@@ -1358,6 +1358,33 @@ struct PlannerModelTests {
         #expect(!model.isLocatingCurrentLocation)
     }
 
+    // MARK: - 统一的定位未开启提示
+
+    @Test(arguments: [
+        (PlannerLocationError.denied, deniedLocationNotice),
+        (.servicesOff, servicesOffLocationNotice),
+        (.preciseRequired, approximateLocationNotice),
+        (.unavailable, nil as LocationNotice?),
+        (.lowAccuracy, nil),
+    ])
+    func recenterFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
+        error: PlannerLocationError, expected: LocationNotice?
+    ) {
+        #expect(error.notice == expected)
+    }
+
+    @Test(arguments: [
+        (LocationState.notDetermined, nil as PlannerLocationError?),
+        (.denied, PlannerLocationError.denied),
+        (.restricted, .denied),
+        (.servicesOff, .servicesOff),
+        (.approximate(nil), .preciseRequired),
+        (.precise(nil), nil),
+    ])
+    func choosingWithoutAStartShowsTheBlockingReason(state: LocationState, expected: PlannerLocationError?) {
+        #expect(PlannerLocationError(blocked: state) == expected)
+    }
+
     @Test func locationServiceDoesNotRequestAuthorizationUntilAsked() {
         let manager = SpyLocationManager(status: .notDetermined)
         let service = LocationService(manager: manager)
