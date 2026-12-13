@@ -1361,7 +1361,7 @@ struct PlannerModelTests {
     // MARK: - 统一的定位未开启提示
 
     @Test(arguments: [
-        (PlannerLocationError.denied, deniedLocationNotice),
+        (PlannerLocationError.denied, deniedLocationNotice as LocationNotice?),
         (.servicesOff, servicesOffLocationNotice),
         (.preciseRequired, approximateLocationNotice),
         (.unavailable, nil as LocationNotice?),
