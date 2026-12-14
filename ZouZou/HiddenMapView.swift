@@ -58,10 +58,10 @@ struct HiddenMapStage: View {
                 stageVisual
 
                 Text("自由走吧")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.title2.weight(.bold))
                     .foregroundStyle(Color(.label))
                 Text("到点我会提醒你往回走。")
-                    .font(.system(size: 15))
+                    .font(.subheadline)
                     .foregroundStyle(Color(.secondaryLabel))
 
                 Spacer(minLength: 0)
@@ -293,7 +293,7 @@ struct HiddenMapParticleCanvas: View {
             // rgba(120,120,128,.06)：浅色下是一层很淡的灰，深色下自动变浅。
             Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
                 .opacity(HiddenMapScene.canvasBackgroundOpacity),
-            in: RoundedRectangle(cornerRadius: 32, style: .continuous)
+            in: RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
         )
         .accessibilityHidden(true)
     }
@@ -366,7 +366,7 @@ struct HiddenMapArrowCanvas: View {
             // 和飘移画布同一块淡灰底；旋转只转点，不转背景。
             Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
                 .opacity(HiddenMapScene.canvasBackgroundOpacity),
-            in: RoundedRectangle(cornerRadius: 32, style: .continuous)
+            in: RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
         )
         .accessibilityHidden(true)
     }
@@ -412,23 +412,23 @@ struct HiddenMapBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.uturn.backward")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 36, height: 36)
-                .background(Color.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.accentSoft, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(HiddenMapReminder.bannerTitle)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                 Text(bodyText)
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(HiddenMapReminder.bannerTitle)，\(bodyText)")

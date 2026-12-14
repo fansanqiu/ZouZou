@@ -136,6 +136,7 @@ struct StartTransitionView: View {
                                 driver: driver,
                                 isEnabled: true,
                                 interactive: false,
+                                surface: .systemGlass,
                                 action: {}
                             )
                             .frame(width: source.width, height: source.height)

@@ -198,7 +198,7 @@ struct DestinationPickerView: View {
                 .disabled(!model.canAimAtDestination)
             }
         }
-        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: Radius.card, style: .continuous))
         .padding(.horizontal, 16)
     }
 
@@ -216,6 +216,7 @@ struct DestinationPickerView: View {
             icon
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
+                    .font(.body)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail {
@@ -261,7 +262,7 @@ struct DestinationPickerView: View {
                     searchResultRow(place)
                 }
             }
-            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: Radius.card, style: .continuous))
             .padding(.horizontal, 16)
         }
     }
@@ -276,6 +277,7 @@ struct DestinationPickerView: View {
                 PlaceIcon(category: place.category)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.name)
+                        .font(.body)
                         .foregroundStyle(.primary)
                     if distance != nil || address != nil {
                         searchResultDetail(distance: distance, address: address)
@@ -336,7 +338,7 @@ struct DestinationPickerView: View {
                         recentRow(place)
                     }
                 }
-                .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+                .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: Radius.card, style: .continuous))
             }
             .padding(.horizontal, 16)
         }
@@ -453,7 +455,7 @@ private struct PlaceIcon: View {
     let symbol: String
     let color: Color
 
-    static let pin = PlaceIcon(symbol: "mappin", color: Color(red: 0.14, green: 0.44, blue: 0.31))
+    static let pin = PlaceIcon(symbol: "mappin", color: Color.accentColor)
 
     init(symbol: String, color: Color) {
         self.symbol = symbol

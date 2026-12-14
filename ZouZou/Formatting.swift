@@ -106,6 +106,14 @@ enum Theme {
     }()
 }
 
+/// 全局圆角四档：小图与小标签、卡片、浮卡、sheet 面板。形状之外一律 `.continuous`。
+enum Radius {
+    static let small: CGFloat = 12
+    static let card: CGFloat = 16
+    static let floating: CGFloat = 24
+    static let panel: CGFloat = 28
+}
+
 extension Color {
     static let onAccent = Color(uiColor: Theme.onAccentUIColor)
     /// 主色浅底：浅色 12%，深色 18%。

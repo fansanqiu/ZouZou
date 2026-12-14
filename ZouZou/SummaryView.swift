@@ -114,6 +114,7 @@ struct SummaryView: View {
                             .font(.largeTitle.weight(.bold))
                             .multilineTextAlignment(.center)
                         Text(session.line.subtitle)
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
@@ -124,7 +125,7 @@ struct SummaryView: View {
                         .padding(15)
                         .frame(height: 150)
                         .frame(maxWidth: .infinity)
-                        .background(Color.thumbnailBackground, in: .rect(cornerRadius: 18))
+                        .background(Color.thumbnailBackground, in: .rect(cornerRadius: Radius.card, style: .continuous))
                         .allowsHitTesting(false)
                         .padding(.top, 22)
                         .padding(.bottom, 14)
@@ -245,7 +246,7 @@ struct SummaryView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: Radius.card, style: .continuous))
     }
 
     /// 数值用系统文字样式（常规字号下 34），随字号放大；不手写 pt。

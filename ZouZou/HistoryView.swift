@@ -144,7 +144,7 @@ struct HistoryDetailView: View {
                 }
             }
             .padding(10)
-            .background(.regularMaterial, in: .rect(cornerRadius: 10, style: .continuous))
+            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: Radius.small, style: .continuous))
             .padding(12)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("图例：" + legendRows.map(\.title).joined(separator: "、"))

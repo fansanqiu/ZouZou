@@ -453,11 +453,19 @@ final class LiquidGlassButtonDriver {
     }
 }
 
+/// 转场覆盖层里重绘按钮的表面：自绘液态玻璃，或与系统玻璃主按钮一致的外观。
+/// shortcut: 液态表面只留作覆盖层回退；系统玻璃外观在真机验收通过后，连同不再触发的按压物理一起删除。
+enum LiquidGlassActionSurface {
+    case liquid
+    case systemGlass
+}
+
 /// `#0a6cff` 液态玻璃开始按钮（保留单颗通栏胶囊尺寸，完整复刻参考页材质、弹性高光与逐字模糊切换）。
 struct LiquidGlassActionButton: View {
     let driver: LiquidGlassButtonDriver
     var isEnabled: Bool = true
     var interactive: Bool = true
+    var surface: LiquidGlassActionSurface = .liquid
     var action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -473,7 +481,7 @@ struct LiquidGlassActionButton: View {
 
     var body: some View {
         renderedCapsule(at: driver.renderTimestamp)
-            .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
+            .frame(maxWidth: .infinity, minHeight: 54)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 if size.width > 1, size.height > 1 {
                     buttonSize = size
@@ -539,13 +547,48 @@ struct LiquidGlassActionButton: View {
         let effectiveOpacity: Double = isEnabled ? 1.0 : 0.35
 
         return ZStack {
-            glassCanvas(width: w, height: h, physics: p, stretch: stretch, opacity: effectiveOpacity)
+            switch surface {
+            case .liquid:
+                glassCanvas(width: w, height: h, physics: p, stretch: stretch, opacity: effectiveOpacity)
+            case .systemGlass:
+                systemGlassCapsule(width: w, height: h, glow: p.flashGlow.x, opacity: effectiveOpacity)
+            }
             spelledLabel(at: now)
                 .scaleEffect(x: bend.width, y: bend.height)
                 .opacity(effectiveOpacity)
         }
         .scaleEffect(x: hostScaleX, y: hostScaleY)
         .offset(x: p.pullX.x, y: p.pullY.x)
+    }
+
+    /// 系统玻璃主按钮的静态重绘：覆盖层里没有真实材质可采样，按同色同形画一颗，保留起波时的心光。
+    private func systemGlassCapsule(width w: Double, height h: Double, glow: Double, opacity: Double) -> some View {
+        let glow01 = min(max(glow, 0), 1)
+        return Capsule(style: .continuous)
+            .fill(.blue)
+            .frame(width: w, height: h)
+            .overlay {
+                Capsule(style: .continuous)
+                    .fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center))
+            }
+            .overlay {
+                if glow01 > 0.004 {
+                    Capsule(style: .continuous)
+                        .fill(RadialGradient(
+                            colors: [.white.opacity(0.55 * glow01), .clear],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: max(h, 1)
+                        ))
+                }
+            }
+            .overlay {
+                Capsule(style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 12, y: 2)
+            .opacity(opacity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func glassCanvas(
@@ -660,7 +703,7 @@ struct LiquidGlassActionButton: View {
                     reduceMotion: reduceMotion
                 )
                 Text(String(character))
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(Color(white: sample.brightness))
                     .padding(14)
                     .blur(radius: sample.blurRadius)

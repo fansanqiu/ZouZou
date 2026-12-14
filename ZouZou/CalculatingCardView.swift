@@ -6,7 +6,6 @@ struct CalculatingCardView: View {
     /// 取消（或失败后返回）：回到运动设置，地点、运动方式和时长都保留。
     let cancel: () -> Void
     let retry: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 14) {
@@ -18,8 +17,8 @@ struct CalculatingCardView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .background(Color.panelBackground, in: .rect(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5))
+        .background(Color.panelBackground, in: .rect(cornerRadius: Radius.floating, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous).strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 2)
         .accessibilityElement(children: .contain)
     }
@@ -41,7 +40,7 @@ struct CalculatingCardView: View {
             .accessibilityElement(children: .combine)
             Button(action: cancel) {
                 Text("取消")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(Color(.tertiarySystemFill), in: .capsule)
@@ -54,7 +53,7 @@ struct CalculatingCardView: View {
     private var failedContent: some View {
         Group {
             Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 28))
+                .font(.title)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
@@ -71,7 +70,7 @@ struct CalculatingCardView: View {
             .accessibilityElement(children: .combine)
             Button(action: retry) {
                 Text("重试")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(Color.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background(Color.accentColor, in: .capsule)

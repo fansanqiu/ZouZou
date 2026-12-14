@@ -17,7 +17,7 @@ struct NavigationCard: View {
     private var scaledSymbolSize: CGFloat { min(symbolSize, 40 * 1.3) }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.floating, style: .continuous) }
 
     var body: some View {
         primaryRow
@@ -245,7 +245,7 @@ struct NavigationPanelContent: View {
                         )
                         .frame(height: 18)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .frame(height: 12)
                             .frame(maxWidth: .infinity)
@@ -389,7 +389,7 @@ struct NavigationPanelContent: View {
                             }
                             Text("换一条")
                         }
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.glass)

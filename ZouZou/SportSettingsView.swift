@@ -51,7 +51,7 @@ struct SportSettingsView: View {
                     close()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .background(Color(.tertiarySystemFill), in: .circle)
@@ -85,12 +85,16 @@ struct SportSettingsView: View {
     }
 
     private var confirmButton: some View {
-        LiquidGlassActionButton(
-            driver: buttonDriver,
-            isEnabled: model.canConfirmSettings,
-            interactive: true,
-            action: confirmDurationSettings
-        )
+        Button(action: confirmDurationSettings) {
+            Text(buttonDriver.state.title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 54)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(.blue)
+        .disabled(!model.canConfirmSettings)
         .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
@@ -286,7 +290,7 @@ private struct DurationArcRuler: View {
                     let label = minute.isMultiple(of: 60) ? "\(minute / 60) 小时" : "\(minute)"
                     let text = context.resolve(
                         Text(label)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(Color(uiColor: .secondaryLabel))
                     )
                     let anchor = Self.point(center: center, radius: radius - 34, angle: angle)
