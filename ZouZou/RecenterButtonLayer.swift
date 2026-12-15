@@ -39,8 +39,8 @@ struct RecenterButton: View {
         .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("回到当前位置")
-        .accessibilityHint("将地图移回你所在的位置")
+        .accessibilityLabel("回到原位")
+        .accessibilityHint("把地图移回你所在的位置")
     }
 }
 
@@ -58,6 +58,8 @@ struct RecenterButtonLayer: UIViewRepresentable {
     let state: RecenterButtonState
     let reduceTransparency: Bool
     let action: () -> Void
+    /// 布局算好的按钮上边缘（地图坐标）。首帧就靠它把按钮放到正确位置。
+    let topInset: CGFloat
     /// 面板 reporter 每 tick 放按钮位置时读的容器与 hosting view；这里补引用。
     let placement: RecenterButtonPlacement
 
@@ -66,6 +68,7 @@ struct RecenterButtonLayer: UIViewRepresentable {
     func makeUIView(context: Context) -> LayerView {
         let layer = LayerView()
         layer.placement = placement
+        layer.topInset = topInset
         context.coordinator.ensureHost(
             for: RecenterButton(state: state, reduceTransparency: reduceTransparency, action: action),
             in: layer
@@ -75,13 +78,14 @@ struct RecenterButtonLayer: UIViewRepresentable {
 
     func updateUIView(_ layer: LayerView, context: Context) {
         layer.placement = placement
+        if layer.topInset != topInset {
+            layer.topInset = topInset
+            layer.setNeedsLayout()
+        }
         context.coordinator.ensureHost(
             for: RecenterButton(state: state, reduceTransparency: reduceTransparency, action: action),
             in: layer
         )
-        if let hostView = context.coordinator.host?.view {
-            placement.host = hostView
-        }
         placement.container = layer
     }
 
@@ -93,17 +97,22 @@ struct RecenterButtonLayer: UIViewRepresentable {
     final class Coordinator {
         var host: UIHostingController<RecenterButton>?
 
+        /// 建好 hosting view，顺便把两条引用交给面板 reporter。
+        /// 引用必须在这里接上：`makeUIView` 之后马上就会跑一次布局，
+        /// 晚一步接上，首次布局读不到 host，按钮又会停在左上角。
         func ensureHost(for button: RecenterButton, in layer: LayerView) {
             if let host {
                 host.rootView = button
-                return
+            } else {
+                let host = UIHostingController(rootView: button)
+                host.view.backgroundColor = .clear
+                host.view.frame = .zero
+                host.view.isUserInteractionEnabled = true
+                layer.addSubview(host.view)
+                self.host = host
             }
-            let host = UIHostingController(rootView: button)
-            host.view.backgroundColor = .clear
-            host.view.frame = .zero
-            host.view.isUserInteractionEnabled = true
-            layer.addSubview(host.view)
-            self.host = host
+            layer.placement?.host = self.host?.view
+            layer.placement?.container = layer
         }
     }
 
@@ -111,6 +120,21 @@ struct RecenterButtonLayer: UIViewRepresentable {
     /// 不这么做，整片 map 的触摸都会被这块透明 view 吃掉。
     final class LayerView: UIView {
         weak var placement: RecenterButtonPlacement?
+        /// 布局算好的上边缘，由 `updateUIView` 跟着面板更新。
+        var topInset: CGFloat = 0
+
+        /// 按钮落位。host 建好时 frame 是 `.zero`，不在这里放就会画在左上角：
+        /// 面板侧 reporter 按值去重，面板停稳后才出现的按钮等不到它发值。
+        /// 只管第一次，之后每帧由 reporter 直写，两边不会互相覆盖。
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let host = placement?.host, bounds.width > 0, host.frame.origin == .zero else { return }
+            let size = RecenterOverlayLayout.buttonSize
+            host.frame = CGRect(
+                origin: RecenterOverlayLayout.origin(containerWidth: bounds.width, topInset: topInset),
+                size: CGSize(width: size, height: size)
+            )
+        }
 
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             guard let placement, let host = placement.host, host.superview === self,

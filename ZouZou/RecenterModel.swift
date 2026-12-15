@@ -26,6 +26,12 @@ enum RecenterOverlayLayout {
         return max(panelTop - gap - buttonSize, floor)
     }
 
+    /// 按钮在承载层里的原点：贴右缘 `trailing`，上边缘落在 `topInset`。
+    /// 布局放置与面板 reporter 直写共用这一个算法，两条路不会各算一套而对不上。
+    static func origin(containerWidth: CGFloat, topInset: CGFloat) -> CGPoint {
+        CGPoint(x: containerWidth - trailing - buttonSize, y: topInset)
+    }
+
     /// 指南针让位：按钮顶到指南针这一格时，指南针不画，按钮照旧跟着面板走。
     static func compassYields(recenterTop: CGFloat, safeTop: CGFloat) -> Bool {
         recenterTop < safeTop + compassBottom + PlannerMapViewport.controlGap
