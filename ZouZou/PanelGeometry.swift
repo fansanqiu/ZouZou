@@ -61,6 +61,9 @@ final class PanelGeometry {
         guard let viewport else { return false }
         if isWideLayout { return true }
         guard sheetHeight > 0 else { return false }
+        // 面板顶量到之后按钮才有可算的落点。两者在同一次布局里写回，所以按钮不会因此晚出现，
+        // 只是把「位置未知」这个状态从存在变成不存在。
+        guard panelTopGlobal > 0 else { return false }
         // 小屏运动设置退到 .large 时地图上放不下，按钮改在面板里，这里跟着放行。
         return insidePanel || viewport.hasRoomForLocationButton(
             sheetHeight: sheetOcclusion(isSheetPresented: isSheetPresented)
@@ -170,10 +173,12 @@ final class PanelGeometry {
         )
         let size = RecenterOverlayLayout.buttonSize
         // hosting view 的 container 铺满地图，frame 就是地图坐标；按钮贴地图右上角外侧。
+        // 宽度为 0 是「这层还没排过版」，等下次再放，不要折到左边去。
         let width = container.bounds.width
-        let x = width > 0 ? width - RecenterOverlayLayout.trailing - size : 0
-        guard host.frame.origin != CGPoint(x: x, y: inset) else { return }
-        host.frame = CGRect(x: x, y: inset, width: size, height: size)
+        guard width > 0 else { return }
+        let origin = RecenterOverlayLayout.origin(containerWidth: width, topInset: inset)
+        guard host.frame.origin != origin else { return }
+        host.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))
     }
 
     private func writeWithoutAnimation(_ perform: () -> Void) {

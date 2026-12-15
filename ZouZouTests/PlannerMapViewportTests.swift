@@ -387,6 +387,13 @@ struct RecenterOverlayLayoutTests {
         }
     }
 
+    @Test func originSitsAgainstTheRightEdge() {
+        // 布局放置与 reporter 直写共用这一个原点算法：右边距、上边缘都按同一套数算。
+        let origin = RecenterOverlayLayout.origin(containerWidth: 390, topInset: 636)
+        #expect(origin == CGPoint(x: 390 - 20 - 44, y: 636))
+        #expect(origin.x + RecenterOverlayLayout.buttonSize + RecenterOverlayLayout.trailing == 390)
+    }
+
     @Test func compassYieldsInsteadOfPinningTheButton() {
         // 按钮顶到指南针那一格（安全区顶 + 56 + 8）以内，指南针让开；够远就留着。
         #expect(!RecenterOverlayLayout.compassYields(recenterTop: 136, safeTop: safeTop))

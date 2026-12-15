@@ -434,16 +434,8 @@ struct ContentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.sheetHeight = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.panelTopGlobal = $0.minY }
             // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
+            // 首帧位置不靠这里：面板停稳后按值去重不再发值，按钮由 `RecenterButtonLayer` 在布局里放好。
             .background(SheetTopReporter { top in
-                // 首启引导切主界面的时序里，reporter 可能一直没找到 sheet（找不到就报 nil）：
-                // 按钮还没被放置过（frame 仍是初始 .zero）时，用布局读到的 panelTopGlobal
-                // 兜底放一次，别钉死在左上角。已放置过就维持原行为：读不到时留在上一次位置。
-                if let host = geometry.recenterPlacement.host, host.frame.origin == .zero {
-                    guard let fallback = top ?? (geometry.panelTopGlobal > 0 ? geometry.panelTopGlobal : nil),
-                          fallback > 0 else { return }
-                    placeRecenterButton(panelTopWindow: fallback)
-                    return
-                }
                 guard let top, top > 0 else { return }
                 placeRecenterButton(panelTopWindow: top)
             })
@@ -663,14 +655,15 @@ struct ContentView: View {
                 ?? frame.height
             settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
-        // 浮在地图上的「回到原位」：贴面板右上角外侧。按钮位置由面板 reporter 每 tick
-        // 直接写它的 hosting view frame，不经过这里是 SwiftUI 布局（见 placeRecenterButton）。
+        // 浮在地图上的「回到原位」：贴面板右上角外侧。首帧位置由布局放好，
+        // 之后每 tick 由面板 reporter 直接写它的 hosting view frame（见 placeRecenterButton）。
         .overlay {
             if showsRecenterButton, !showsRecenterInsidePanel {
                 RecenterButtonLayer(
                     state: locationTap.buttonState,
                     reduceTransparency: reduceTransparency,
                     action: tapRecenter,
+                    topInset: recenterOverlayTop,
                     placement: geometry.recenterPlacement
                 )
             }
