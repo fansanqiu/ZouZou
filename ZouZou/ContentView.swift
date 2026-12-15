@@ -50,39 +50,19 @@ struct ContentView: View {
     }
 
     @State private var sheetDetent: PresentationDetent = Self.peekDetent
-    @State private var sheetHeight: CGFloat = 0
-    @State private var mapHeight: CGFloat = 0
-    /// 根视图高度：窗口高度取不到时的兜底。
-    @State private var windowHeight: CGFloat = 0
-    /// 地图顶边在屏幕坐标里的位置；和面板顶边同一个坐标系，用来算浮层按钮的位置。
-    @State private var mapTopGlobal: CGFloat = 0
-    /// 面板卡片露在屏幕上的顶边（屏幕坐标）。由面板自己量，比推 `sheetHeight` 准。
-    @State private var panelTopGlobal: CGFloat = 0
-    /// 面板 reporter 每 tick 直接写按钮 hosting view 的 frame；这里只存弱引用，不做 @State 中转。
-    @State private var recenterPlacement = RecenterButtonPlacement()
-    /// 屏幕顶部安全区高度（状态栏）：顶部渐隐遮罩 = 它 + 16。
-    @State private var topSafeInset: CGFloat = 0
-    /// 屏幕底部安全区高度（Home 指示条）：导航面板距它 4。
-    @State private var bottomSafeInset: CGFloat = 0
-    @State private var navigationCardBottom: CGFloat = 0
-    /// 面板内容量出来的自然高（设计 §3.1：两档取基准与内容高的较大者）。
-    @State private var panelReadingsHeight: CGFloat = 0
-    @State private var panelActionsHeight: CGFloat = 0
+    /// 面板、地图和屏幕的几何：量到的数写进这里，高度与边距也从这里读。
+    @State private var geometry = PanelGeometry()
     /// 导航面板当前档位：收起 / 展开。
     @State private var navigationPanelDetent: PresentationDetent
         = .height(NavigationPanelLayout.collapsedHeight)
     /// 隐藏地图还没问过通知权限：弹一次系统说明，由面板那一层出。
     @State private var hiddenMapPermissionAsk = false
-    /// 导航面板顶边（屏幕坐标），由面板自己量；读不到时用窗口里每帧读的这一个。
-    @State private var navigationPanelTopGlobal: CGFloat = 0
-    @State private var navigationPanelTopWindow: CGFloat?
     /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
     @State private var navigationGestureEnds = 0
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
-    @State private var plannerViewport: PlannerMapViewport?
     /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
     /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
     @State private var choiceAwaitingAuthorization: AwaitingChoice?
@@ -101,7 +81,6 @@ struct ContentView: View {
     @State private var startButtonDriver = LiquidGlassButtonDriver()
     /// 过场已在覆盖层底下挂载实时导航：到这一步才撤运动设置面板、清规划候选路线。
     @State private var startTransitionCovered = false
-    @State private var navigationPanelSettled = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -150,18 +129,14 @@ struct ContentView: View {
         !isWideLayout && !navigation.isActive && summary == nil
             && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
     }
-    private var plannerSheetOcclusion: CGFloat {
-        // The panel's layout height does not include the bottom hardware safe area.
-        isPlannerSheetPresented ? sheetHeight + (plannerViewport?.safeArea.bottom ?? 0) : 0
-    }
-
+    /// 面板顶边之外还能不能放下「回到当前位置」：算不算得下由几何那边判，这里只给页面条件。
     private var plannerLocationAvailable: Bool {
-        guard !navigation.isActive, summary == nil,
-              let plannerViewport else { return false }
-        if isWideLayout { return true }
-        guard sheetHeight > 0 else { return false }
-        // 小屏运动设置退到 .large 时地图上放不下，按钮改在面板里，这里跟着放行。
-        return showsRecenterInsidePanel || plannerViewport.hasRoomForLocationButton(sheetHeight: plannerSheetOcclusion)
+        guard !navigation.isActive, summary == nil else { return false }
+        return geometry.locationButtonAvailable(
+            isSheetPresented: isPlannerSheetPresented,
+            isWideLayout: isWideLayout,
+            insidePanel: showsRecenterInsidePanel
+        )
     }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
@@ -249,9 +224,9 @@ struct ContentView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width >= 720
         } action: { isWideLayout = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeInset = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.windowHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { geometry.topSafeInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { geometry.bottomSafeInset = $0 }
         // 首次启动直接显示首页；定位授权只在实际需要当前位置时请求。
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
@@ -456,15 +431,15 @@ struct ContentView: View {
 
     private var plannerSheet: some View {
         panel
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelTopGlobal = $0.minY }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.sheetHeight = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.panelTopGlobal = $0.minY }
             // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
             .background(SheetTopReporter { top in
                 // 首启引导切主界面的时序里，reporter 可能一直没找到 sheet（找不到就报 nil）：
                 // 按钮还没被放置过（frame 仍是初始 .zero）时，用布局读到的 panelTopGlobal
                 // 兜底放一次，别钉死在左上角。已放置过就维持原行为：读不到时留在上一次位置。
-                if let host = recenterPlacement.host, host.frame.origin == .zero {
-                    guard let fallback = top ?? (panelTopGlobal > 0 ? panelTopGlobal : nil),
+                if let host = geometry.recenterPlacement.host, host.frame.origin == .zero {
+                    guard let fallback = top ?? (geometry.panelTopGlobal > 0 ? geometry.panelTopGlobal : nil),
                           fallback > 0 else { return }
                     placeRecenterButton(panelTopWindow: fallback)
                     return
@@ -523,55 +498,17 @@ struct ContentView: View {
 
     /// 收起档：基准值与内容高取较大者，按屏高与转向卡封顶。
     private var panelCollapsedHeight: CGFloat {
-        NavigationPanelLayout.detentHeight(
-            isExpanded: false,
-            readingsHeight: panelReadingsHeight,
-            actionsHeight: panelActionsHeight,
-            screenHeight: panelScreenHeight,
-            bottomSafeArea: bottomSafeInset,
-            cardBottom: navigationCardLimit
-        )
+        geometry.detentHeight(isExpanded: false, cardBottom: navigationCardLimit)
     }
 
     private var panelExpandedHeight: CGFloat {
-        NavigationPanelLayout.detentHeight(
-            isExpanded: true,
-            readingsHeight: panelReadingsHeight,
-            actionsHeight: panelActionsHeight,
-            screenHeight: panelScreenHeight,
-            bottomSafeArea: bottomSafeInset,
-            cardBottom: navigationCardLimit
-        )
-    }
-
-    /// 屏高（点）。设计写的是「面板封顶到屏幕四成半」，所以按屏幕算，
-    /// 不按地图或根视图的高度——那两个都比屏矮一截（少了状态栏和指示条）。
-    private var panelScreenHeight: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first?.screen.bounds.height ?? windowHeight
+        geometry.detentHeight(isExpanded: true, cardBottom: navigationCardLimit)
     }
 
     /// 转向卡下沿：面板长上去别盖住正在走的那一步；隐藏地图和卡片不在时按 nil。
     private var navigationCardLimit: CGFloat? {
-        guard navigation.isActive, navigationMapMode != .hidesMap, navigationCardBottom > 0 else { return nil }
-        return navigationCardBottom
-    }
-
-    /// 量出来的高写回档位：变化超过 1 点才写，且不带隐式动画——
-    /// 否则「写回档位 → 布局变 → 又量出新高」会自己抖。
-    private func storePanelReadingsHeight(_ height: CGFloat) {
-        guard abs(height - panelReadingsHeight) > 1 else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { panelReadingsHeight = height }
-    }
-
-    private func storePanelActionsHeight(_ height: CGFloat) {
-        guard abs(height - panelActionsHeight) > 1 else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { panelActionsHeight = height }
+        guard navigation.isActive, navigationMapMode != .hidesMap, geometry.navigationCardBottom > 0 else { return nil }
+        return geometry.navigationCardBottom
     }
 
     private var isNavigationPanelExpanded: Bool {
@@ -592,16 +529,7 @@ struct ContentView: View {
 
     /// 读数区能滚的高度：封顶之后剩下的那一截；没封顶就是 nil（不滚）。
     private var panelReadingsLimit: CGFloat? {
-        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
-        let natural = NavigationPanelLayout.naturalHeight(
-            isExpanded: isNavigationPanelExpanded,
-            readingsHeight: panelReadingsHeight,
-            actionsHeight: panelActionsHeight
-        )
-        guard panelReadingsHeight > 0, natural > detent + 0.5 else { return nil }
-        return NavigationPanelLayout.readingsScrollHeight(
-            detent: detent, isExpanded: isNavigationPanelExpanded, actionsHeight: panelActionsHeight
-        )
+        geometry.readingsLimit(isExpanded: isNavigationPanelExpanded, cardBottom: navigationCardLimit)
     }
 
     /// 导航底部面板：和首页同一个 sheet，收起与展开两档，把手交给系统。
@@ -610,16 +538,16 @@ struct ContentView: View {
             navigation: navigation,
             finish: finishNavigation,
             isExpanded: isNavigationPanelExpanded,
-            onReadingsHeight: { storePanelReadingsHeight($0) },
-            onActionsHeight: { storePanelActionsHeight($0) },
+            onReadingsHeight: { geometry.store(readingsHeight: $0) },
+            onActionsHeight: { geometry.store(actionsHeight: $0) },
             readingsHeightLimit: panelReadingsLimit,
             sweepCoordinator: sweepCoordinator
         )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { navigationPanelTopGlobal = $0.minY }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.navigationPanelTopGlobal = $0.minY }
         // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
         .background(SheetTopReporter(
-            onChange: { navigationPanelTopWindow = $0 },
-            onSettledChange: { navigationPanelSettled = $0 }
+            onChange: { geometry.navigationPanelTopWindow = $0 },
+            onSettledChange: { geometry.navigationPanelSettled = $0 }
         ))
         .presentationDetents(navigationPanelDetents, selection: $navigationPanelDetent)
         // 量出来的高度变了，当前档位跟着新值走，别停在一个已经不在档位集合里的旧值。
@@ -676,7 +604,7 @@ struct ContentView: View {
                     navigation: navigation,
                     reminder: reminder,
                     durationSeconds: hiddenMapDurationSeconds,
-                    topInset: topSafeInset,
+                    topInset: geometry.topSafeInset,
                     onNeedsPermission: { hiddenMapPermissionAsk = true }
                 )
                 .transition(.opacity)
@@ -688,7 +616,7 @@ struct ContentView: View {
                     NavigationCard(navigation: navigation)
                         .onGeometryChange(for: CGFloat.self) {
                             $0.frame(in: .named(Self.mapSpace)).maxY
-                        } action: { navigationCardBottom = $0 }
+                        } action: { geometry.navigationCardBottom = $0 }
                         .transition(slide(from: .top))
                 }
             }
@@ -709,7 +637,7 @@ struct ContentView: View {
                     colors: [Color.statusBarScrim, Color.statusBarScrim.opacity(0)],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: topSafeInset + 16)
+                .frame(height: geometry.topSafeInset + 16)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
@@ -720,19 +648,19 @@ struct ContentView: View {
             // 算路卡片：过场 2.5 秒兜底之后（或没有过场时）浮在地图上方，算好直接进导航，8 秒算不出就原地变成失败。
             if isCalculating && !isWideLayout && startTransition == nil {
                 calculatingCard
-                    .padding(.top, topSafeInset)
+                    .padding(.top, geometry.topSafeInset)
                     .transition(slide(from: .top))
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-            mapTopGlobal = $0.minY
-            mapHeight = $0.height
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            geometry.mapTopGlobal = frame.minY
+            geometry.mapHeight = frame.height
             // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
             // 用窗口高度判断，别用地图高度——搜索时键盘会把地图高度压到 700 以下，
             // 误判成小屏、设置页被迫全屏（搜索选点回归的根因）。窗口高度不受键盘影响。
             let windowHeight =
                 (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.height
-                ?? $0.height
+                ?? frame.height
             settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
         // 浮在地图上的「回到原位」：贴面板右上角外侧。按钮位置由面板 reporter 每 tick
@@ -743,7 +671,7 @@ struct ContentView: View {
                     state: locationTap.buttonState,
                     reduceTransparency: reduceTransparency,
                     action: tapRecenter,
-                    placement: recenterPlacement
+                    placement: geometry.recenterPlacement
                 )
             }
         }
@@ -769,16 +697,16 @@ struct ContentView: View {
                                                 current: navigation.currentLocation)
             },
             plannerPage: model.page, isWideLayout: isWideLayout,
-            plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
+            plannerSheetHeight: isPlannerSheetPresented ? geometry.sheetHeight : 0,
             plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
             plannerLocationRequest: locationTap.request,
             scaleResetRequest: locationTap.scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             plannerRecenterTop: showsRecenterButton && !showsRecenterInsidePanel ? recenterOverlayTop : nil,
-            navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
+            navigationObscuredTop: navigation.isActive ? geometry.navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
-            onPlannerViewport: { plannerViewport = $0 },
+            onPlannerViewport: { geometry.viewport = $0 },
             onUserCameraGesture: {
                 didClaimInitialCamera = true
                 locationTap.userMovedMap()
@@ -817,44 +745,20 @@ struct ContentView: View {
                        action: tapRecenter)
     }
 
-    /// 底部面板卡片露在屏幕上那条边在「map」坐标系里的位置：浮层按钮贴它上方 `gap`。
-    /// 只给「地图让指南针」（`plannerRecenterTop`）算重叠用，量到的布局值就够，
-    /// 不需要每帧 presentation 值——按钮本身的定位在 `placeRecenterButton` 里每 tick 直写。
-    private var plannerPanelTop: CGFloat? {
-        guard !isWideLayout, isPlannerSheetPresented, sheetHeight > 0 else { return nil }
-        let top = panelTopGlobal
-        guard top > 0 else { return nil }
-        return top - mapTopGlobal
-    }
-
     /// 浮层上边缘距地图顶的距离。按钮常在，压到指南针时钉在指南针下方，不再有隐藏一档。
-    /// 这个数从地图顶起算，用来给「地图让指南针」刷 Compass 的位置；按钮本身由
-    /// `placeRecenterButton` 每 tick 直写 frame，不经这里的布局。
+    /// 这个数从地图顶起算，用来给「地图让指南针」刷 Compass 的位置；按钮本身由几何那边
+    /// 每 tick 直写 frame，不经这里的布局。
     private var recenterOverlayTop: CGFloat {
-        RecenterOverlayLayout.topInset(panelTop: plannerPanelTop, safeTop: plannerViewport?.safeArea.top ?? 0,
-                                       wideLayout: isWideLayout)
+        geometry.recenterOverlayTop(isSheetPresented: isPlannerSheetPresented, isWideLayout: isWideLayout)
     }
 
-    /// 面板 reporter 同一 tick 里读面板 presentation top（窗口坐标）后调用：把按钮的 hosting
-    /// view 的 frame 写到地图坐标系的同一位置，读和写同频、不经 @State。
-    /// 这就修了 120Hz 真机上按钮一读一写慢半拍追面板的抖（模拟器 19fps 看不出来）。
+    /// 面板 reporter 每 tick 报上来的顶边交给几何那边，由它把按钮 frame 写到地图坐标系的同一位置。
     private func placeRecenterButton(panelTopWindow: CGFloat) {
-        guard !isWideLayout, isPlannerSheetPresented,
-              let container = recenterPlacement.container, let host = recenterPlacement.host,
-              mapTopGlobal > 0 else { return }
-        let panelTop = panelTopWindow - mapTopGlobal
-        let inset = RecenterOverlayLayout.topInset(
-            panelTop: panelTop,
-            safeTop: plannerViewport?.safeArea.top ?? 0,
-            wideLayout: isWideLayout
+        geometry.placeRecenterButton(
+            panelTopWindow: panelTopWindow,
+            isSheetPresented: isPlannerSheetPresented,
+            isWideLayout: isWideLayout
         )
-        let size = RecenterOverlayLayout.buttonSize
-        let trailing = RecenterOverlayLayout.trailing
-        // hosting view 的 container 铺满地图，frame 就是地图坐标；按钮贴地图右上角外侧。
-        let width = container.bounds.width
-        let x = width > 0 ? width - trailing - size : 0
-        guard host.frame.origin != CGPoint(x: x, y: inset) else { return }
-        host.frame = CGRect(x: x, y: inset, width: size, height: size)
     }
 
     /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
@@ -880,17 +784,12 @@ struct ContentView: View {
 
     /// 面板卡片顶边在「map」坐标系里的位置。拖动中读窗口里的 presentation 位置，`onGeometryChange` 当兜底。
     private var navigationPanelTop: CGFloat? {
-        guard navigation.isActive, mapHeight > 0 else { return nil }
-        let top = navigationPanelTopWindow ?? navigationPanelTopGlobal
-        guard top > 0 else { return nil }
-        return top - mapTopGlobal
+        geometry.navigationPanelTop(navigationActive: navigation.isActive)
     }
 
     /// 竖列底边距地图底的距离：最下一颗离面板上沿永远 20，面板一动就跟着走。
     private var navigationButtonColumnBottom: CGFloat {
-        NavigationButtonColumnLayout.bottomInset(
-            panelTop: navigationPanelTop, mapHeight: mapHeight, bottomSafeArea: bottomSafeInset
-        )
+        geometry.buttonColumnBottom(navigationActive: navigation.isActive)
     }
 
     /// 总览取景要让出的底部高度：面板在地图里挡住多高。
@@ -899,14 +798,9 @@ struct ContentView: View {
     /// 它一路滑上来，每帧读数都不一样，跟着改边距等于每帧让跟随模式重新居中一次——
     /// 屏幕上是地图在抖（12-09 三球报的就是这个）。按钮列仍然读每帧值，它要跟手。
     private var navigationObscuredBottom: CGFloat {
-        guard navigation.isActive else { return 0 }
-        let detent = isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight
-        return NavigationPanelLayout.obscuredBottom(
-            detentHeight: detent,
-            bottomSafeArea: bottomSafeInset,
-            screenHeight: panelScreenHeight,
-            mapTop: mapTopGlobal,
-            mapHeight: mapHeight
+        geometry.obscuredBottom(
+            detentHeight: isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight,
+            navigationActive: navigation.isActive
         )
     }
 
@@ -1147,8 +1041,8 @@ struct ContentView: View {
         UIView.performWithoutAnimation {
             withoutStartAnimation {
                 startTransitionCovered = true
-                navigationPanelTopWindow = nil
-                navigationPanelSettled = isWideLayout
+                geometry.navigationPanelTopWindow = nil
+                geometry.navigationPanelSettled = isWideLayout
             }
             if !isWideLayout {
                 sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
@@ -1165,7 +1059,7 @@ struct ContentView: View {
 
         let deadline = Date.now.addingTimeInterval(StartTransition.navigationMountCapSeconds)
         while !Task.isCancelled, Date.now < deadline {
-            if isWideLayout || (navigationPanelSettled && panelReadingsHeight > 0) {
+            if isWideLayout || (geometry.navigationPanelSettled && geometry.readingsHeight > 0) {
                 break
             }
             try? await Task.sleep(for: .milliseconds(16))
