@@ -12,11 +12,32 @@ enum PlannerPage: Equatable {
 
 /// 大头针下面那一行地址的三种状态。
 enum PinAddress: Equatable {
-    /// 地图停下后正在反向地理编码（地图移动期间保留上一次的文字）。
+    /// 地图停下后正在反向地理编码。
     case resolving
     case resolved(String)
-    /// 查不到名称：显示坐标。
+    /// 查不到名称：显示占位名。
     case failed(Coordinate)
+}
+
+/// 大头针卡片那一行显示什么：移动中和解析中都是「定位中…」，其余显示地名。
+enum PinCardCopy {
+    struct Content: Equatable {
+        var title: String
+        var isTappable: Bool
+    }
+
+    static let locating = "定位中…"
+
+    static func content(isPinMoving: Bool, address: PinAddress) -> Content {
+        switch address {
+        case .resolved(let name) where !isPinMoving:
+            return Content(title: name, isTappable: true)
+        case .failed where !isPinMoving:
+            return Content(title: Place.unnamedPinName, isTappable: true)
+        default:
+            return Content(title: locating, isTappable: false)
+        }
+    }
 }
 
 /// 首页定位入口与「定位未开启」弹窗的唯一文案来源：入口标签、弹窗标题、描述、取消按钮和设置去向都从这里来。
@@ -110,7 +131,9 @@ enum PlannerLocationError: Equatable {
 @Observable
 final class PlannerModel {
     /// 视图只读取页面阶段，通过"选择终点""开始""取消""重试""返回"切换。导航开始或停止都不改变它。
-    private(set) var page: PlannerPage = .home
+    private(set) var page: PlannerPage = .home {
+        didSet { if page != .home { didPinNameFailureAlerted = false } }
+    }
     private(set) var activity: Activity = .cycling
     /// 记住的期望总耗时：只有在运动设置里拨动转盘才改变并写回偏好存储。
     private(set) var rememberedDuration = TargetDuration.initial
@@ -167,9 +190,14 @@ final class PlannerModel {
     func clearManualOrigin() { manualOrigin = nil }
 
     /// 地址等待上限：超过后按查不到名称处理，不让地址行一直转圈。
-    private static let pinNameTimeout = Duration.seconds(5)
+    private let pinNameTimeout: Duration
 
-    /// 地图停下后反向地理编码：成功显示名称，查不到名称或出错显示坐标；中途又动了就丢弃。
+    private struct PinNameTimeout: Error {}
+
+    /// 一次进入选点页只就反向地理编码失败提示一次，离开选点页后重置。
+    private var didPinNameFailureAlerted = false
+
+    /// 地图停下后反向地理编码：成功显示名称，查不到名称显示占位名，出错或超时提示一次；中途又动了就丢弃。
     func updatePinName() async {
         guard page == .home, !isPinMoving, focusedPlace == nil, let center = lastMapCenter else { return }
         let generation = pinMoveGeneration
@@ -180,12 +208,12 @@ final class PlannerModel {
         do {
             try await Task.sleep(for: pinNameDelay)
             let service = placeSearch
-            let timeout = Self.pinNameTimeout
+            let timeout = pinNameTimeout
             let name = try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask { try await service.namePin(at: center) }
                 group.addTask {
                     try await Task.sleep(for: timeout)
-                    return Place.unnamedPinName
+                    throw PinNameTimeout()
                 }
                 defer { group.cancelAll() }
                 return try await group.next() ?? Place.unnamedPinName
@@ -201,7 +229,15 @@ final class PlannerModel {
         } catch {
             guard isCurrent() else { return }
             pinAddress = .failed(center)
+            reportPinNameFailureOnce()
         }
+    }
+
+    /// 没拿到名字和拿不到答案分开处理：只有后者打断用户，且一次进入选点页只说一次。
+    private func reportPinNameFailureOnce() {
+        guard !didPinNameFailureAlerted else { return }
+        didPinNameFailureAlerted = true
+        errorMessage = "暂时无法获取这个位置的名称，可以直接从这里出发。"
     }
 
     /// 首页「最近」：最新在前，最多 `RecentPlaces.homeLimit` 条，不含绕圈记录和没有具体名称的旧记录。
@@ -346,10 +382,12 @@ final class PlannerModel {
         preferences: UserDefaults = .standard,
         locationState: LocationState = .notDetermined,
         planTimeout: Duration? = .seconds(8),
-        pinNameDelay: Duration = .milliseconds(700)
+        pinNameDelay: Duration = .milliseconds(700),
+        pinNameTimeout: Duration = .seconds(5)
     ) {
         self.planTimeout = planTimeout
         self.pinNameDelay = pinNameDelay
+        self.pinNameTimeout = pinNameTimeout
         self.planner = planner
         self.placeSearch = placeSearch
         let store = PreferenceStore(defaults: preferences)
