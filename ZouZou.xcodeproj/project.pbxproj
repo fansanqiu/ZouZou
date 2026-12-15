@@ -78,6 +78,12 @@
 		100000000000000000000091 /* UserCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000091 /* UserCenter.swift */; };
 		100000000000000000000092 /* UserCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000092 /* UserCenterView.swift */; };
 		100000000000000000000120 /* OnboardingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000120 /* OnboardingTests.swift */; };
+		100000000000000000000140 /* PlannerInputKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000140 /* PlannerInputKeys.swift */; };
+		100000000000000000000141 /* ErrorAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000141 /* ErrorAlert.swift */; };
+		100000000000000000000142 /* RouteRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000142 /* RouteRefresh.swift */; };
+		100000000000000000000143 /* WebPageModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000143 /* WebPageModel.swift */; };
+		100000000000000000000144 /* DurationArcRuler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000144 /* DurationArcRuler.swift */; };
+		100000000000000000000145 /* RouteThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000145 /* RouteThumbnail.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -165,6 +171,12 @@
 		200000000000000000000114 /* StartTransitionSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionSurface.swift; sourceTree = "<group>"; };
 		200000000000000000000115 /* LiquidGlassSweep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassSweep.swift; sourceTree = "<group>"; };
 		200000000000000000000120 /* OnboardingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingTests.swift; sourceTree = "<group>"; };
+		200000000000000000000140 /* PlannerInputKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerInputKeys.swift; sourceTree = "<group>"; };
+		200000000000000000000141 /* ErrorAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorAlert.swift; sourceTree = "<group>"; };
+		200000000000000000000142 /* RouteRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRefresh.swift; sourceTree = "<group>"; };
+		200000000000000000000143 /* WebPageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPageModel.swift; sourceTree = "<group>"; };
+		200000000000000000000144 /* DurationArcRuler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationArcRuler.swift; sourceTree = "<group>"; };
+		200000000000000000000145 /* RouteThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteThumbnail.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -252,6 +264,12 @@
 				20000000000000000000013D /* MapKitRouteService.swift */,
 				20000000000000000000013E /* NavigationMapCamera.swift */,
 				20000000000000000000013F /* NavigationTurnCopy.swift */,
+				200000000000000000000140 /* PlannerInputKeys.swift */,
+				200000000000000000000141 /* ErrorAlert.swift */,
+				200000000000000000000142 /* RouteRefresh.swift */,
+				200000000000000000000143 /* WebPageModel.swift */,
+				200000000000000000000144 /* DurationArcRuler.swift */,
+				200000000000000000000145 /* RouteThumbnail.swift */,
 				200000000000000000000009 /* Info.plist */,
 				200000000000000000000060 /* Assets.xcassets */,
 			);
@@ -469,6 +487,12 @@
 				10000000000000000000013D /* MapKitRouteService.swift in Sources */,
 				10000000000000000000013E /* NavigationMapCamera.swift in Sources */,
 				10000000000000000000013F /* NavigationTurnCopy.swift in Sources */,
+				100000000000000000000140 /* PlannerInputKeys.swift in Sources */,
+				100000000000000000000141 /* ErrorAlert.swift in Sources */,
+				100000000000000000000142 /* RouteRefresh.swift in Sources */,
+				100000000000000000000143 /* WebPageModel.swift in Sources */,
+				100000000000000000000144 /* DurationArcRuler.swift in Sources */,
+				100000000000000000000145 /* RouteThumbnail.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

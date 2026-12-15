@@ -106,6 +106,13 @@ enum Theme {
     }()
 }
 
+extension Animation {
+    /// 默认临界阻尼；用户开启"减弱动态效果"时改为短暂的淡入淡出。
+    static func standard(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)
+    }
+}
+
 extension Color {
     static let onAccent = Color(uiColor: Theme.onAccentUIColor)
     /// 主色浅底：浅色 12%，深色 18%。

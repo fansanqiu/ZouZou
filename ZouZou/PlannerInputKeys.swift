@@ -1,0 +1,18 @@
+import Foundation
+
+struct SearchKey: Equatable {
+    let query: String
+    let manualOrigin: Coordinate?
+}
+
+/// 触发系统定位授权的那一按：允许后执行一次就清掉。
+enum AwaitingChoice {
+    case place(Place)
+    case pin
+}
+
+struct PinGeocodeKey: Equatable {
+    let center: Coordinate?
+    let isMoving: Bool
+    let enabled: Bool
+}
