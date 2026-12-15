@@ -1,7 +1,9 @@
 import CoreLocation
 import Foundation
 import MapKit
+import SwiftUI
 import Testing
+import UIKit
 @testable import ZouZou
 
 /// 期望文案直接照产品规格写死，不从实现的常量抄。
@@ -417,6 +419,90 @@ struct PlannerModelTests {
     @Test(arguments: [(45, "45 分钟"), (60, "1 小时"), (95, "1 小时 35 分"), (120, "2 小时"), (720, "12 小时")] as [(Int, String)])
     func durationLabelSwitchesToHoursFromSixtyMinutes(minutes: Int, expected: String) {
         #expect(TargetDuration.label(minutes) == expected)
+    }
+
+    @Test(arguments: [
+        (10, "0小时10分钟"),
+        (30, "0小时30分钟"),
+        (59, "0小时59分钟"),
+        (60, "1小时00分钟"),
+        (65, "1小时05分钟"),
+        (599, "9小时59分钟"),
+        (600, "10小时00分钟"),
+        (720, "12小时00分钟")
+    ] as [(Int, String)])
+    func durationOdometerFormatsFixedHourAndTwoDigitMinutes(minutes: Int, expected: String) {
+        #expect(DurationOdometer.formatted(minutes) == expected)
+    }
+
+    @Test func durationOdometerHoldsHigherDigitsStillUntilCarryZone() {
+        // 非进位区间：十位与小时位完全静止，避免无谓晃动；仅个位随小数推进。
+        let midTen = DurationOdometer(minutes: 34.6)
+        #expect(midTen.hourTensExpansion == 0)
+        #expect(midTen.hourOnes == 0)
+        #expect(midTen.minuteTens == 3)
+        #expect(abs(midTen.minuteOnes - 34.6) < 1e-9)
+
+        // 59 → 60 跨整点进位：小时个位、分钟十位（5→0）、分钟个位（9→0）同步推进且在 60.0 处连续衔接。
+        let carryingHour = DurationOdometer(minutes: 59.5)
+        #expect(abs(carryingHour.hourOnes - 0.5) < 1e-9)
+        #expect(abs(carryingHour.minuteTens - 5.5) < 1e-9)
+        #expect(abs(carryingHour.minuteOnes - 59.5) < 1e-9)
+
+        let exactHour = DurationOdometer(minutes: 60.0)
+        #expect(exactHour.hourOnes == 1)
+        #expect(DurationOdometer.digit(for: Int(exactHour.minuteTens), radix: 6) == 0)
+        #expect(DurationOdometer.digit(for: Int(exactHour.minuteOnes), radix: 10) == 0)
+
+        // 599 → 600 跨 10 小时：小时十位槽位在最后 1 分钟内平滑从 0 展开到 1。
+        #expect(DurationOdometer(minutes: 599.0).hourTensExpansion == 0)
+        #expect(abs(DurationOdometer(minutes: 599.5).hourTensExpansion - 0.5) < 1e-9)
+        #expect(DurationOdometer(minutes: 600.0).hourTensExpansion == 1)
+        #expect(DurationOdometer(minutes: 720.0).hourTensExpansion == 1)
+    }
+
+    @Test func durationOdometerBlurStaysCrispAtSlowSpeedAndSaturatesAtHighSpeed() {
+        #expect(DurationOdometer.blurRadius(for: 0) == 0)
+        #expect(DurationOdometer.blurRadius(for: 3.0) == 0)
+        let medium = DurationOdometer.blurRadius(for: 20)
+        let fast = DurationOdometer.blurRadius(for: 120)
+        #expect(medium > 0)
+        #expect(fast > medium)
+        #expect(fast <= 10.0)
+    }
+
+    @Test func durationArcTickStylePeaksAtCenterAndHighlightsSelectedSide() {
+        let centerRest = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 0, reduceMotion: false)
+        let centerActive = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 1, reduceMotion: false)
+        let near = DurationArcTickStyle.resolve(minute: 34, delta: 2, waveEnergy: 0, reduceMotion: false)
+        let farSelected = DurationArcTickStyle.resolve(minute: 18, delta: -14, waveEnergy: 0, reduceMotion: false)
+        let farUnselected = DurationArcTickStyle.resolve(minute: 46, delta: 14, waveEnergy: 0, reduceMotion: false)
+
+        // 波峰在中心指针最高，按住/滑动时进一步隆起，向两侧平滑回落。
+        #expect(centerActive.outerLift > centerRest.outerLift)
+        #expect(centerRest.outerLift > near.outerLift)
+        #expect(near.outerLift > farUnselected.outerLift)
+        // 同级刻度下，指针左侧（已选区间）比右侧（未选区间）更清晰明亮。
+        #expect(farSelected.opacity > farUnselected.opacity)
+    }
+
+    @Test func durationOdometerViewMaintainsConstantLayoutSizeAcrossZeroToNineHours() {
+        let font = Font.system(size: 52, weight: .bold).monospacedDigit()
+        let samples: [Double] = [10, 30, 59, 59.5, 60, 65, 95, 599]
+        let sizes = samples.map { minutes -> CGSize in
+            let host = UIHostingController(rootView: DurationOdometerView(targetMinutes: minutes, numberFont: font))
+            return host.sizeThatFits(in: CGSize(width: 400, height: 120))
+        }
+        let baseline = sizes[0]
+        for size in sizes.dropFirst() {
+            #expect(abs(size.width - baseline.width) < 0.01)
+            #expect(abs(size.height - baseline.height) < 0.01)
+        }
+
+        let tenHoursHost = UIHostingController(rootView: DurationOdometerView(targetMinutes: 600, numberFont: font))
+        let tenHoursSize = tenHoursHost.sizeThatFits(in: CGSize(width: 400, height: 120))
+        #expect(tenHoursSize.width > baseline.width)
+        #expect(abs(tenHoursSize.height - baseline.height) < 0.01)
     }
 
     @Test func changingDurationClearsBatch() async {
