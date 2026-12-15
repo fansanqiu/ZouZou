@@ -463,7 +463,6 @@ struct RouteMapView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.install(on: map)
         map.delegate = coordinator
-        RouteMapView.current = map
         return map
     }
 
@@ -476,24 +475,6 @@ struct RouteMapView: UIViewRepresentable {
         map.onLayoutChange = nil
         map.showsUserLocation = false
         coordinator.invalidate()
-        if RouteMapView.current === map { RouteMapView.current = nil }
-    }
-
-    /// 正在展示的主地图（弱引用）：波浪开场只截取这一张地图。
-    private static weak var current: LayoutMap?
-
-    @MainActor
-    static func snapshotForStartTransition() -> UIImage? {
-        guard let map = current, map.window != nil else { return nil }
-        let size = map.bounds.size
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
-
-        var complete = false
-        let rect = CGRect(origin: .zero, size: size)
-        let image = UIGraphicsImageRenderer(size: size).image { _ in
-            complete = map.drawHierarchy(in: rect, afterScreenUpdates: false)
-        }
-        return complete ? image : nil
     }
 
     final class LayoutMap: MKMapView {
@@ -1793,125 +1774,6 @@ struct RouteMapView: UIViewRepresentable {
 }
 
 // MARK: - Picker gesture recognizers
-
-/// One-finger pan that starts after 3 pt of travel (UIKit's own pan waits about 10 pt). The map does not move
-/// for those first 3 pt; the caller grabs the coordinate under the finger where the pan begins.
-final class PickerPanRecognizer: UIPanGestureRecognizer {
-    static let startDistance: CGFloat = 3
-    private var origin = CGPoint.zero
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesBegan(touches, with: event)
-        if numberOfTouches == 1 { origin = location(in: view) }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesMoved(touches, with: event)
-        guard state == .possible, numberOfTouches == 1 else { return }
-        let point = location(in: view)
-        if hypot(point.x - origin.x, point.y - origin.y) > Self.startDistance { state = .began }
-    }
-}
-
-/// Tap, then press and drag vertically. First tap: up within 0.25 s and moved at most 10 pt. Second touch: down
-/// within 0.3 s and 30 pt of the first. The zoom starts once the second finger has moved more than 3 pt
-/// vertically; lifting without moving does nothing. A touch that stopped a moving map never counts as the
-/// first tap.
-final class PickerDoubleTapDragRecognizer: UIGestureRecognizer {
-    static let maxFirstTapDuration: TimeInterval = 0.25
-    static let maxFirstTapMovement: CGFloat = 10
-    static let maxGap: TimeInterval = 0.3
-    static let maxDistance: CGFloat = 30
-    static let startDistance: CGFloat = 3
-
-    /// Answers whether this touch is the one that just stopped inertia or an animation.
-    var touchStoppedMotion: ((UITouch) -> Bool)?
-
-    private enum Phase { case idle, firstDown, firstDone, secondDown, dragging }
-    private var phase = Phase.idle
-    private var firstDownTime: TimeInterval = 0
-    private var firstDownLocation = CGPoint.zero
-    private var firstUpTime: TimeInterval = 0
-    private var secondDownLocation = CGPoint.zero
-    private weak var tracked: UITouch?
-
-    private func fail() {
-        let wasDragging = phase == .dragging
-        phase = .idle
-        if wasDragging || state == .began || state == .changed {
-            state = .cancelled
-        } else if state == .possible {
-            state = .failed
-        }
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard numberOfTouches == 1, let touch = touches.first else { fail(); return }
-        tracked = touch
-        let location = touch.location(in: view)
-        if touchStoppedMotion?(touch) == true {
-            phase = .idle
-            return
-        }
-        if phase == .firstDone,
-           touch.timestamp - firstUpTime <= Self.maxGap,
-           hypot(location.x - firstDownLocation.x, location.y - firstDownLocation.y) <= Self.maxDistance {
-            phase = .secondDown
-            secondDownLocation = location
-        } else {
-            phase = .firstDown
-            firstDownTime = touch.timestamp
-            firstDownLocation = location
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first(where: { $0 === tracked }) else { return }
-        let location = touch.location(in: view)
-        switch phase {
-        case .firstDown:
-            if hypot(location.x - firstDownLocation.x, location.y - firstDownLocation.y) > Self.maxFirstTapMovement {
-                phase = .idle
-            }
-        case .secondDown:
-            if abs(location.y - secondDownLocation.y) > Self.startDistance {
-                phase = .dragging
-                state = .began
-            }
-        case .dragging:
-            state = .changed
-        case .idle, .firstDone:
-            break
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first(where: { $0 === tracked }) else { return }
-        switch phase {
-        case .firstDown:
-            firstUpTime = touch.timestamp
-            phase = touch.timestamp - firstDownTime <= Self.maxFirstTapDuration ? .firstDone : .idle
-        case .secondDown:
-            phase = .idle
-            state = .failed
-        case .dragging:
-            phase = .idle
-            state = .ended
-        case .idle, .firstDone:
-            break
-        }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        fail()
-    }
-
-    override func reset() {
-        // `firstDone` must survive: the second touch of a double tap arrives after this reset.
-        if phase != .firstDone { phase = .idle }
-        tracked = nil
-    }
-}
 
 /// Two fingers land together, lift together, each moving at most 10 pt, all within 0.25 s. A third finger
 /// makes it fail.

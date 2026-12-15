@@ -17,7 +17,6 @@ final class StartTransitionPresentation {
     let customKeptOverlay: (@MainActor () -> AnyView)?
     let onWavePulse: (@MainActor (Date) -> Void)?
     let reducedMotionTitle: String
-    let initialDepartureCount: Int
 
     init(
         transition: StartTransition,
@@ -26,8 +25,7 @@ final class StartTransitionPresentation {
         buttonDriver: LiquidGlassButtonDriver? = nil,
         customKeptOverlay: (@MainActor () -> AnyView)? = nil,
         onWavePulse: (@MainActor (Date) -> Void)? = nil,
-        reducedMotionTitle: String = "规划中",
-        initialDepartureCount: Int = 0
+        reducedMotionTitle: String = "规划中"
     ) {
         self.transition = transition
         self.capture = capture
@@ -36,7 +34,6 @@ final class StartTransitionPresentation {
         self.customKeptOverlay = customKeptOverlay
         self.onWavePulse = onWavePulse
         self.reducedMotionTitle = reducedMotionTitle
-        self.initialDepartureCount = initialDepartureCount
 
         renderer?.frameProvider = { [weak self] in
             guard let self else {

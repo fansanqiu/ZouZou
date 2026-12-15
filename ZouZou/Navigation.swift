@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 @preconcurrency import CoreLocation
 import Foundation
 import Observation
@@ -80,7 +79,7 @@ enum NavigationGeometry {
     static let lookAheadPenaltyPerMeter: Double = 0.1
 
     static func canStart(at location: Coordinate, routeOrigin: Coordinate) -> Bool {
-        distance(from: location, to: routeOrigin) <= maximumStartDistance
+        location.distance(to: routeOrigin) <= maximumStartDistance
     }
 
     static func position(
@@ -140,7 +139,7 @@ enum NavigationGeometry {
     private static func cumulativeDistances(_ coordinates: [Coordinate]) -> [Double] {
         var result = Array(repeating: 0.0, count: coordinates.count)
         for index in 1..<coordinates.count {
-            result[index] = result[index - 1] + distance(from: coordinates[index - 1], to: coordinates[index])
+            result[index] = result[index - 1] + coordinates[index - 1].distance(to: coordinates[index])
         }
         return result
     }
@@ -157,10 +156,6 @@ enum NavigationGeometry {
         let lengthSquared = dx * dx + dy * dy
         let fraction = lengthSquared == 0 ? 0 : min(1, max(0, -(ax * dx + ay * dy) / lengthSquared))
         return (hypot(ax + fraction * dx, ay + fraction * dy), fraction)
-    }
-
-    private static func distance(from start: Coordinate, to end: Coordinate) -> Double {
-        start.distance(to: end)
     }
 }
 

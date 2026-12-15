@@ -278,6 +278,11 @@ struct HiddenMapStage: View {
     }
 }
 
+/// 两块粒子画布共用的淡灰底：rgba(120,120,128)，透明度由 `HiddenMapScene.canvasBackgroundOpacity` 给。
+private enum HiddenMapCanvasStyle {
+    static let background = Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
+}
+
 /// 320×320 粒子画布：40 个点自下而上飘，6 秒一轮，30fps 封顶，两端各 1/6 渐隐。
 struct HiddenMapParticleCanvas: View {
     let particles: [HiddenMapParticle]
@@ -291,7 +296,7 @@ struct HiddenMapParticleCanvas: View {
         .frame(width: HiddenMapScene.canvasSide, height: HiddenMapScene.canvasSide)
         .background(
             // rgba(120,120,128,.06)：浅色下是一层很淡的灰，深色下自动变浅。
-            Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
+            HiddenMapCanvasStyle.background
                 .opacity(HiddenMapScene.canvasBackgroundOpacity),
             in: RoundedRectangle(cornerRadius: 32, style: .continuous)
         )
@@ -364,7 +369,7 @@ struct HiddenMapArrowCanvas: View {
         .rotationEffect(.degrees(rotation))
         .background(
             // 和飘移画布同一块淡灰底；旋转只转点，不转背景。
-            Color(red: 120.0 / 255, green: 120.0 / 255, blue: 128.0 / 255)
+            HiddenMapCanvasStyle.background
                 .opacity(HiddenMapScene.canvasBackgroundOpacity),
             in: RoundedRectangle(cornerRadius: 32, style: .continuous)
         )

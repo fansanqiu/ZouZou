@@ -29,7 +29,6 @@ enum LiquidGlassSweepCompletion: Equatable, Sendable {
 @MainActor
 struct LiquidGlassSweepOverlayOptions {
     var buttonDriver: LiquidGlassButtonDriver? = nil
-    var customKeptOverlay: (@MainActor () -> AnyView)? = nil
     var erasesSourceFromSnapshot: Bool = false
     var holdsSourceClearOfWave: Bool = false
     var cancelAnchorID: AnyHashable? = nil
@@ -48,7 +47,6 @@ struct LiquidGlassSweepOverlayOptions {
     ) -> LiquidGlassSweepOverlayOptions {
         LiquidGlassSweepOverlayOptions(
             buttonDriver: driver,
-            customKeptOverlay: nil,
             erasesSourceFromSnapshot: true,
             holdsSourceClearOfWave: true,
             cancelAnchorID: cancelAnchorID,
@@ -147,7 +145,6 @@ final class LiquidGlassSweepCoordinator {
             capture: capture,
             renderer: renderer,
             buttonDriver: overlayOptions.buttonDriver,
-            customKeptOverlay: overlayOptions.customKeptOverlay,
             onWavePulse: overlayOptions.onWaveStart,
             reducedMotionTitle: overlayOptions.reducedMotionTitle ?? "规划中"
         )

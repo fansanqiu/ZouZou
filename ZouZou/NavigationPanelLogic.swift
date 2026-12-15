@@ -105,33 +105,6 @@ enum NavigationFollowZoom {
     }
 }
 
-/// 导航面板的收起 / 展开：点抓手切换，拖动够远或甩得够快才切换。
-enum NavigationPanelState: Equatable, Sendable {
-    case collapsed
-    case expanded
-
-    /// 拖过 40pt 才算方向明确；更短的拖动按原状态。
-    static let dragThreshold: Double = 40
-
-    var isExpanded: Bool { self == .expanded }
-
-    mutating func toggle() {
-        self = isExpanded ? .collapsed : .expanded
-    }
-
-    /// 松手时的目标状态。有预测终点时以它为准（覆盖快速轻拂）。
-    static func afterDrag(
-        from state: NavigationPanelState,
-        translation: Double,
-        predictedEnd: Double? = nil
-    ) -> NavigationPanelState {
-        let distance = predictedEnd ?? translation
-        if distance <= -dragThreshold { return .expanded }
-        if distance >= dragThreshold { return .collapsed }
-        return state
-    }
-}
-
 /// 导航地图镜头：跟随（大比例尺跟着人走）、总览（剩余路线全段）、手动（用户拖过或缩放过）。
 /// 定位按钮在跟随与总览之间切换；手动后停手 8 秒自动回到跟随。
 struct NavigationCameraMachine: Equatable, Sendable {
