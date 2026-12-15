@@ -432,7 +432,20 @@ private struct GlassCapsuleSurface: ViewModifier {
     }
 }
 
-/// 首页 44pt 设置入口：系统玻璃圆钮加 Label 色齿轮，和「回到当前位置」圆钮同一套；
+/// 圆钮的玻璃底：`.regular in: .circle`；开启「减弱透明度」时退回实底圆，保住对比度。
+struct GlassCircleSurface: ViewModifier {
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background { Circle().fill(Color(uiColor: .systemBackground)) }
+        } else {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        }
+    }
+}
+
+/// 首页 44pt 设置入口：系统玻璃圆钮加 Label 色齿轮，
 /// 开启「减弱透明度」时退回实底圆（systemBackground），保住对比度。首页用 44pt。
 struct SettingsGlyph: View {
     var size: CGFloat = 44
@@ -443,7 +456,7 @@ struct SettingsGlyph: View {
             .font(.system(size: size * 0.46))
             .foregroundStyle(Color(.label))
             .frame(width: size, height: size)
-            .modifier(RecenterButtonSurface(reduceTransparency: reduceTransparency))
+            .modifier(GlassCircleSurface(reduceTransparency: reduceTransparency))
             .accessibilityHidden(true)
     }
 }

@@ -37,8 +37,3 @@ struct PlannerMapPreviewFitKey: Equatable {
     let page: PlannerPage
     let geometry: Geometry
 }
-
-/// 起终点标记画谁。导航中位置点由系统画在脚下，再画自己的起点蓝点，走动时就并排两个蓝点。
-enum RouteEndpointVisibility {
-    static func showsOrigin(followsUser: Bool) -> Bool { !followsUser }
-}

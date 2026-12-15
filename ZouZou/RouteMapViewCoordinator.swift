@@ -16,24 +16,7 @@ extension RouteMapView {
         private var appliedFocusRequest = 0
         private var plannerCompass: MKCompassButton?
         private var userClaimedPickerCamera = false
-        private var cancelledPlannerRequest: UUID?
-        private var plannerCommandTask: Task<Void, Never>?
-        /// One camera writer at a time: pan, then zoom. `recenterToken` voids a stale animation completion.
-        private enum RecenterStage { case idle, moving }
-        private var recenterStage = RecenterStage.idle
-        private var recenterToken = 0
-        private var recenterRequestID: UUID?
         private weak var installedMap: LayoutMap?
-        private var tweenLink: CADisplayLink?
-        private var tweenStart: CFTimeInterval = 0
-        private var tweenDuration: TimeInterval = 0
-        private var tweenFrom: MKMapCamera?
-        private var tweenTo: MKMapCamera?
-        private var tweenCurve: CameraCurve = .easeInOut
-        private var tweenPeak: Double = 1
-        private var reportedNeed: RecenterNeed?
-        private var tweenToken = 0
-        private var tweenCompletion: (() -> Void)?
         private var following = false
         /// 跟随缩放区间设在了哪个地图上；地图重建或换实例时要重设。
         private weak var zoomRangeMap: LayoutMap?
@@ -48,8 +31,6 @@ extension RouteMapView {
         private var fitPoints: [Coordinate] = []
         private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
         private var lastSelection: UUID?
-        /// 导航进出会改「画不画起点」：位置点由系统画，自己的起点蓝点要让开。
-        private var lastFollowsUser: Bool?
         private var layoutTask: Task<Void, Never>?
         private var idleTask: Task<Void, Never>?
         private var needsInitialCamera = true
@@ -120,20 +101,12 @@ extension RouteMapView {
             stopPickerLink()
             layoutTask?.cancel()
             idleTask?.cancel()
-            plannerCommandTask?.cancel()
-            endTween()
-            recenterToken += 1
-            recenterStage = .idle
-            recenterRequestID = nil
             input = nil
         }
 
         func update(_ next: RouteMapView, on map: LayoutMap) {
             let previous = input
             input = next
-            if recenterStage != .idle, next.plannerLocationRequest.id != recenterRequestID || next.followsUser {
-                stopRecenter(on: map)
-            }
             if map.showsCompass != next.followsUser { map.showsCompass = next.followsUser }
             if next.followsUser { plannerCompass?.isHidden = true }
             if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
@@ -142,7 +115,6 @@ extension RouteMapView {
             if enteredPicker {
                 needsPickerCenter = true
                 userClaimedPickerCamera = false
-                reportedNeed = nil
             }
             if exitedPicker {
                 appliedCenter = nil
@@ -184,13 +156,8 @@ extension RouteMapView {
                 }
             }
             guard !map.bounds.isEmpty else { return }
-            if let previous, previous.scaleResetRequest != next.scaleResetRequest {
-                userClaimedPickerCamera = true
-                resetScale(on: map)
-            }
             if !next.followsUser {
                 updatePlannerViewport(next, on: map)
-                reportRecenterNeed(on: map)
             } else if next.navigationCamera == .overview,
                       (next.navigationCamera != previous?.navigationCamera || geometryChanged || insetChanged) {
                 fitNavigationOverview(next, on: map)
@@ -220,13 +187,8 @@ extension RouteMapView {
             if viewportChanged {
                 plannerViewport = viewport
                 setMargins(viewport.controlMargins, usingNativeSafeArea: false, on: map)
-                Task { @MainActor [weak self] in
-                    guard let self, self.plannerViewport == viewport else { return }
-                    self.input?.onPlannerViewport(viewport)
-                }
             }
             updatePlannerCompass(input, viewport: viewport, on: map)
-            defer { schedulePlannerCommand(on: map) }
 
             if input.showsCenterPin {
                 if viewportChanged || needsPickerCenter {
@@ -241,7 +203,7 @@ extension RouteMapView {
                     appliedFocusRequest = input.pickerFocusRequest
                     if focusRequested, !needsInitialCamera, let target = input.centerTarget {
                         focusPicker(on: target, on: map)
-                    } else if !userClaimedPickerCamera && input.plannerLocationRequest.id == nil {
+                    } else if !userClaimedPickerCamera {
                         applyPickerCenter(input.centerTarget, in: viewport, on: map)
                     } else {
                         // Consume a stale launch center without letting it snap back after a gesture.
@@ -293,215 +255,17 @@ extension RouteMapView {
             let width = size.width > 0 ? size.width : 44
             let height = size.height > 0 ? size.height : 44
             let visible = viewport.visibleBounds(sheetHeight: plannerOcclusion(input, viewport: viewport))
-            // 右上角是浮层「回到原位」让出来的位置：指南针占安全区顶下的第一格，
-            // 浮层按钮要么在面板顶边上方（紧凑），要么在指南针下方（宽屏），两者不重叠。
+            // 指南针占安全区顶下的第一格，右上角不放别的控件。
             let y = safeBounds.minY + PlannerMapViewport.locationTop
             let x = map.effectiveUserInterfaceLayoutDirection == .rightToLeft
                 ? safeBounds.minX + PlannerMapViewport.locationTrailing + (PlannerMapViewport.locationSize - width) / 2
                 : safeBounds.maxX - PlannerMapViewport.locationTrailing - (PlannerMapViewport.locationSize + width) / 2
             compass.frame = CGRect(x: x, y: y, width: width, height: height)
-            // 右上角那颗「回到原位」顶到这一格时，指南针让开，不把按钮钉住（12-09 三球）。
-            let yields = input.plannerRecenterTop.map {
-                RecenterOverlayLayout.compassYields(recenterTop: $0, safeTop: safeBounds.minY)
-            } ?? false
-            compass.isHidden = yields || compass.frame.maxY > visible.maxY
+            compass.isHidden = compass.frame.maxY > visible.maxY
         }
 
         private func plannerOcclusion(_ input: RouteMapView, viewport: PlannerMapViewport) -> CGFloat {
             input.plannerSheetHeight > 0 ? input.plannerSheetHeight + viewport.safeArea.bottom : 0
-        }
-
-        private func schedulePlannerCommand(on map: LayoutMap) {
-            guard input?.plannerMapInteractive == true, input?.plannerLocationRequest.phase == .refreshing,
-                  plannerCommandTask == nil else { return }
-            // This task is a wake-up, not a command for a captured request ID. If a
-            // retry comes in before it runs, it services the latest input instead.
-            plannerCommandTask = Task { @MainActor [weak self, weak map] in
-                guard let self else { return }
-                defer { self.plannerCommandTask = nil }
-                // Use the blue dot as it is now; the request decides whether it is recent enough or needs a
-                // correction. No blue dot yet, or refused: the next delivery wakes this again.
-                guard !Task.isCancelled, let map, let input = self.input,
-                      input.plannerMapInteractive, !input.followsUser, let id = input.plannerLocationRequest.id,
-                      input.plannerLocationRequest.phase == .refreshing, self.cancelledPlannerRequest != id,
-                      map.showsUserLocation else { return }
-                let userLocation = map.userLocation
-                guard let fix = userLocation.location.flatMap({ PlannerLocationFix(coordinate: userLocation.coordinate, location: $0) }),
-                      input.claimPlannerLocation(id, fix) else { return }
-                guard let viewport = self.plannerViewport else { return }
-                let sheetHeight = self.plannerOcclusion(input, viewport: viewport)
-                // Use the same validated native annotation snapshot, with no coordinate conversion.
-                // On the picker the blue dot lands on the pin tip, so the pin keeps pointing at where you are.
-                let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin, sheetHeight: sheetHeight)
-                // 页面已经判定按钮可用（地图上放得下，或落在面板标题行里）：这里不再按可见高度否决。
-                let outcome = self.recenter(fix.coordinate, at: anchor, requestID: id, on: map,
-                                            animated: !input.reduceMotion)
-                if outcome != .failed, input.showsCenterPin { self.userClaimedPickerCamera = true }
-                // An animated recenter reports when its flight ends.
-                if outcome != .started { input.onPlannerLocationApplied(id, outcome == .done) }
-            }
-        }
-
-        private enum RecenterOutcome { case failed, done, started }
-
-        /// Put you at the anchor at the current scale; heading carries over. A correction replaces a flight
-        /// still under way. With reduced motion it just lands.
-        private func recenter(_ coordinate: CLLocationCoordinate2D, at anchor: CGPoint, requestID: UUID,
-                              on map: LayoutMap, animated: Bool) -> RecenterOutcome {
-            guard CLLocationCoordinate2DIsValid(coordinate), let shown = validCoordinate(at: anchor, on: map),
-                  let width = visibleWidthMeters(at: anchor, on: map),
-                  let move = PlannerMapCamera.recenterMove(center: map.camera.centerCoordinate, shown: shown, target: coordinate,
-                                                           visibleWidthMeters: width) else { return .failed }
-            return fly(move, requestID: requestID, on: map, animated: animated)
-        }
-
-        /// Back to the default scale about the recenter anchor; the place under it stays.
-        private func resetScale(on map: LayoutMap) {
-            guard let input, !input.followsUser, let viewport = plannerViewport else { return }
-            let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin,
-                                                 sheetHeight: plannerOcclusion(input, viewport: viewport))
-            guard let shown = validCoordinate(at: anchor, on: map), let width = visibleWidthMeters(at: anchor, on: map),
-                  let move = PlannerMapCamera.scaleResetMove(center: map.camera.centerCoordinate, shown: shown,
-                                                             visibleWidthMeters: width) else { return }
-            _ = fly(move, requestID: nil, on: map, animated: !input.reduceMotion)
-        }
-
-        private func fly(_ move: PlannerMapCamera.CameraMove, requestID: UUID?, on map: LayoutMap, animated: Bool) -> RecenterOutcome {
-            stopRecenter(on: map)
-            interruptPickerMotion(on: map)
-            let base = map.camera.copy() as! MKMapCamera
-            let camera = base.copy() as! MKMapCamera
-            camera.centerCoordinate = move.center
-            camera.centerCoordinateDistance *= move.distanceScale
-            guard animated, move.duration > 0 else {
-                map.setCamera(camera, animated: false)
-                return .done
-            }
-            recenterToken += 1
-            recenterRequestID = requestID
-            recenterStage = .moving
-            let token = recenterToken
-            animateCamera(from: base, to: camera, duration: move.duration, peak: move.peak,
-                          curve: move.distanceScale == 1 ? .easeInOut : .easeOut, token: token, on: map) { [weak self, weak map] in
-                guard let self, let map else { return }
-                self.finishRecenter(requestID: requestID, token: token, on: map)
-            }
-            return .started
-        }
-
-        /// Ground width across the screen at the pin's height; unlike `visibleMapRect`, heading does not change it.
-        private func visibleWidthMeters(at anchor: CGPoint, on map: LayoutMap) -> Double? {
-            guard let left = validCoordinate(at: CGPoint(x: map.bounds.minX, y: anchor.y), on: map),
-                  let right = validCoordinate(at: CGPoint(x: map.bounds.maxX, y: anchor.y), on: map) else { return nil }
-            let meters = CLLocation(latitude: left.latitude, longitude: left.longitude)
-                .distance(from: CLLocation(latitude: right.latitude, longitude: right.longitude))
-            return meters.isFinite && meters > 0 ? meters : nil
-        }
-
-        /// Tells the page whether the blue dot is off the pin and the map off the default scale.
-        private func reportRecenterNeed(on map: LayoutMap) {
-            guard let input, !input.followsUser, recenterStage == .idle, let viewport = plannerViewport else { return }
-            let anchor = viewport.recenterAnchor(showsCenterPin: input.showsCenterPin,
-                                                 sheetHeight: plannerOcclusion(input, viewport: viewport))
-            guard let width = visibleWidthMeters(at: anchor, on: map) else { return }
-            var positionOff = true
-            if map.showsUserLocation, map.userLocation.location != nil, CLLocationCoordinate2DIsValid(map.userLocation.coordinate) {
-                let dot = map.convert(map.userLocation.coordinate, toPointTo: map)
-                positionOff = hypot(dot.x - anchor.x, dot.y - anchor.y) > PlannerMapCamera.recenterSlop
-            }
-            let need = RecenterNeed(positionOff: positionOff, scaleOff: PlannerMapCamera.isScaleOff(visibleWidthMeters: width))
-            guard need != reportedNeed else { return }
-            reportedNeed = need
-            // UIKit can call in while SwiftUI is updating the representable.
-            Task { @MainActor [weak self] in
-                guard let self, self.reportedNeed == need else { return }
-                self.input?.onRecenterNeed(need)
-            }
-        }
-
-        private enum CameraCurve {
-            case easeInOut, easeOut
-
-            func value(_ t: Double) -> Double {
-                let t = min(1, max(0, t))
-                switch self {
-                case .easeInOut: return t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
-                case .easeOut: return 1 - pow(1 - t, 3)
-                }
-            }
-        }
-
-        /// MapKit has no camera animation with a chosen duration, so each segment is stepped by hand:
-        /// one camera write per frame, which also makes a user gesture stop exactly where the map is.
-        private func animateCamera(from base: MKMapCamera, to camera: MKMapCamera, duration: TimeInterval, peak: Double = 1,
-                                   curve: CameraCurve, token: Int, on map: LayoutMap, then next: @escaping () -> Void) {
-            endTween()
-            guard duration > 0 else { map.setCamera(camera, animated: false); next(); return }
-            tweenFrom = base
-            tweenTo = camera
-            tweenDuration = duration
-            tweenPeak = peak.isFinite ? max(1, peak) : 1
-            tweenCurve = curve
-            tweenStart = CACurrentMediaTime()
-            tweenToken = token
-            tweenCompletion = next
-            let link = CADisplayLink(target: self, selector: #selector(stepTween))
-            link.add(to: .main, forMode: .common)
-            tweenLink = link
-        }
-
-        @objc private func stepTween() {
-            guard let map = installedMap, let from = tweenFrom, let to = tweenTo else { endTween(); return }
-            let raw = tweenDuration > 0 ? (CACurrentMediaTime() - tweenStart) / tweenDuration : 1
-            applyTween(from: from, to: to, progress: tweenCurve.value(raw), lift: pow(tweenPeak, sin(.pi * min(1, max(0, raw)))), on: map)
-            guard raw >= 1, recenterToken == tweenToken else { return }
-            let completion = tweenCompletion
-            endTween()
-            completion?()
-        }
-
-        /// `lift` pulls the camera out mid-flight (1 at both ends), so a long move reads as out, across and in.
-        private func applyTween(from: MKMapCamera, to: MKMapCamera, progress: Double, lift: Double = 1, on map: LayoutMap) {
-            let camera = map.camera.copy() as! MKMapCamera
-            let start = MKMapPoint(from.centerCoordinate), end = MKMapPoint(to.centerCoordinate)
-            let world = MKMapRect.world.width
-            var dx = end.x - start.x
-            if dx > world / 2 { dx -= world } else if dx < -world / 2 { dx += world }
-            var x = (start.x + dx * progress).truncatingRemainder(dividingBy: world)
-            if x < 0 { x += world }
-            let y = start.y + (end.y - start.y) * progress
-            camera.centerCoordinate = MKMapPoint(x: x, y: y).coordinate
-            // Distance grows geometrically, so the zoom reads as even rather than slow then sudden.
-            let ratio = to.centerCoordinateDistance / from.centerCoordinateDistance
-            camera.centerCoordinateDistance = min(PlannerMapCamera.pickerDistanceRange.upperBound,
-                                                  from.centerCoordinateDistance * pow(ratio, progress) * lift)
-            map.setCamera(camera, animated: false)
-        }
-
-        private func endTween() {
-            tweenLink?.invalidate()
-            tweenLink = nil
-            tweenFrom = nil
-            tweenTo = nil
-            tweenCompletion = nil
-        }
-
-        private func finishRecenter(requestID: UUID?, token: Int, on map: LayoutMap) {
-            guard recenterToken == token else { return }
-            recenterStage = .idle
-            recenterRequestID = nil
-            setPinLifted(false, animated: true)
-            reportIdle(on: map)
-            if let requestID { input?.onPlannerLocationApplied(requestID, true) }
-        }
-
-        /// Stop where the camera is now. No next segment starts and nothing pulls the map back.
-        private func stopRecenter(on map: LayoutMap) {
-            guard recenterStage != .idle else { return }
-            recenterToken += 1
-            recenterStage = .idle
-            recenterRequestID = nil
-            endTween()
         }
 
         private let observedCameraGestures = NSHashTable<UIGestureRecognizer>.weakObjects()
@@ -558,9 +322,7 @@ extension RouteMapView {
 
         private func cancelForUserGesture() {
             guard let input, !input.followsUser else { return }
-            if let map = installedMap { stopRecenter(on: map) }
             userClaimedPickerCamera = true
-            cancelledPlannerRequest = input.plannerLocationRequest.id
             input.onUserCameraGesture()
         }
 
@@ -581,7 +343,7 @@ extension RouteMapView {
                 recognizer.delegate = self
                 recognizer.cancelsTouchesInView = false
                 recognizer.isEnabled = false
-                // Same observer as MapKit's own recognizers: a user gesture cancels a running recenter.
+                // Same observer as MapKit's own recognizers: a user gesture claims the picker camera.
                 recognizer.addTarget(self, action: #selector(cameraGesture(_:)))
                 observedCameraGestures.add(recognizer)
                 map.addGestureRecognizer(recognizer)
@@ -637,8 +399,6 @@ extension RouteMapView {
         /// event, so a finger lifting out of a pinch stops the zoom right there and the remaining finger pans.
         @objc private func pickerGesture(_ gesture: UIGestureRecognizer) {
             guard pickerGesturesEnabled, let map = installedMap, let anchor = plannerViewport?.pickerAnchor else { return }
-            if gesture.state == .began { stopRecenter(on: map) }
-            guard recenterStage == .idle else { return }
             let mode = PickerGestureMode.resolve(
                 zoomDragActive: isActive(pickerZoomDrag),
                 pinchOrRotationActive: isActive(pickerPinch) || isActive(pickerRotation),
@@ -854,7 +614,7 @@ extension RouteMapView {
             guard gesture.state == .ended, pickerGesturesEnabled, let map = installedMap,
                   let anchor = plannerViewport?.pickerAnchor else { return }
             cancelForUserGesture()
-            guard recenterStage == .idle, let coordinate = validCoordinate(at: anchor, on: map) else { return }
+            guard let coordinate = validCoordinate(at: anchor, on: map) else { return }
             let base = map.camera.centerCoordinateDistance
             let target = PlannerMapCamera.pinchDistance(base: base, scale: 0.5)
             guard target != base else { return }
@@ -866,7 +626,6 @@ extension RouteMapView {
                                   at anchor: CGPoint, on map: LayoutMap) {
             guard input?.showsCenterPin == true, pickerGesturesEnabled else { return }
             cancelForUserGesture()
-            guard recenterStage == .idle else { return }
             let base = map.camera.centerCoordinateDistance
             let target = PlannerMapCamera.pinchDistance(base: base, scale: zoomIn ? 2 : 0.5)
             guard target != base else { return }
@@ -979,7 +738,6 @@ extension RouteMapView {
         private func focusPicker(on target: Coordinate, on map: LayoutMap) {
             appliedCenter = target
             needsInitialCamera = false
-            stopRecenter(on: map)
             interruptPickerMotion(on: map)
             userClaimedPickerCamera = true
             let animated = input?.reduceMotion == false
@@ -1036,7 +794,6 @@ extension RouteMapView {
                       let point = self.validCoordinate(at: anchor, on: map) else { return }
                 self.pickerCoordinate = point
                 self.input?.onCameraIdle(MapKitCoordinates.fromMap(point))
-                self.reportRecenterNeed(on: map)
             }
         }
 
@@ -1064,7 +821,6 @@ extension RouteMapView {
             guard input?.showsCenterPin == true, let map = mapView as? LayoutMap else { return }
             guard !pickerSessionActive else { return }
             // Between the pan and the zoom the camera is not at rest: no address lookup, pin stays lifted.
-            guard recenterStage == .idle else { if gestureMove { feedback.impactOccurred() }; gestureMove = false; return }
             if gestureMove { feedback.impactOccurred() }
             moving = false
             gestureMove = false
@@ -1101,9 +857,6 @@ extension RouteMapView {
                 // 跟随中不写镜头，只保证区间还在：距离交给 MapKit 自己在区间里调整。
                 // 以前这里每秒 setCamera 一次，会和跟随镜头自己的距离来回抢，人站着不动屏幕也一秒缩一下。
                 applyFollowZoomRange(on: map)
-            } else {
-                schedulePlannerCommand(on: map)
-                reportRecenterNeed(on: map)
             }
         }
 
@@ -1127,11 +880,9 @@ extension RouteMapView {
         private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
             let geometry = PlannerMapPreviewFitKey.Geometry(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
             let changed = geometry != lastGeometry
-            let followChanged = lastFollowsUser != input.followsUser
-            guard changed || followChanged || lastSelection != input.selectedRouteID else { return false }
+            guard changed || lastSelection != input.selectedRouteID else { return false }
             lastGeometry = geometry
             lastSelection = input.selectedRouteID
-            lastFollowsUser = input.followsUser
             map.removeOverlays(lines)
             lines = (input.routes.filter { $0.id != input.selectedRouteID } + input.routes.filter { $0.id == input.selectedRouteID }).compactMap { route in
                 let points = route.coordinates.map(MapKitCoordinates.toMap)
@@ -1142,15 +893,13 @@ extension RouteMapView {
                 return line
             }
             map.addOverlays(lines, level: .aboveRoads)
-            if changed || followChanged {
+            if changed {
                 map.removeAnnotations(endpoints)
-                endpoints = [(input.origin, true), (input.destination, false)].compactMap { coordinate, isOrigin in
+                endpoints = [input.destination].compactMap { coordinate in
                     guard let coordinate else { return nil }
-                    if isOrigin, !RouteEndpointVisibility.showsOrigin(followsUser: input.followsUser) { return nil }
                     let annotation = Endpoint()
                     annotation.coordinate = MapKitCoordinates.toMap(coordinate)
-                    annotation.title = isOrigin ? "起点" : "终点"
-                    annotation.isOrigin = isOrigin
+                    annotation.title = "终点"
                     return annotation
                 }
                 map.addAnnotations(endpoints)
@@ -1167,11 +916,16 @@ extension RouteMapView {
                 map.removeAnnotation(current)
                 destinationPin = nil
             }
-            guard let point else { return }
-            let annotation = DestinationPin()
-            annotation.coordinate = point
-            map.addAnnotation(annotation)
-            destinationPin = annotation
+            if let point {
+                let annotation = DestinationPin()
+                annotation.coordinate = point
+                map.addAnnotation(annotation)
+                destinationPin = annotation
+            }
+            // 有图钉时由它承担「终点」旁白，脚下的 6pt 落点让出，避免同一处读两遍。
+            for endpoint in endpoints {
+                map.view(for: endpoint)?.isAccessibilityElement = point == nil
+            }
         }
 
         private func fitCamera(padding: UIEdgeInsets, points: [Coordinate]? = nil, on map: LayoutMap) {
@@ -1213,7 +967,6 @@ extension RouteMapView {
                let hit = touch.view, hit === compass || hit.isDescendant(of: compass) { return false }
             // A new touch stops a running zoom animation or pan inertia where the camera is.
             if isPickerRecognizer(gestureRecognizer), let map = installedMap {
-                stopRecenter(on: map)
                 interruptPickerMotion(on: map)
             }
             return true
@@ -1229,31 +982,30 @@ extension RouteMapView {
                     ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
                 view.annotation = annotation
                 view.image = Theme.centerPinImage
-                // The stem's foot sits on the destination, above the 18pt destination dot.
+                // The stem's foot sits on the destination, above the 6pt destination dot.
                 view.centerOffset = CGPoint(x: 0, y: -Theme.centerPinImage.size.height / 2)
                 view.zPriority = .max
                 view.displayPriority = .required
-                // The destination dot already reads 「终点」 to VoiceOver.
-                view.isAccessibilityElement = false
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = "终点"
                 return view
             }
             guard let endpoint = annotation as? Endpoint else { return nil }
-            let identifier = endpoint.isOrigin ? "origin" : "destination"
+            let identifier = "destination"
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
                 ?? MKAnnotationView(annotation: endpoint, reuseIdentifier: identifier)
             view.annotation = endpoint
             let dot = EndpointDotStyle.self
             view.frame.size = CGSize(width: dot.diameter, height: dot.diameter)
             view.layer.cornerRadius = dot.cornerRadius(for: dot.diameter)
-            view.layer.borderWidth = endpoint.isOrigin ? dot.originBorder : dot.destinationBorder
+            view.layer.borderWidth = dot.destinationBorder
             view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = endpoint.isOrigin ? Theme.origin : Theme.accent
-            let hasShadow = endpoint.isOrigin ? dot.originHasShadow : dot.destinationHasShadow
-            view.layer.shadowColor = hasShadow ? UIColor.black.cgColor : nil
-            view.layer.shadowOpacity = hasShadow ? Float(dot.shadowOpacity) : 0
+            view.backgroundColor = Theme.accent
+            view.layer.shadowColor = dot.destinationHasShadow ? UIColor.black.cgColor : nil
+            view.layer.shadowOpacity = dot.destinationHasShadow ? Float(dot.shadowOpacity) : 0
             view.layer.shadowRadius = dot.shadowRadius
             view.layer.shadowOffset = CGSize(width: 0, height: dot.shadowOffsetY)
-            view.isAccessibilityElement = true
+            view.isAccessibilityElement = destinationPin == nil
             view.accessibilityLabel = endpoint.title
             return view
         }

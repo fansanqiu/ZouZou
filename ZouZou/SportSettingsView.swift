@@ -9,8 +9,6 @@ struct SportSettingsView: View {
     let confirm: (CGRect?) -> Void
     var buttonDriver = LiquidGlassButtonDriver()
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
-    /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
-    var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var liveMinutes: Int?
@@ -65,13 +63,9 @@ struct SportSettingsView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                if let headerAccessory {
-                    headerAccessory
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
+                Color.clear.frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
             Text(model.settingsSubtitle)
                 .font(.subheadline)

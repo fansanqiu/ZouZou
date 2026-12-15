@@ -8,15 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		100000000000000000000130 /* PlannerMapViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000130 /* PlannerMapViewport.swift */; };
-		100000000000000000000131 /* RecenterModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000131 /* RecenterModel.swift */; };
 		100000000000000000000132 /* PlannerMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000132 /* PlannerMapCamera.swift */; };
 		100000000000000000000133 /* PickerInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000133 /* PickerInput.swift */; };
 		100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000134 /* RouteMapViewCoordinator.swift */; };
 		100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000135 /* PickerGestureRecognizers.swift */; };
 		100000000000000000000136 /* PickerPinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000136 /* PickerPinView.swift */; };
 		100000000000000000000137 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000137 /* LocationService.swift */; };
-		100000000000000000000138 /* PlannerLocationTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000138 /* PlannerLocationTap.swift */; };
-		100000000000000000000146 /* PlannerLocationTapModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000146 /* PlannerLocationTapModel.swift */; };
 		100000000000000000000147 /* PanelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000147 /* PanelGeometry.swift */; };
 		100000000000000000000148 /* PreferenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000148 /* PreferenceStore.swift */; };
 		100000000000000000000139 /* ServiceProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000139 /* ServiceProtocols.swift */; };
@@ -39,7 +36,6 @@
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
 		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
-		1000000000000000000000BB /* RecenterButtonLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BB /* RecenterButtonLayer.swift */; };
 		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
 		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
@@ -100,15 +96,12 @@
 
 /* Begin PBXFileReference section */
 		200000000000000000000130 /* PlannerMapViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapViewport.swift; sourceTree = "<group>"; };
-		200000000000000000000131 /* RecenterModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecenterModel.swift; sourceTree = "<group>"; };
 		200000000000000000000132 /* PlannerMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapCamera.swift; sourceTree = "<group>"; };
 		200000000000000000000133 /* PickerInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerInput.swift; sourceTree = "<group>"; };
 		200000000000000000000134 /* RouteMapViewCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapViewCoordinator.swift; sourceTree = "<group>"; };
 		200000000000000000000135 /* PickerGestureRecognizers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerGestureRecognizers.swift; sourceTree = "<group>"; };
 		200000000000000000000136 /* PickerPinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerPinView.swift; sourceTree = "<group>"; };
 		200000000000000000000137 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
-		200000000000000000000138 /* PlannerLocationTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerLocationTap.swift; sourceTree = "<group>"; };
-		200000000000000000000146 /* PlannerLocationTapModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerLocationTapModel.swift; sourceTree = "<group>"; };
 		200000000000000000000147 /* PanelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelGeometry.swift; sourceTree = "<group>"; };
 		200000000000000000000148 /* PreferenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferenceStore.swift; sourceTree = "<group>"; };
 		200000000000000000000139 /* ServiceProtocols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceProtocols.swift; sourceTree = "<group>"; };
@@ -134,7 +127,6 @@
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
-		2000000000000000000000BB /* RecenterButtonLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecenterButtonLayer.swift; sourceTree = "<group>"; };
 		2000000000000000000000BC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
@@ -221,7 +213,6 @@
 				200000000000000000000007 /* PlannerModel.swift */,
 				20000000000000000000000C /* Navigation.swift */,
 				2000000000000000000000B9 /* SheetTopReporter.swift */,
-				2000000000000000000000BB /* RecenterButtonLayer.swift */,
 				2000000000000000000000BC /* OnboardingView.swift */,
 				200000000000000000000105 /* NavigationPanelLayout.swift */,
 				200000000000000000000011 /* CalculatingCardView.swift */,
@@ -252,15 +243,12 @@
 				200000000000000000000092 /* UserCenterView.swift */,
 				200000000000000000000046 /* PrivacyInfo.xcprivacy */,
 				200000000000000000000130 /* PlannerMapViewport.swift */,
-				200000000000000000000131 /* RecenterModel.swift */,
 				200000000000000000000132 /* PlannerMapCamera.swift */,
 				200000000000000000000133 /* PickerInput.swift */,
 				200000000000000000000134 /* RouteMapViewCoordinator.swift */,
 				200000000000000000000135 /* PickerGestureRecognizers.swift */,
 				200000000000000000000136 /* PickerPinView.swift */,
 				200000000000000000000137 /* LocationService.swift */,
-				200000000000000000000138 /* PlannerLocationTap.swift */,
-				200000000000000000000146 /* PlannerLocationTapModel.swift */,
 				200000000000000000000147 /* PanelGeometry.swift */,
 				200000000000000000000148 /* PreferenceStore.swift */,
 				200000000000000000000139 /* ServiceProtocols.swift */,
@@ -447,7 +435,6 @@
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
 				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
-				1000000000000000000000BB /* RecenterButtonLayer.swift in Sources */,
 				1000000000000000000000BC /* OnboardingView.swift in Sources */,
 				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
@@ -477,15 +464,12 @@
 				100000000000000000000091 /* UserCenter.swift in Sources */,
 				100000000000000000000092 /* UserCenterView.swift in Sources */,
 				100000000000000000000130 /* PlannerMapViewport.swift in Sources */,
-				100000000000000000000131 /* RecenterModel.swift in Sources */,
 				100000000000000000000132 /* PlannerMapCamera.swift in Sources */,
 				100000000000000000000133 /* PickerInput.swift in Sources */,
 				100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */,
 				100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */,
 				100000000000000000000136 /* PickerPinView.swift in Sources */,
 				100000000000000000000137 /* LocationService.swift in Sources */,
-				100000000000000000000138 /* PlannerLocationTap.swift in Sources */,
-				100000000000000000000146 /* PlannerLocationTapModel.swift in Sources */,
 				100000000000000000000147 /* PanelGeometry.swift in Sources */,
 				100000000000000000000148 /* PreferenceStore.swift in Sources */,
 				100000000000000000000139 /* ServiceProtocols.swift in Sources */,

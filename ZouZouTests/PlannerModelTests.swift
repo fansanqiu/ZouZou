@@ -1361,14 +1361,12 @@ struct PlannerModelTests {
     // MARK: - 统一的定位未开启提示
 
     @Test(arguments: [
-        (PlannerLocationError.denied, deniedLocationNotice as LocationNotice?),
+        (PlannerLocationError.denied, deniedLocationNotice),
         (.servicesOff, servicesOffLocationNotice),
         (.preciseRequired, approximateLocationNotice),
-        (.unavailable, nil as LocationNotice?),
-        (.lowAccuracy, nil),
     ])
-    func recenterFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
-        error: PlannerLocationError, expected: LocationNotice?
+    func locationBlockedFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
+        error: PlannerLocationError, expected: LocationNotice
     ) {
         #expect(error.notice == expected)
     }

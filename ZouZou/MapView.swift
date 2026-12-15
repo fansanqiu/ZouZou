@@ -25,20 +25,11 @@ struct RouteMapView: UIViewRepresentable {
     let isWideLayout: Bool
     let plannerSheetHeight: CGFloat
     let plannerMapInteractive: Bool
-    let plannerLocationRequest: PlannerLocationRequest
-    /// Each change returns the picker to the default scale about the pin.
-    let scaleResetRequest: Int
     let plannerTransitionDetentFraction: CGFloat?
-    /// 「回到原位」浮层上边缘在地图坐标里的位置；按钮不显示时为 nil。
-    let plannerRecenterTop: CGFloat?
     let navigationObscuredTop: CGFloat
     let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool
-    let onPlannerViewport: (PlannerMapViewport) -> Void
     let onUserCameraGesture: () -> Void
-    let claimPlannerLocation: (UUID, PlannerLocationFix) -> Bool
-    let onPlannerLocationApplied: (UUID, Bool) -> Void
-    let onRecenterNeed: (RecenterNeed) -> Void
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
     let onSelectRoute: (UUID) -> Void
@@ -56,7 +47,7 @@ struct RouteMapView: UIViewRepresentable {
         map.isPitchEnabled = false
         map.showsCompass = true
         map.showsScale = true
-        // 当前位置蓝点保持系统蓝（区别于转青蓝的起点）；不复用 Theme.origin。
+        // 当前位置蓝点保持系统蓝；不复用 Theme.origin。
         map.tintColor = .systemBlue
         let coordinator = context.coordinator
         coordinator.install(on: map)
@@ -97,9 +88,7 @@ struct RouteMapView: UIViewRepresentable {
         var highlighted = false
     }
 
-    final class Endpoint: MKPointAnnotation {
-        var isOrigin = false
-    }
+    final class Endpoint: MKPointAnnotation {}
 
     final class DestinationPin: MKPointAnnotation {}
 }

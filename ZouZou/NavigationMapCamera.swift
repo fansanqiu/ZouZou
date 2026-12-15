@@ -114,8 +114,8 @@ enum NavigationOverview {
 
     /// 被遮住区域之外再留的边距。
     static let margin: Double = 30
-    /// 终点圆点的半径（外径 18）。底边距要多留这一截，否则南北向长路线按高凑满时，
-    /// 圆点的下半 9 点会压进面板里——只剩 21 点可见，设计下限是 30。
+    /// 终点圆点的预留半径（9）。故意不随实际绘制的外径（6pt）变：底边距要多留这一截，
+    /// 否则南北向长路线按高凑满时，终点会贴进面板里——设计下限是留 30 点可见。
     static let endDotRadius: Double = 9
     static let sideMargin: Double = 32
 
@@ -144,20 +144,17 @@ enum NavigationOverview {
     }
 }
 
-/// 地图上的起点和终点圆点。外径固定 18，白描边算在外径里，加描边点不会变大。
+/// 地图上的终点圆点。外径固定 6，白描边算在外径里，加描边点不会变大。
 enum EndpointDotStyle {
-    static let diameter: Double = 18
-    /// 起点在规划页当中心图钉的落点用，描边粗一点才压得住。
-    static let originBorder: Double = 3
-    /// 终点是导航里的目的地，描边细一点，跟位置点的蓝点同一档。
-    static let destinationBorder: Double = 1.5
+    static let diameter: Double = 6
+    /// 终点是导航里的目的地，白边细一点，6pt 的点才留得住实心。
+    static let destinationBorder: Double = 1
     /// 白描边压在白色路面上对比只有 1.34:1，等于看不见（12-09 Colo 实测），
-    /// 这件事交给阴影：半径 0.5 在图上量不出来，改 2.5、黑 12%。
-    static let shadowRadius: Double = 2.5
+    /// 这件事交给阴影：半径跟着点缩到 1.5、黑 12%，否则 6pt 的点会被自己的光晕糊掉。
+    static let shadowRadius: Double = 1.5
     static let shadowOpacity: Double = 0.12
     static let shadowOffsetY: Double = 1
     static let destinationHasShadow = true
-    static let originHasShadow = false
 
     static func cornerRadius(for diameter: Double) -> Double { diameter / 2 }
 }
