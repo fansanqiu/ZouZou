@@ -29,9 +29,9 @@ enum NavigationPanelMetrics {
                       calendar.component(.minute, from: date))
     }
 
-    /// 一位小数的公里数，如「3.7」。
+    /// 一位小数的公里数，如「3.7」；数值格式沿用 `Formatting`。
     static func kilometersText(meters: Double) -> String {
-        String(format: "%.1f", max(0, meters) / 1_000)
+        Formatting.kilometers(meters: meters)
     }
 
     static func arrivalLabel(
@@ -43,7 +43,7 @@ enum NavigationPanelMetrics {
     }
 
     static func minutesLabel(seconds: TimeInterval) -> String {
-        "\(remainingMinutes(seconds: seconds)) 分钟"
+        Formatting.minutes(remainingMinutes(seconds: seconds))
     }
 
     static func kilometersLabel(meters: Double) -> String {

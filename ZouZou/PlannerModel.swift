@@ -403,6 +403,8 @@ final class PlannerModel {
         case unavailable
     }
 
+    /// 换一批要避开的签名条数：最近规划出来的这么多条路线不再给。
+    private nonisolated static let recentSignatureLimit = 10
     /// 留在设置页时定位偏移超过这个距离（米）才重算最短时间。
     nonisolated static let floorRefreshDistance: Double = 200
     /// 点「开始」时起点偏移不超过这个距离（米）才复用设置页取得的直达路线，保证路线起点就在脚下。
@@ -905,12 +907,11 @@ final class PlannerModel {
         planDestination = place
         selectedRouteID = result.recommendedRouteID
         for route in result.routes {
-            let signature = RoutePlanner.routeSignature(for: route)
-            recentRouteSignatures.removeAll { $0 == signature }
-            recentRouteSignatures.append(signature)
-        }
-        if recentRouteSignatures.count > 10 {
-            recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
+            RoutePlanner.rememberSignature(
+                RoutePlanner.routeSignature(for: route),
+                in: &recentRouteSignatures,
+                limit: Self.recentSignatureLimit
+            )
         }
         cancelPlanTimeout()
         guard page == .calculating else { return }

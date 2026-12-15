@@ -29,18 +29,18 @@ struct EndCardTests {
         seconds: TimeInterval,
         startedAt: Date? = nil,
         endedAt: Date = Date(timeIntervalSince1970: 1_800_000_000)
-    ) -> WorkoutSummary {
-        WorkoutSummary(
-            activity: .running,
-            targetMinutes: 30,
-            elapsedSeconds: seconds,
-            travelledMeters: 3_720,
-            coordinates: [Coordinate(latitude: 31.23, longitude: 121.47)],
-            destinationName: "人民公园",
-            endedEarly: false,
-            targetPaceSecondsPerKilometer: 360,
+    ) -> HistoryRecord {
+        HistoryRecord(
+            startedAt: startedAt ?? endedAt,
             endedAt: endedAt,
-            startedAt: startedAt ?? endedAt
+            activity: .running,
+            elapsedSeconds: seconds,
+            meters: 3_720,
+            plannedCoordinates: [Coordinate(latitude: 31.23, longitude: 121.47)],
+            destinationName: "人民公园",
+            targetMinutes: 30,
+            endedEarly: false,
+            targetPaceSecondsPerKilometer: 360
         )
     }
 

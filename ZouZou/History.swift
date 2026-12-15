@@ -1,7 +1,8 @@
 import Foundation
 
-/// 一条历史记录：满 5 分钟的一次运动，从结束卡片的小结得来，只存在这台手机上。
+/// 一趟的记录：结束卡片的小结与历史记录是同一份数据，只是存在期不同——卡片当场用完即弃，满 5 分钟的才落盘。
 struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
+    /// 小结点「完成」和时间线共用同一个 id：卡片上的震动、历史里的一行都认它。
     let id: UUID
     let startedAt: Date
     let endedAt: Date
@@ -10,14 +11,56 @@ struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     let elapsedSeconds: TimeInterval
     /// 实际走过的距离（米）。
     let meters: Double
-    /// 平均速度（公里/时）；距离太短算不出时为 nil，规则与结束卡片相同。
+    /// 平均速度（公里/时）；距离太短算不出时为 nil，规则与结束卡片相同。构造时按 `EndCardFormatting.kilometersPerHour` 算出，读旧文件时取存下来的值。
     let averageKilometersPerHour: Double?
     /// 规划时的整条路线（Apple 地图返回的路线点，不是实际走过的）。
     let plannedCoordinates: [Coordinate]
-    /// 导航中逐点累积的实际轨迹，写入前已按 `HistoryTrack.minimumSpacingMeters` 抽样；1.3 之前的记录为空。
-    let travelledCoordinates: [Coordinate]
+    /// 导航中逐点累积的实际轨迹（未抽样，卡片上的路线小图用它）；落盘前按 `HistoryTrack.minimumSpacingMeters` 抽样。
+    var travelledCoordinates: [Coordinate]
     /// 终点名；绕圈为 nil。
     let destinationName: String?
+
+    // 小结点评用的三项：只有当场的那一趟有值，不落盘（历史界面不读）。
+    /// 期望总时长（分钟）。
+    var targetMinutes: Int = 0
+    /// 点按「结束」提前结束（没到终点）。
+    var endedEarly: Bool = false
+    /// 所选配速（秒/公里）；点评快慢用。骑行也换算成分/公里。
+    var targetPaceSecondsPerKilometer: Double = 0
+
+    init(
+        id: UUID = UUID(),
+        startedAt: Date,
+        endedAt: Date,
+        activity: Activity,
+        elapsedSeconds: TimeInterval,
+        meters: Double,
+        plannedCoordinates: [Coordinate],
+        travelledCoordinates: [Coordinate] = [],
+        destinationName: String?,
+        targetMinutes: Int = 0,
+        endedEarly: Bool = false,
+        targetPaceSecondsPerKilometer: Double = 0
+    ) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.activity = activity
+        self.elapsedSeconds = elapsedSeconds
+        self.meters = meters
+        self.averageKilometersPerHour = EndCardFormatting.kilometersPerHour(seconds: elapsedSeconds, meters: meters)
+        self.plannedCoordinates = plannedCoordinates
+        self.travelledCoordinates = travelledCoordinates
+        self.destinationName = destinationName
+        self.targetMinutes = targetMinutes
+        self.endedEarly = endedEarly
+        self.targetPaceSecondsPerKilometer = targetPaceSecondsPerKilometer
+    }
+
+    /// 未满 5 分钟（结束卡片的未成功）不入历史。
+    var belongsInHistory: Bool {
+        EndCardVariant(elapsedSeconds: elapsedSeconds) == .success
+    }
 }
 
 /// 实际轨迹的抽样：控制 500 条长期记录的文件体积。
@@ -87,23 +130,11 @@ extension HistoryRecord {
 }
 
 extension HistoryRecord {
-    /// 未满 5 分钟（结束卡片的未成功）不入历史，返回 nil。
-    init?(summary: WorkoutSummary) {
-        guard EndCardVariant(elapsedSeconds: summary.elapsedSeconds) == .success else { return nil }
-        self.init(
-            id: UUID(),
-            startedAt: summary.startedAt,
-            endedAt: summary.endedAt,
-            activity: summary.activity,
-            elapsedSeconds: summary.elapsedSeconds,
-            meters: summary.travelledMeters,
-            averageKilometersPerHour: EndCardFormatting.kilometersPerHour(
-                seconds: summary.elapsedSeconds, meters: summary.travelledMeters
-            ),
-            plannedCoordinates: summary.coordinates,
-            travelledCoordinates: HistoryTrack.sampled(summary.travelledCoordinates),
-            destinationName: summary.destinationName
-        )
+    /// 落盘前按最小间距抽样实际轨迹；小结当场画路线用的仍是未抽样的原始轨迹。
+    var sampledForStorage: HistoryRecord {
+        var record = self
+        record.travelledCoordinates = HistoryTrack.sampled(travelledCoordinates)
+        return record
     }
 }
 
@@ -144,9 +175,9 @@ struct HistoryStore: Sendable {
         return try JSONDecoder().decode([HistoryRecord].self, from: data)
     }
 
-    /// 追加一条；超过 500 条时丢掉最早的。
+    /// 追加一条；超过 500 条时丢掉最早的。实际轨迹在这一步抽样，写进去的总是抽样过的。
     func append(_ record: HistoryRecord) throws {
-        try write(Array((all() + [record]).suffix(Self.limit)))
+        try write(Array((all() + [record.sampledForStorage]).suffix(Self.limit)))
     }
 
     /// 删掉一条；找不到就什么都不做。

@@ -105,12 +105,11 @@ extension NavigationController {
     }
 
     func rememberRoute(_ route: RouteCandidate) {
-        let signature = RoutePlanner.routeSignature(for: route)
-        recentRouteSignatures.removeAll { $0 == signature }
-        recentRouteSignatures.append(signature)
-        if recentRouteSignatures.count > RouteRefresh.candidateMemory {
-            recentRouteSignatures.removeFirst(recentRouteSignatures.count - RouteRefresh.candidateMemory)
-        }
+        RoutePlanner.rememberSignature(
+            RoutePlanner.routeSignature(for: route),
+            in: &recentRouteSignatures,
+            limit: RouteRefresh.candidateMemory
+        )
     }
 
     /// 「换一条」（只在导航面板展开时可用）：

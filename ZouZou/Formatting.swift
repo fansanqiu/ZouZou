@@ -1,11 +1,21 @@
 import SwiftUI
 import UIKit
 
-/// 界面共用的时长与距离文案。
+/// 界面共用的时长与距离文案：数值格式只在这里实现一份，别处的同名格式都是它的薄包装。
 enum Formatting {
+    /// 整分钟：「32 分钟」。
+    static func minutes(_ value: Int) -> String {
+        "\(value) 分钟"
+    }
+
     /// 预计耗时：四舍五入到整分钟。
     static func duration(_ seconds: TimeInterval) -> String {
-        "\(Int((seconds / 60).rounded())) 分钟"
+        minutes(Int((seconds / 60).rounded()))
+    }
+
+    /// 一位小数的公里数，不带单位：「3.7」。不足一米按 0 算。
+    static func kilometers(meters: Double) -> String {
+        String(format: "%.1f", max(0, meters) / 1_000)
     }
 
     /// 不到 1 公里显示整数米，否则显示一位小数的公里。
@@ -34,17 +44,21 @@ enum Formatting {
             : String(format: "%02d:%02d", minutes, secs)
     }
 
+    /// 秒/公里 → 「6:01」（分:秒）。
+    static func pace(secondsPerKilometer: Double) -> String {
+        let perKilometer = Int(secondsPerKilometer.rounded())
+        return String(format: "%d:%02d", perKilometer / 60, perKilometer % 60)
+    }
+
     /// 平均配速：跑步与骑行都是「6:01」（分:秒/公里）。距离不到 10 米或用时不到 1 秒时为「--」，绝不显示「0:00」。
     static func averagePace(meters: Double, seconds: TimeInterval, activity: Activity) -> String {
         guard meters >= 10, seconds >= 1 else { return "--" }
-        let perKilometer = Int((seconds / (meters / 1_000)).rounded())
-        return String(format: "%d:%02d", perKilometer / 60, perKilometer % 60)
+        return pace(secondsPerKilometer: seconds / (meters / 1_000))
     }
 
     /// 分:秒。骑行配速（公里/时）也换算成骑一公里用多少分钟，如 20 公里/时 = 「3:00」。
     static func paceMinutesPerKilometer(_ pace: Pace) -> String {
-        let secondsPerKilometer = Int((pace.duration(for: 1_000)).rounded())
-        return String(format: "%d:%02d", secondsPerKilometer / 60, secondsPerKilometer % 60)
+        self.pace(secondsPerKilometer: pace.duration(for: 1_000))
     }
 
 }

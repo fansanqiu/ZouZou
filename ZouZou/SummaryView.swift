@@ -1,85 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// 一次运动的小结：在结束或到达时、导航状态清空之前记下。
-struct WorkoutSummary: Identifiable, Equatable {
-    let id = UUID()
-    let activity: Activity
-    let targetMinutes: Int
-    let elapsedSeconds: TimeInterval
-    let travelledMeters: Double
-    /// 规划路线（Apple 地图返回的整条路线）。
-    let coordinates: [Coordinate]
-    /// 导航中逐点累积的实际轨迹（未抽样）；写历史时才按间距抽样。
-    var travelledCoordinates: [Coordinate] = []
-    /// 终点名；绕圈为 nil。
-    let destinationName: String?
-    /// 点按「结束」提前结束（没到终点）。
-    var endedEarly: Bool = false
-    /// 所选配速（秒/公里）；点评快慢用。骑行也换算成分/公里。
-    var targetPaceSecondsPerKilometer: Double = 0
-    /// 结束时间。
-    var endedAt: Date = .now
-    /// 出发时间（导航开始那一刻）：结束卡片的日期行按它算，不按结束时间。
-    var startedAt: Date = .now
-
-    var isLoop: Bool { destinationName == nil }
-
-    /// 「跑完了」/「骑完了」/「走完了」；提前结束「这次先到这里」。
-    var title: String {
-        if endedEarly { return "这次先到这里" }
-        return "\(activity.verb)完了"
-    }
-
-    /// 「目标 30 分钟，用时 30:42」。
-    var subtitle: String {
-        "目标 \(targetMinutes) 分钟，用时 \(Formatting.elapsed(elapsedSeconds))"
-    }
-
-    /// 平均配速：跑步、骑行都写分:秒/公里。
-    var averagePace: String {
-        Formatting.averagePace(meters: travelledMeters, seconds: elapsedSeconds, activity: activity)
-    }
-
-    /// 即时点评（v25 §5）：只由本次数据算出，不存储不比较历史；一条命中即止。
-    var comment: String? {
-        let elapsedMinutes = Int((elapsedSeconds / 60).rounded())
-        // 提前结束：只陈述长短。
-        if endedEarly {
-            let short = targetMinutes - elapsedMinutes
-            guard short > 0 else { return nil }
-            return String(format: "这次 %d 分钟，比目标短了 %d 分钟。", elapsedMinutes, short)
-        }
-        // 用时在目标 ±10%（压线）：达成，配速点评在它后面（v25 §5）。
-        if elapsedSeconds >= TimeInterval(targetMinutes) * 60 * 0.9,
-           elapsedSeconds <= TimeInterval(targetMinutes) * 60 * 1.1 {
-            return String(format: "目标 %d 分钟，用时 %@，压线。", targetMinutes, Formatting.elapsed(elapsedSeconds))
-        }
-        // 配速比较：平均配速换算成分:秒/公里。
-        if targetPaceSecondsPerKilometer > 0, travelledMeters >= 10 {
-            let perKm = Int((elapsedSeconds / (travelledMeters / 1_000)).rounded())
-            let actual = String(format: "%d:%02d", perKm / 60, perKm % 60)
-            let target = String(
-                format: "%d:%02d",
-                Int(targetPaceSecondsPerKilometer) / 60,
-                Int(targetPaceSecondsPerKilometer) % 60
-            )
-            let difference = Int(targetPaceSecondsPerKilometer) - perKm
-            if difference > 0 {
-                return String(format: "平均配速 %@，比目标 %@ 快了 %d 秒。", actual, target, difference)
-            }
-            if difference < 0 {
-                return String(format: "配速 %@，比目标慢了 %d 秒。", actual, -difference)
-            }
-        }
-        // 绕圈完成：只陈述距离。
-        if isLoop {
-            return String(format: "绕了一圈回到起点，距离 %@。", Formatting.distance(travelledMeters))
-        }
-        return nil
-    }
-}
-
 /// 结束卡片（全屏）：一句文案、路线小图、距离 / 时长 / 配速。
 /// 成功（≥ 5:00）与未成功都是：「完成」。
 struct SummaryView: View {
@@ -93,7 +14,7 @@ struct SummaryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private var summary: WorkoutSummary { session.summary }
+    private var summary: HistoryRecord { session.summary }
     private var variant: EndCardVariant { session.variant }
 
     var body: some View {
@@ -120,7 +41,7 @@ struct SummaryView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
 
-                    RouteThumbnail(coordinates: summary.travelledCoordinates, isLoop: summary.isLoop, lineWidth: 4, plannedCoordinates: summary.coordinates)
+                    RouteThumbnail(coordinates: summary.travelledCoordinates, isLoop: summary.isLoop, lineWidth: 4, plannedCoordinates: summary.plannedCoordinates)
                         .padding(15)
                         .frame(height: 150)
                         .frame(maxWidth: .infinity)
@@ -140,8 +61,8 @@ struct SummaryView: View {
                             }
                             stat(
                                 EndCardCopy.speedLabel,
-                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.travelledMeters),
-                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.travelledMeters)
+                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.meters),
+                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.meters)
                             )
                         }
 
@@ -205,7 +126,7 @@ struct SummaryView: View {
 
     @ViewBuilder
     private var distanceAndDuration: some View {
-        stat(EndCardCopy.distanceLabel, EndCardFormatting.distanceStat(meters: summary.travelledMeters))
+        stat(EndCardCopy.distanceLabel, EndCardFormatting.distanceStat(meters: summary.meters))
         stat(EndCardCopy.durationLabel, EndCardFormatting.durationStat(seconds: summary.elapsedSeconds, variant: variant))
     }
 

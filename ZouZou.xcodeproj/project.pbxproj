@@ -24,8 +24,7 @@
 		10000000000000000000013E /* NavigationMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000013E /* NavigationMapCamera.swift */; };
 		10000000000000000000013F /* NavigationTurnCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000013F /* NavigationTurnCopy.swift */; };
 		1000000000000000000A40B1 /* EndCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A40F1 /* EndCardTests.swift */; };
-		1000000000000000000A20B1 /* EndCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A20F1 /* EndCardModel.swift */; };
-		1000000000000000000A10B1 /* EndCardCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000A10F1 /* EndCardCopy.swift */; };
+		1000000000000000000AE0B1 /* EndCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000AE0F1 /* EndCard.swift */; };
 		100000000000000000000060 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000060 /* Assets.xcassets */; };
 		100000000000000000000001 /* ZouZouApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* ZouZouApp.swift */; };
 		100000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* ContentView.swift */; };
@@ -114,8 +113,7 @@
 		20000000000000000000013E /* NavigationMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationMapCamera.swift; sourceTree = "<group>"; };
 		20000000000000000000013F /* NavigationTurnCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationTurnCopy.swift; sourceTree = "<group>"; };
 		2000000000000000000A40F1 /* EndCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardTests.swift; sourceTree = "<group>"; };
-		2000000000000000000A20F1 /* EndCardModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardModel.swift; sourceTree = "<group>"; };
-		2000000000000000000A10F1 /* EndCardCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCardCopy.swift; sourceTree = "<group>"; };
+		2000000000000000000AE0F1 /* EndCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCard.swift; sourceTree = "<group>"; };
 		200000000000000000000060 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000000000000000000001 /* ZouZouApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZouZouApp.swift; sourceTree = "<group>"; };
 		200000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -223,8 +221,7 @@
 				200000000000000000000011 /* CalculatingCardView.swift */,
 				2000000000000000000000F1 /* SportSettingsView.swift */,
 				2000000000000000000000F2 /* SummaryView.swift */,
-				2000000000000000000A20F1 /* EndCardModel.swift */,
-				2000000000000000000A10F1 /* EndCardCopy.swift */,
+				2000000000000000000AE0F1 /* EndCard.swift */,
 				200000000000000000000010 /* DestinationPickerView.swift */,
 				20000000000000000000000F /* NavigationOverlay.swift */,
 				200000000000000000000056 /* NavigationPanelLogic.swift */,
@@ -447,8 +444,7 @@
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
-				1000000000000000000A20B1 /* EndCardModel.swift in Sources */,
-				1000000000000000000A10B1 /* EndCardCopy.swift in Sources */,
+				1000000000000000000AE0B1 /* EndCard.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
 				10000000000000000000000D /* NavigationOverlay.swift in Sources */,
 				100000000000000000000056 /* NavigationPanelLogic.swift in Sources */,

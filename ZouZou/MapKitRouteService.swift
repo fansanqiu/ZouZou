@@ -20,6 +20,9 @@ struct MapKitRouteService: RouteProvider {
     typealias Calculate = @Sendable (Coordinate, Coordinate, MKDirectionsTransportType) async throws -> Leg
     private let calculate: Calculate
 
+    /// 转向提示落点的容差（米）：Apple 的步骤锚点离最近的路线点不超过它，才算同一条路上的同一个位置。
+    static let stepAnchorMatchDistance: Double = 30
+
     init(calculate: @escaping Calculate = Self.calculateLeg) {
         self.calculate = calculate
     }
@@ -77,7 +80,7 @@ struct MapKitRouteService: RouteProvider {
             // Match each instruction at the start of its own Apple step, in travel order.
             guard let index = points.indices.dropFirst(lowerBound).min(by: {
                 points[$0].distance(to: location) < points[$1].distance(to: location)
-            }), points[index].distance(to: location) <= 30 else { continue }
+            }), points[index].distance(to: location) <= Self.stepAnchorMatchDistance else { continue }
             lowerBound = index
             guard index < points.count - 1 else { continue }
             if steps.last?.shapeIndex == index {

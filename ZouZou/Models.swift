@@ -10,18 +10,9 @@ struct Coordinate: Codable, Hashable, Sendable {
     }
 
     /// 从本点朝某方位走一段距离后的坐标（米，正北为 0°，顺时针）。
+    /// 实现放在 `RoutePlanner.destinationPoint`，这里只是转发，两处不再各算一遍。
     func point(bearingDegrees: Double, distanceMeters: Double) -> Coordinate {
-        let radius = 6_371_000.0
-        let angular = distanceMeters / radius
-        let bearing = bearingDegrees * .pi / 180
-        let latitude = self.latitude * .pi / 180
-        let longitude = self.longitude * .pi / 180
-        let resultLatitude = asin(sin(latitude) * cos(angular) + cos(latitude) * sin(angular) * cos(bearing))
-        let resultLongitude = longitude + atan2(
-            sin(bearing) * sin(angular) * cos(latitude),
-            cos(angular) - sin(latitude) * sin(resultLatitude)
-        )
-        return Coordinate(latitude: resultLatitude * 180 / .pi, longitude: resultLongitude * 180 / .pi)
+        RoutePlanner.destinationPoint(from: self, bearingDegrees: bearingDegrees, distanceMeters: distanceMeters)
     }
 
     /// 两点间的大地距离（米）。
@@ -211,9 +202,12 @@ extension Place {
     /// 是否为大头针所在位置。
     var isPin: Bool { id == Self.pinID }
 
-    /// 与另一个地点是否是同一个地方：编号相同（大头针位置的编号都一样，不算），或相距不到 30 米。
+    /// 同一个地方的判定半径（米）：两个坐标相距不到它就算同一个地方，与编号无关。
+    static let samePlaceRadius: Double = 30
+
+    /// 与另一个地点是否是同一个地方：编号相同（大头针位置的编号都一样，不算），或相距不到 `samePlaceRadius`。
     func isSamePlace(as other: Place) -> Bool {
-        (id == other.id && !isPin) || coordinate.distance(to: other.coordinate) < 30
+        (id == other.id && !isPin) || coordinate.distance(to: other.coordinate) < Self.samePlaceRadius
     }
 }
 

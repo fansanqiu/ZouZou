@@ -65,6 +65,7 @@ enum NavigationGeometry {
     /// 开始半径（米）：当前位置离路线起点不超过它才能开始导航。
     static let maximumStartDistance: Double = 200
     static let offRouteDistance: Double = 60
+    /// 大偏航半径（米）：偏出去这么多就不只是提示返回，而是重算路线。
     static let majorDeviationDistance: Double = 200
     /// 到达半径：离终点（绕圈即起点）不超过 30 米。
     static let arrivalRadius: Double = 30

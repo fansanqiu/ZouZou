@@ -127,7 +127,7 @@ struct ContentView: View {
 
     private var origin: Coordinate? { model.origin }
     private var isPickingDestination: Bool { model.page == .home && !navigation.isActive && model.plan == nil }
-    private var summary: WorkoutSummary? { endCard?.summary }
+    private var summary: HistoryRecord? { endCard?.summary }
     private var mapOrigin: Coordinate? {
         if isPickingDestination { return nil }
         return navigation.origin ?? (model.plan == nil ? origin : model.planOrigin)
@@ -1327,31 +1327,31 @@ struct ContentView: View {
             let travelled = navigation.travelledDistance
             // 实际轨迹同样在 navigation.stop() 之前取；隐藏地图期间也在累积。
             let travelledCoordinates = navigation.travelledCoordinates
-            let summary = WorkoutSummary(
+            let summary = HistoryRecord(
+                startedAt: navigation.startedAt ?? .now,
+                endedAt: .now,
                 activity: context.activity,
-                targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
                 elapsedSeconds: navigation.elapsedTime(),
-                travelledMeters: travelled,
-                coordinates: route.coordinates,
+                meters: travelled,
+                plannedCoordinates: route.coordinates,
                 travelledCoordinates: travelledCoordinates,
                 // 绕圈回到起点：小结不写终点名。
                 destinationName: context.isLoop ? nil : context.destination.name,
+                targetMinutes: Int((context.targetDurationSeconds / 60).rounded()),
                 endedEarly: !arrived,
-                targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer,
-                endedAt: .now,
-                startedAt: navigation.startedAt ?? .now
+                targetPaceSecondsPerKilometer: context.targetPaceSecondsPerKilometer
             )
             endCard = makeEndCard(summary: summary)
             // 满 5 分钟才入历史；文件可能有几 MB，放到后台写。写失败只少一条历史，不打扰用户。
-            if let record = HistoryRecord(summary: summary) {
-                Task.detached(priority: .utility) { try? HistoryStore().append(record) }
+            if summary.belongsInHistory {
+                Task.detached(priority: .utility) { try? HistoryStore().append(summary) }
             }
         }
         navigation.stop()
     }
 
     /// 抽文案、判断节日。
-    private func makeEndCard(summary: WorkoutSummary) -> EndCardSession {
+    private func makeEndCard(summary: HistoryRecord) -> EndCardSession {
         let variant = EndCardVariant(elapsedSeconds: summary.elapsedSeconds)
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = .current
