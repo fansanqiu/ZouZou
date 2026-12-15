@@ -94,9 +94,9 @@ enum Theme {
     static var alternateRoute: UIColor { current.alternateRoute }
     static var origin: UIColor { current.origin }
 
-    /// 选点大头针与运动设置页的终点针：主色圆（直径 20，白边 3，投影）+ 3×14 细杆，杆底就是落点。
+    /// 选点大头针与运动设置页的终点针：主色圆（直径 20，白边 3，投影）+ 3×20 细杆，杆底就是落点。
     static let centerPinImage: UIImage = {
-        let circle: CGFloat = 20, border: CGFloat = 3, stem = CGSize(width: 3, height: 14), pad: CGFloat = 4
+        let circle: CGFloat = 20, border: CGFloat = 3, stem = CGSize(width: 3, height: 20), pad: CGFloat = 4
         let outer = circle + border * 2
         let size = CGSize(width: outer + pad * 2, height: pad + outer + stem.height - border)
         let format = UIGraphicsImageRendererFormat()
