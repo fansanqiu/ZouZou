@@ -171,7 +171,7 @@ extension Place {
     /// 大头针所在位置的标识：选点页大头针行用它。
     static let pinID = "pin"
     /// 反向地理编码取不到名称时，大头针所在位置的名称。
-    static let unnamedPinName = "地图上的位置"
+    static let unnamedPinName = "无名小路"
     /// 大头针所在位置现成的名字。
     static let pinName = "大头针这里"
 

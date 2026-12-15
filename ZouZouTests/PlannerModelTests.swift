@@ -1009,12 +1009,13 @@ struct PlannerModelTests {
         routes: any RouteProvider,
         locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
         search: any PlaceSearching = StubPlaceSearch(),
-        planTimeout: Duration? = nil
+        planTimeout: Duration? = nil,
+        pinNameTimeout: Duration = .seconds(5)
     ) -> PlannerModel {
         PlannerModel(
             planner: RoutePlanner(routing: routes), placeSearch: search,
             preferences: isolatedPreferences(), locationState: locationState,
-            planTimeout: planTimeout, pinNameDelay: .zero
+            planTimeout: planTimeout, pinNameDelay: .zero, pinNameTimeout: pinNameTimeout
         )
     }
 
@@ -1171,6 +1172,32 @@ struct PlannerModelTests {
 
         model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
         #expect(model.pinAddress == .resolving)
+    }
+
+    @Test func pinNameRequestFailureAlertsOncePerPickerVisit() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  search: StubPinSearch(.failure(StubError())))
+        model.mapDidStop(at: Coordinate(latitude: 31.2, longitude: 121.4))
+        await model.updatePinName()
+        #expect(model.errorMessage != nil)
+
+        model.errorMessage = nil  // 用户点了「好」
+        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
+        await model.updatePinName()
+        #expect(model.pinAddress == .failed(Coordinate(latitude: 31.3, longitude: 121.5)))
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func pinNameTimeoutCountsAsRequestFailure() async {
+        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
+                                  search: StubHangingPinSearch(), pinNameTimeout: .zero)
+        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        model.mapDidStop(at: center)
+
+        await model.updatePinName()
+
+        #expect(model.pinAddress == .failed(center))
+        #expect(model.errorMessage != nil)
     }
 
     @Test func coordinateTextIsFourDecimalsAndSpokenTextTwo() {
@@ -1594,6 +1621,15 @@ private struct StubPinSearch: PlaceSearching {
     func namePin(at coordinate: Coordinate) async throws -> String { try result.get() }
 }
 
+/// 反向地理编码一直不返回：验证超时也算请求失败。
+private struct StubHangingPinSearch: PlaceSearching {
+    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] { [] }
+    func namePin(at coordinate: Coordinate) async throws -> String {
+        try await Task.sleep(for: .seconds(60))
+        return Place.unnamedPinName
+    }
+}
+
 /// 只数「请求授权」次数的定位管理器替身。
 private final class SpyLocationManager: CLLocationManager {
     private let status: CLAuthorizationStatus
@@ -1697,10 +1733,10 @@ struct MapKitPlaceServiceTests {
     @Test func pinFallsBackToUnnamedWhenNothingSpecificIsClose() {
         // 纯城市名（name == cityName）或没有单行地址时退回占位名。
         let cityOnly = MapKitPlaceService.GeocodedName(name: "Shanghai", singleLineAddress: "Shanghai, China", cityName: "Shanghai")
-        #expect(MapKitPlaceService.pinName(geocoded: cityOnly) == "地图上的位置")
+        #expect(MapKitPlaceService.pinName(geocoded: cityOnly) == "无名小路")
         let noAddress = MapKitPlaceService.GeocodedName(name: "Pudong", singleLineAddress: nil, cityName: "Shanghai")
-        #expect(MapKitPlaceService.pinName(geocoded: noAddress) == "地图上的位置")
-        #expect(MapKitPlaceService.pinName(geocoded: nil) == "地图上的位置")
+        #expect(MapKitPlaceService.pinName(geocoded: noAddress) == "无名小路")
+        #expect(MapKitPlaceService.pinName(geocoded: nil) == "无名小路")
     }
 
     @Test func pinIsStreetLevelUsesNameWhenItDiffersFromCity() {
@@ -1714,5 +1750,33 @@ struct MapKitPlaceServiceTests {
         #expect(MapKitPlaceService.category(for: .cafe) == .restaurant)
         #expect(MapKitPlaceService.category(for: .park) == nil)
         #expect(MapKitPlaceService.category(for: nil) == nil)
+    }
+}
+
+struct PinCardCopyTests {
+    private let center = Coordinate(latitude: 31.2, longitude: 121.5)
+
+    @Test func movingShowsLocatingAndIsNotTappable() {
+        let content = PinCardCopy.content(isPinMoving: true, address: .resolved("人民公园"))
+        #expect(content.title == "定位中…")
+        #expect(!content.isTappable)
+    }
+
+    @Test func resolvingShowsLocatingAndIsNotTappable() {
+        let content = PinCardCopy.content(isPinMoving: false, address: .resolving)
+        #expect(content.title == "定位中…")
+        #expect(!content.isTappable)
+    }
+
+    @Test func resolvedShowsTheNameAndStaysTappable() {
+        let content = PinCardCopy.content(isPinMoving: false, address: .resolved("人民公园"))
+        #expect(content.title == "人民公园")
+        #expect(content.isTappable)
+    }
+
+    @Test func failedShowsUnnamedAndStaysTappable() {
+        let content = PinCardCopy.content(isPinMoving: false, address: .failed(center))
+        #expect(content.title == Place.unnamedPinName)
+        #expect(content.isTappable)
     }
 }

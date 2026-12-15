@@ -42,7 +42,6 @@ struct DestinationPickerView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .animation(motion, value: model.searchResults.map(\.id))
-        .animation(motion, value: model.isLocatingPin)
         .animation(motion, value: model.homeRecents.map(\.id))
         // 定位入口出现与消失：开启「减弱动效」时不做动画。
         .animation(reduceMotion ? nil : Animation.default, value: model.locationNotice)
@@ -181,53 +180,35 @@ struct DestinationPickerView: View {
         }
     }
 
-    /// 大头针下的地址（反向地理编码的三态）+「去这里」。
+    /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名。
     private var pinCard: some View {
-        VStack(spacing: 0) {
-            if model.isLocatingPin {
-                rowContent(icon: PlaceIcon.pin, title: "正在定位…", detail: nil)
-                    .accessibilityElement(children: .combine)
-            } else {
-                Button {
-                    choosePin()
-                } label: {
-                    rowContent(icon: PlaceIcon.pin, title: pinTitle, detail: "去这里")
-                }
-                .buttonStyle(.plain)
-                // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
-                .disabled(!model.canAimAtDestination)
-            }
+        let content = PinCardCopy.content(isPinMoving: model.isLocatingPin, address: model.pinAddress)
+        return Button {
+            choosePin()
+        } label: {
+            rowContent(icon: PlaceIcon.pin, title: content.title, isTappable: content.isTappable)
         }
+        .buttonStyle(.plain)
+        // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
+        .disabled(!model.canAimAtDestination || !content.isTappable)
         .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16)
+        // 只有箭头的显隐需要过渡，文字是原地换。
+        .animation(motion, value: content.isTappable)
     }
 
-    private var pinTitle: String {
-        switch model.pinAddress {
-        case .resolving: "正在找这个位置…"
-        case .resolved(let name): name
-        // 裸坐标永远不当用户可见主标题：失败时显示占位名（Colo 规格三）。
-        case .failed: Place.unnamedPinName
-        }
-    }
-
-    private func rowContent(icon: PlaceIcon, title: String, detail: String?) -> some View {
+    private func rowContent(icon: PlaceIcon, title: String, isTappable: Bool) -> some View {
         HStack(spacing: 12) {
             icon
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let detail {
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(title)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
+                // 「定位中…」不是地点：藏起箭头但不改变占位，文字不会左右跳。
+                .opacity(isTappable ? 1 : 0)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 14)
