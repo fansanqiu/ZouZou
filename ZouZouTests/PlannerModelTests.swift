@@ -816,7 +816,7 @@ struct PlannerModelTests {
         #expect(model.durationFloor == 31)
         #expect(model.durationMinutes == 31)
         #expect(model.durationAdjustmentNotice == "你设的 20 分钟走不到这里，已按直达时长调整为 31 分钟。")
-        #expect(model.preferences.integer(forKey: "duration") == 20)
+        #expect(model.store.duration == 20)
         #expect(model.errorMessage == nil)
         #expect(model.plan != nil)
         #expect(model.navigationContext?.targetDurationSeconds == 1_860.0)
@@ -828,12 +828,12 @@ struct PlannerModelTests {
         let model = makeModel(routes: routes, durationMinutes: 20)
         await model.planning?.value
         #expect(model.durationMinutes == 31)
-        #expect(model.preferences.integer(forKey: "duration") == 20)
+        #expect(model.store.duration == 20)
 
         model.chooseDuration(50)
         await replan(model)
         #expect(model.durationMinutes == 50)
-        #expect(model.preferences.integer(forKey: "duration") == 50)
+        #expect(model.store.duration == 50)
         #expect(model.navigationContext?.targetDurationSeconds == 3_000.0)
     }
 
@@ -870,7 +870,7 @@ struct PlannerModelTests {
         #expect(model.durationFloor == 13)
         #expect(model.durationMinutes == 20)
         #expect(model.durationAdjustmentNotice == nil)
-        #expect(model.preferences.integer(forKey: "duration") == 20)
+        #expect(model.store.duration == 20)
     }
 
     // MARK: - 运动设置页的最短时间
@@ -892,7 +892,7 @@ struct PlannerModelTests {
         #expect(model.canAdjustDuration)
         #expect(model.durationRangeText == "最短 31 分钟 · 最长 12 小时")
         #expect(model.rememberedDuration == 20)
-        #expect(model.preferences.integer(forKey: "duration") == 20)
+        #expect(model.store.duration == 20)
     }
 
     @Test func settingsKeepsRememberedDurationAboveShortestTime() async {

@@ -99,54 +99,6 @@ struct NavigationPanelTests {
         #expect(NavigationPanelMetrics.remainingMinutes(seconds: seconds) == 32)
     }
 
-    // MARK: - 收起 / 展开
-
-    @Test func tappingHandleTogglesPanel() {
-        var state = NavigationPanelState.collapsed
-        #expect(!state.isExpanded)
-        state.toggle()
-        #expect(state == .expanded)
-        state.toggle()
-        #expect(state == .collapsed)
-    }
-
-    @Test func draggingUpExpandsAndDownCollapses() {
-        #expect(NavigationPanelState.afterDrag(
-            from: .collapsed, translation: -60
-        ) == .expanded)
-        #expect(NavigationPanelState.afterDrag(
-            from: .expanded, translation: 60
-        ) == .collapsed)
-    }
-
-    @Test func draggingPastTheEndKeepsTheCurrentState() {
-        #expect(NavigationPanelState.afterDrag(
-            from: .collapsed, translation: 60
-        ) == .collapsed)
-        #expect(NavigationPanelState.afterDrag(
-            from: .expanded, translation: -60
-        ) == .expanded)
-    }
-
-    @Test func smallDragKeepsTheCurrentState() {
-        #expect(NavigationPanelState.afterDrag(
-            from: .collapsed, translation: -10
-        ) == .collapsed)
-        #expect(NavigationPanelState.afterDrag(
-            from: .expanded, translation: 10
-        ) == .expanded)
-    }
-
-    @Test func predictedEndTranslationDecidesFlickDirection() {
-        // 手指只挪了 5pt，但甩得够快：按预测终点展开。
-        #expect(NavigationPanelState.afterDrag(
-            from: .collapsed, translation: -5, predictedEnd: -120
-        ) == .expanded)
-        #expect(NavigationPanelState.afterDrag(
-            from: .expanded, translation: 5, predictedEnd: 120
-        ) == .collapsed)
-    }
-
     // MARK: - 定位按钮：跟随 / 总览
 
     @Test func locateButtonTogglesBetweenFollowAndOverview() {

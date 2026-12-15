@@ -326,8 +326,8 @@ final class PlannerModel {
 
     private let placeSearch: any PlaceSearching
     private let planner: RoutePlanner
-    /// 偏好存储；测试时传入独立的 suite。
-    let preferences: UserDefaults
+    /// 偏好存储：读写与旧数据迁移都在它里面；测试时传入独立的 suite。
+    let store: PreferenceStore
     private var recentRouteSignatures: [String] = []
     /// 每次规划的代号；结果返回时代号不是最新的就丢弃。
     private var planGeneration = 0
@@ -352,29 +352,16 @@ final class PlannerModel {
         self.pinNameDelay = pinNameDelay
         self.planner = planner
         self.placeSearch = placeSearch
-        self.preferences = preferences
+        let store = PreferenceStore(defaults: preferences)
+        self.store = store
         self.locationState = locationState
-        let storedActivity = preferences.string(forKey: PreferenceKey.activity).flatMap(Activity.init(rawValue:))
-        activity = storedActivity ?? .cycling
+        activity = store.activity ?? .cycling
         // 配速始终取该运动的默认值，旧版本存下的配速不会混进来。
         pace = Pace.initial(for: activity)
-        let storedDuration = preferences.object(forKey: PreferenceKey.duration) as? Int
-        rememberedDuration = storedDuration.map(TargetDuration.sanitized) ?? TargetDuration.initial
-        mode = preferences.string(forKey: PreferenceKey.mode).flatMap(PlannerMode.init(rawValue:)) ?? .destination
-        // 定时往返已退场：旧用户存下的模式安全忽略，回到「去某地」。
-        if preferences.string(forKey: PreferenceKey.mode) == "timedTrip" {
-            mode = .destination
-            preferences.removeObject(forKey: PreferenceKey.mode)
-        }
-        MapKitStoredPlaces.migrate(in: preferences)
-        let storedDeparture = preferences.data(forKey: PreferenceKey.lastDeparture)
-        lastDeparture = storedDeparture.flatMap { try? JSONDecoder().decode(LastDeparture.self, from: $0) }
-        // 旧版「定时往返」的出发记录不再可用：丢掉它，其余偏好（运动、时长、最近使用）不动。
-        if lastDeparture == nil, let storedDeparture,
-           (try? JSONDecoder().decode(StoredDepartureMode.self, from: storedDeparture))?.mode == "timedTrip" {
-            preferences.removeObject(forKey: PreferenceKey.lastDeparture)
-        }
-        recentPlaces = RecentPlaces.load(from: preferences)
+        rememberedDuration = store.duration
+        mode = store.mode
+        lastDeparture = store.lastDeparture
+        recentPlaces = store.recentPlaces
     }
 
     /// 有效期望总耗时 = max(记住的期望总耗时, 时长下限)。
@@ -403,6 +390,8 @@ final class PlannerModel {
         case unavailable
     }
 
+    /// 换一批要避开的签名条数：最近规划出来的这么多条路线不再给。
+    private nonisolated static let recentSignatureLimit = 10
     /// 留在设置页时定位偏移超过这个距离（米）才重算最短时间。
     nonisolated static let floorRefreshDistance: Double = 200
     /// 点「开始」时起点偏移不超过这个距离（米）才复用设置页取得的直达路线，保证路线起点就在脚下。
@@ -566,7 +555,7 @@ final class PlannerModel {
         activity = value
         durationFloor = nil
         pace = Pace.initial(for: value)
-        preferences.set(value.rawValue, forKey: PreferenceKey.activity)
+        store.save(activity: value)
         parametersChanged()
         if page == .settings { refreshSettingsFloor(keepingCurrent: false) }
     }
@@ -585,17 +574,25 @@ final class PlannerModel {
     func chooseDuration(_ minutes: Int) {
         guard (TargetDuration.minimum...TargetDuration.maximum).contains(minutes), minutes != rememberedDuration else { return }
         rememberedDuration = minutes
-        preferences.set(minutes, forKey: PreferenceKey.duration)
+        store.save(duration: minutes)
         durationFloor = nil
         parametersChanged()
+    }
+
+    /// 每个页面切换入口开头都做的一步：作废进行中的规划和算路倒计时，丢掉旧批次与时长下限。
+    /// `clearingError` 为 false 时保留失败文案——过场回弹回运动设置要把它显示在设置页上。
+    private func resetTransientPlanningState(clearingError: Bool = true) {
+        cancelPlanning()
+        cancelPlanTimeout()
+        clearPlan()
+        if clearingError { errorMessage = nil }
+        durationFloor = nil
     }
 
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有起点时不响应（手动起点或系统精确位置）。
     func choose(_ place: Place) {
         guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
+        resetTransientPlanningState()
         // 最近使用里的绕圈记录：在用户现在的位置绕圈。
         // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
         isAwaitingOrigin = false
@@ -611,7 +608,6 @@ final class PlannerModel {
         }
         isPinMoving = false
         snapLoopDestination()
-        durationFloor = nil
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
@@ -620,6 +616,7 @@ final class PlannerModel {
     func confirmSettings() {
         // 界面上「开始」在等位置时不可点（canConfirmSettings）；模型层仍允许先进算路中、位置到了再规划。
         guard page == .settings, selectedPlace != nil else { return }
+        resetTransientPlanningState()
         snapLoopDestination()
         // 设置页已取得的直达路线交给这次规划复用；还在路上的请求作废，由规划自己请求。
         reusableBasis = matchingPrefetchedBasis()
@@ -640,9 +637,7 @@ final class PlannerModel {
             place: place
         )
         lastDeparture = departure
-        if let data = try? JSONEncoder().encode(departure) {
-            preferences.set(data, forKey: PreferenceKey.lastDeparture)
-        }
+        store.save(lastDeparture: departure)
     }
 
     // MARK: - 三选一模式（v25 §1）
@@ -650,7 +645,7 @@ final class PlannerModel {
     /// 记住模式选择。
     func setMode(_ value: PlannerMode) {
         mode = value
-        preferences.set(value.rawValue, forKey: PreferenceKey.mode)
+        store.save(mode: value)
     }
 
     /// 绕圈地点在等用户的位置：终点坐标还不能用。
@@ -675,11 +670,7 @@ final class PlannerModel {
     /// 过场里算路已回来（页面已回首页）、还没进导航时同样可取消；导航中不调用这里。
     func cancelCalculation() {
         guard page == .calculating || page == .failed || (page == .home && plan != nil) else { return }
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
@@ -687,21 +678,14 @@ final class PlannerModel {
     /// 开始过场期间算路失败、回弹释放聚拢后回到运动设置：保留 `errorMessage`，由运动设置展示失败原因。
     func returnToSettingsPreservingError() {
         guard page == .failed else { return }
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        durationFloor = nil
+        resetTransientPlanningState(clearingError: false)
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
 
     /// 运动设置里点返回：回到首页，已选地点和时长保留。
     func backToHome() {
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         isAwaitingOrigin = false
         page = .home
         stopSettingsFloor()
@@ -709,11 +693,7 @@ final class PlannerModel {
 
     /// 关闭运动设置或算路卡片：取消进行中的规划，清空批次，回到首页并取消选中的地点。
     func closeRoutePage() {
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         selectedPlace = nil
         isAwaitingOrigin = false
         page = .home
@@ -733,12 +713,12 @@ final class PlannerModel {
         // 反向地理编码取不到具体名称的地点不进最近使用。
         guard entry.name != Place.unnamedPinName else { return }
         recentPlaces = RecentPlaces.inserting(entry, into: recentPlaces)
-        RecentPlaces.save(recentPlaces, to: preferences)
+        store.save(recentPlaces: recentPlaces)
     }
 
     func removeRecent(_ place: Place) {
         recentPlaces.removeAll { $0.id == place.id }
-        RecentPlaces.save(recentPlaces, to: preferences)
+        store.save(recentPlaces: recentPlaces)
     }
 
     /// 换一批：在相同输入下再次规划，避开最近十条路线的签名。
@@ -905,12 +885,11 @@ final class PlannerModel {
         planDestination = place
         selectedRouteID = result.recommendedRouteID
         for route in result.routes {
-            let signature = RoutePlanner.routeSignature(for: route)
-            recentRouteSignatures.removeAll { $0 == signature }
-            recentRouteSignatures.append(signature)
-        }
-        if recentRouteSignatures.count > 10 {
-            recentRouteSignatures.removeFirst(recentRouteSignatures.count - 10)
+            RoutePlanner.rememberSignature(
+                RoutePlanner.routeSignature(for: route),
+                in: &recentRouteSignatures,
+                limit: Self.recentSignatureLimit
+            )
         }
         cancelPlanTimeout()
         guard page == .calculating else { return }
@@ -923,14 +902,6 @@ final class PlannerModel {
         }
         page = .home
         departureCount += 1
-    }
-
-    /// 偏好存储的键。读到的时长规整到最近的档位；配速不再存取。
-    fileprivate enum PreferenceKey {
-        static let activity = "activity"
-        static let duration = "duration"
-        static let mode = "plannerMode"
-        static let lastDeparture = "mapKitLastDeparture"
     }
 
     func selectRoute(_ route: RouteCandidate) {
@@ -976,78 +947,5 @@ private extension LocationState {
              (.servicesOff, .servicesOff), (.approximate, .approximate), (.precise, .precise): true
         default: false
         }
-    }
-}
-
-/// 最近使用的地点：只从 MapKit 版本的偏好存储读取。
-enum RecentPlaces {
-    static let key = "mapKitRecentPlaces"
-    static let limit = 8
-    /// 首页「最近使用」最多显示几条。暂定 3，等真机手感确认后再改。
-    static let homeLimit = 3
-
-    /// 首页「最近使用」：最新在前，不含绕圈记录和没有具体名称的旧记录。
-    static func home(_ places: [Place]) -> [Place] {
-        Array(places.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(homeLimit))
-    }
-
-    static func load(from preferences: UserDefaults) -> [Place] {
-        guard let data = preferences.data(forKey: key),
-              let places = try? JSONDecoder().decode([Place].self, from: data) else { return [] }
-        return Array(places.prefix(limit))
-    }
-
-    static func save(_ places: [Place], to preferences: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(places) else { return }
-        preferences.set(data, forKey: key)
-    }
-
-    /// 放到最前；去掉同一个地方的旧记录，超出 8 个时丢掉最旧的。大头针位置换成按坐标的编号，避免互相冲突。
-    static func inserting(_ place: Place, into places: [Place]) -> [Place] {
-        let entry = place.isPin
-            ? Place(id: "recent-\(place.coordinate.latitude),\(place.coordinate.longitude)", name: place.name,
-                    subtitle: place.subtitle, coordinate: place.coordinate, category: place.category)
-            : place
-        // 绕圈记录只留一条（写的都是「我的位置附近 · 绕圈」）；地点之间按同一个地方去重。
-        let rest = places.filter { other in
-            if entry.isLoopRecord || other.isLoopRecord { return entry.isLoopRecord != other.isLoopRecord }
-            return !other.isSamePlace(as: entry) && other.id != entry.id
-        }
-        return Array(([entry] + rest).prefix(limit))
-    }
-}
-
-/// 只读出发记录里的模式字符串：旧版「定时往返」记录整体解码会失败，靠它识别并丢掉。
-private struct StoredDepartureMode: Decodable {
-    let mode: String
-}
-
-/// 旧版本把收藏写在 Application Support 下；启动时清理掉这份个人位置数据。
-enum LegacyFavorites {
-    static func remove(at url: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "ZouZou/favorites.json")) {
-        try? FileManager.default.removeItem(at: url)
-    }
-}
-
-/// Legacy records had no coordinate provenance. Never send their coordinates to Apple.
-@MainActor
-enum MapKitStoredPlaces {
-    static func migrate(in preferences: UserDefaults) {
-        if let data = preferences.data(forKey: "lastDeparture"),
-           var last = try? JSONDecoder().decode(LastDeparture.self, from: data),
-           last.mode != .destination, preferences.object(forKey: PlannerModel.PreferenceKey.lastDeparture) == nil {
-            last.place = nil
-            preferences.set(try? JSONEncoder().encode(last), forKey: PlannerModel.PreferenceKey.lastDeparture)
-        }
-        if let data = preferences.data(forKey: "recentPlaces"),
-           let places = try? JSONDecoder().decode([Place].self, from: data),
-           places.contains(where: \.isLoopRecord), preferences.object(forKey: RecentPlaces.key) == nil {
-            // A loop shortcut is semantic: choosing it always binds it to the new session's origin.
-            RecentPlaces.save([Place.loopRecord(at: Coordinate(latitude: 0, longitude: 0))], to: preferences)
-        }
-        preferences.removeObject(forKey: "lastDeparture")
-        preferences.removeObject(forKey: "recentPlaces")
     }
 }

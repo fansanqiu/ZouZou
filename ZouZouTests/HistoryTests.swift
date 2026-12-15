@@ -18,7 +18,6 @@ struct HistoryStoreTests {
             activity: .walking,
             elapsedSeconds: 1_800,
             meters: 3_000,
-            averageKilometersPerHour: 6,
             plannedCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4), Coordinate(latitude: 31.21, longitude: 121.41)],
             travelledCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
             destinationName: "外滩"
@@ -80,30 +79,31 @@ struct HistoryRecordTests {
         meters.map { origin.point(bearingDegrees: 90, distanceMeters: $0) }
     }
 
+    /// 一趟的小结就是一条记录：卡片与历史共用同一个类型、同一个 id。
     private func summary(
         seconds: TimeInterval,
         meters: Double = 3_000,
         travelled: [Coordinate] = []
-    ) -> WorkoutSummary {
-        WorkoutSummary(
+    ) -> HistoryRecord {
+        HistoryRecord(
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_800_001_800),
             activity: .running,
-            targetMinutes: 30,
             elapsedSeconds: seconds,
-            travelledMeters: meters,
-            coordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
+            meters: meters,
+            plannedCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
             travelledCoordinates: travelled,
             destinationName: "外滩",
-            endedAt: Date(timeIntervalSince1970: 1_800_001_800),
-            startedAt: Date(timeIntervalSince1970: 1_800_000_000)
+            targetMinutes: 30
         )
     }
 
     @Test func underFiveMinutesIsNotRecorded() {
-        #expect(HistoryRecord(summary: summary(seconds: 299)) == nil)
+        #expect(summary(seconds: 299).belongsInHistory == false)
     }
 
-    @Test func fiveMinutesOrMoreBecomesARecordWithTheEndCardData() throws {
-        let item = try #require(HistoryRecord(summary: summary(seconds: 1_800)))
+    @Test func fiveMinutesOrMoreBecomesARecordWithTheEndCardData() {
+        let item = summary(seconds: 1_800)
         #expect(item.activity == .running)
         #expect(item.elapsedSeconds == 1_800)
         #expect(item.meters == 3_000)
@@ -113,28 +113,31 @@ struct HistoryRecordTests {
         #expect(item.plannedCoordinates == [Coordinate(latitude: 31.2, longitude: 121.4)])
         #expect(item.travelledCoordinates.isEmpty)
         #expect(item.destinationName == "外滩")
-        #expect(HistoryRecord(summary: summary(seconds: 300)) != nil)
+        #expect(summary(seconds: 300).belongsInHistory)
     }
 
-    @Test func tooShortADistanceHasNoAverageSpeed() throws {
-        let item = try #require(HistoryRecord(summary: summary(seconds: 600, meters: 40)))
+    @Test func tooShortADistanceHasNoAverageSpeed() {
+        let item = summary(seconds: 600, meters: 40)
         #expect(item.averageKilometersPerHour == nil)
     }
 
-    /// 同一条记录里两条线分开存：规划路线原样保留，实际轨迹按最小间距抽样。
+    /// 同一条记录里两条线分开存：规划路线原样保留，实际轨迹到落盘那一步才按最小间距抽样。
     @Test func storesBothThePlannedRouteAndTheSampledTravelledTrack() throws {
         let raw = track(meters: Array(stride(from: 0.0, through: 100, by: 5)))
-        let item = try #require(HistoryRecord(summary: summary(seconds: 1_800, travelled: raw)))
+        let store = HistoryStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("history-tests-\(UUID().uuidString)", isDirectory: true))
+        try store.append(summary(seconds: 1_800, travelled: raw))
+        let item = try #require(store.all().first)
         #expect(item.plannedCoordinates == [Coordinate(latitude: 31.2, longitude: 121.4)])
         #expect(item.travelledCoordinates == HistoryTrack.sampled(raw))
         #expect(item.travelledCoordinates.count < raw.count)
     }
 
     /// 没有实际轨迹、或只收到一个点时，记录照写，读取方拿到空数组或单点。
-    @Test func emptyOrSinglePointTrackStillMakesARecord() throws {
-        let empty = try #require(HistoryRecord(summary: summary(seconds: 1_800)))
+    @Test func emptyOrSinglePointTrackStillMakesARecord() {
+        let empty = summary(seconds: 1_800)
         #expect(empty.travelledCoordinates.isEmpty)
-        let single = try #require(HistoryRecord(summary: summary(seconds: 1_800, travelled: track(meters: [0]))))
+        let single = summary(seconds: 1_800, travelled: track(meters: [0]))
         #expect(single.travelledCoordinates.count == 1)
     }
 }
@@ -246,7 +249,6 @@ struct HistoryCodingTests {
             activity: .running,
             elapsedSeconds: 1_800,
             meters: 3_000,
-            averageKilometersPerHour: 6,
             plannedCoordinates: [Coordinate(latitude: 31.3, longitude: 121.5)],
             travelledCoordinates: [Coordinate(latitude: 31.3, longitude: 121.5)],
             destinationName: "外滩"
@@ -267,7 +269,6 @@ struct HistoryCodingTests {
             activity: .walking,
             elapsedSeconds: 1_800,
             meters: 3_000,
-            averageKilometersPerHour: 6,
             plannedCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
             travelledCoordinates: [Coordinate(latitude: 31.2, longitude: 121.4)],
             destinationName: "外滩"
@@ -303,7 +304,6 @@ struct HistoryListTests {
             activity: .walking,
             elapsedSeconds: seconds,
             meters: meters,
-            averageKilometersPerHour: nil,
             plannedCoordinates: [],
             travelledCoordinates: [],
             destinationName: nil
@@ -429,7 +429,7 @@ struct HistoryDetailTests {
         #expect(HistoryDetail.legend(travelled: [start], planned: planned).map(\.title) == ["规划路线"])
     }
 
-    private func record(meters: Double, seconds: TimeInterval = 1_925, speed: Double?) -> HistoryRecord {
+    private func record(meters: Double, seconds: TimeInterval = 1_925) -> HistoryRecord {
         let startedAt = Date(timeIntervalSince1970: 1_800_000_000)
         return HistoryRecord(
             id: UUID(),
@@ -438,7 +438,6 @@ struct HistoryDetailTests {
             activity: .walking,
             elapsedSeconds: seconds,
             meters: meters,
-            averageKilometersPerHour: speed,
             plannedCoordinates: [],
             travelledCoordinates: [],
             destinationName: "外滩"
@@ -447,14 +446,14 @@ struct HistoryDetailTests {
 
     /// 读数：距离、时长两列，加一行平均速度（公里/时，一位小数），不出现配速。
     @Test func readingsShowDistanceDurationAndAverageSpeed() {
-        let readings = HistoryDetail.readings(record(meters: 3_712, speed: 6.9))
+        let readings = HistoryDetail.readings(record(meters: 3_712))
         #expect(readings.map(\.title) == ["距离", "时长", "平均速度"])
         #expect(readings.map(\.value) == ["3.7 公里", "32 分钟", "6.9 公里/时"])
     }
 
     /// 距离太短没算出速度时写「—」，不写 0，也不换成配速。
     @Test func readingsShowADashWhenNoAverageSpeedCouldBeWorkedOut() {
-        #expect(HistoryDetail.readings(record(meters: 40, seconds: 300, speed: nil)).map(\.value)
+        #expect(HistoryDetail.readings(record(meters: 40, seconds: 300)).map(\.value)
             == ["0.0 公里", "5 分钟", "—"])
     }
 

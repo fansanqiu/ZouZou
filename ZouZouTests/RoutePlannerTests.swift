@@ -670,10 +670,11 @@ struct RoutePlannerTests {
 
     /// 小结：到达写「跑完了」/「骑完了」，提前结束写「这次先到这里」；骑行平均配速也是分:秒。
     @Test func summaryTitlesAndPaceFormat() {
-        func summary(_ activity: Activity, early: Bool) -> WorkoutSummary {
-            WorkoutSummary(
-                activity: activity, targetMinutes: 30, elapsedSeconds: 1_842,
-                travelledMeters: 12_000, coordinates: [], destinationName: nil, endedEarly: early
+        func summary(_ activity: Activity, early: Bool) -> HistoryRecord {
+            HistoryRecord(
+                startedAt: summaryEpoch, endedAt: summaryEpoch, activity: activity,
+                elapsedSeconds: 1_842, meters: 12_000, plannedCoordinates: [],
+                destinationName: nil, targetMinutes: 30, endedEarly: early
             )
         }
         #expect(summary(.running, early: false).title == "跑完了")
@@ -1211,50 +1212,53 @@ private actor LoopRerouteRecorder {
 
 // MARK: - 小结即时点评（v25 §5）
 
+/// 小结夹具用的固定时刻：点评只看时长、距离和目标，日期不该让测试依赖运行时间。
+private let summaryEpoch = Date(timeIntervalSince1970: 1_800_000_000)
+
 @Test func summaryCommentsDeadlineFinish() {
-    let summary = WorkoutSummary(
-        activity: .running, targetMinutes: 30,
-        elapsedSeconds: 30 * 60 + 42, travelledMeters: 5_000,
-        coordinates: [], destinationName: "人民公园"
+    let summary = HistoryRecord(
+        startedAt: summaryEpoch, endedAt: summaryEpoch,
+        activity: .running, elapsedSeconds: 30 * 60 + 42, meters: 5_000,
+        plannedCoordinates: [], destinationName: "人民公园", targetMinutes: 30
     )
     #expect(summary.comment == "目标 30 分钟，用时 30:42，压线。")
 }
 
 @Test func summaryCommentsFasterPace() {
     // 30 分钟目标、用时正好 30 分钟 = 压线区间，命中压线文案。
-    let onTarget = WorkoutSummary(
-        activity: .running, targetMinutes: 30,
-        elapsedSeconds: 1_800, travelledMeters: 5_000,
-        coordinates: [], destinationName: nil,
-        targetPaceSecondsPerKilometer: 360
+    let onTarget = HistoryRecord(
+        startedAt: summaryEpoch, endedAt: summaryEpoch,
+        activity: .running, elapsedSeconds: 1_800, meters: 5_000,
+        plannedCoordinates: [], destinationName: nil,
+        targetMinutes: 30, targetPaceSecondsPerKilometer: 360
     )
     #expect(onTarget.comment == "目标 30 分钟，用时 30:00，压线。")
 
     // 比目标快 12 秒/公里（用时 25 分钟，不在压线区间）。
-    let faster = WorkoutSummary(
-        activity: .running, targetMinutes: 30,
-        elapsedSeconds: 1_500, travelledMeters: 5_000,
-        coordinates: [], destinationName: nil,
-        targetPaceSecondsPerKilometer: 360
+    let faster = HistoryRecord(
+        startedAt: summaryEpoch, endedAt: summaryEpoch,
+        activity: .running, elapsedSeconds: 1_500, meters: 5_000,
+        plannedCoordinates: [], destinationName: nil,
+        targetMinutes: 30, targetPaceSecondsPerKilometer: 360
     )
     #expect(faster.comment == "平均配速 5:00，比目标 6:00 快了 60 秒。")
 
     // 比目标慢 50 秒/公里（用时 34:10，不在压线区间）。
-    let slower = WorkoutSummary(
-        activity: .running, targetMinutes: 30,
-        elapsedSeconds: 2_050, travelledMeters: 5_000,
-        coordinates: [], destinationName: nil,
-        targetPaceSecondsPerKilometer: 360
+    let slower = HistoryRecord(
+        startedAt: summaryEpoch, endedAt: summaryEpoch,
+        activity: .running, elapsedSeconds: 2_050, meters: 5_000,
+        plannedCoordinates: [], destinationName: nil,
+        targetMinutes: 30, targetPaceSecondsPerKilometer: 360
     )
     #expect(slower.comment == "配速 6:50，比目标慢了 50 秒。")
 }
 
 @Test func summaryCommentsEarlyEnd() {
-    let summary = WorkoutSummary(
-        activity: .running, targetMinutes: 30,
-        elapsedSeconds: 12 * 60, travelledMeters: 2_000,
-        coordinates: [], destinationName: "人民公园",
-        endedEarly: true
+    let summary = HistoryRecord(
+        startedAt: summaryEpoch, endedAt: summaryEpoch,
+        activity: .running, elapsedSeconds: 12 * 60, meters: 2_000,
+        plannedCoordinates: [], destinationName: "人民公园",
+        targetMinutes: 30, endedEarly: true
     )
     #expect(summary.comment == "这次 12 分钟，比目标短了 18 分钟。")
     #expect(summary.title == "这次先到这里")

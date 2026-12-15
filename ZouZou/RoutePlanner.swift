@@ -16,6 +16,10 @@ struct RoutePlanner: Sendable {
     /// 绕圈中间点到起点的距离 = 目标距离 × 该系数（再乘 0.9–1.1 的扰动）。
     /// 等边三角形周长为 3r，按道路绕行约 1.33 倍折算，取 0.25。
     static let loopOffsetRatio = 0.25
+    /// 路线签名与几何重叠的坐标格：万分之一度（约 11 米），同一格算同一个点。
+    static let signatureGridScale: Double = 10_000
+    /// 回头路判定的坐标格：十万分之一度（约 1.1 米）。比签名细一档，免得把两条相邻的路当成同一段。
+    static let segmentGridScale: Double = 100_000
 
     /// 两点距离小于 `loopRadius` 时视为绕圈。
     static func isLoop(origin: Coordinate, destination: Coordinate) -> Bool {
@@ -187,7 +191,7 @@ struct RoutePlanner: Sendable {
             let halfSpread = Double.random(in: 25...35, using: &random)
             let distance = desiredDistance * Self.loopOffsetRatio * Double.random(in: 0.9...1.1, using: &random)
             return [heading - halfSpread, heading + halfSpread].map {
-                destinationPoint(from: origin, bearingDegrees: $0, distanceMeters: distance)
+                Self.destinationPoint(from: origin, bearingDegrees: $0, distanceMeters: distance)
             }
         }
     }
@@ -218,22 +222,16 @@ struct RoutePlanner: Sendable {
         let ranked: [RouteCandidate]
         let match: RouteMatch
         if !matching.isEmpty {
-            ranked = matching.sorted {
-                (abs($0.durationSeconds - targetDuration), $0.detourRatio, $0.repeatedSegmentRatio) <
-                (abs($1.durationSeconds - targetDuration), $1.detourRatio, $1.repeatedSegmentRatio)
-            }
+            ranked = matching.sorted(by: rankedByTarget(targetDuration: targetDuration))
             match = .matched
         } else {
-            ranked = available.sorted {
-                (abs($0.durationSeconds - targetDuration), $0.detourRatio, $0.repeatedSegmentRatio) <
-                (abs($1.durationSeconds - targetDuration), $1.detourRatio, $1.repeatedSegmentRatio)
-            }
+            ranked = available.sorted(by: rankedByTarget(targetDuration: targetDuration))
             match = ranked[0].id == directID ? .direct : .closest
         }
 
         let remaining = available
             .filter { $0.id != ranked[0].id }
-            .sorted(by: rankedBefore(targetDuration: targetDuration))
+            .sorted(by: rankedByTarget(targetDuration: targetDuration))
         var routes = [ranked[0]]
         var overlapping: [RouteCandidate] = []
         for route in remaining {
@@ -247,6 +245,14 @@ struct RoutePlanner: Sendable {
         return RoutePlan(routes: Array(routes.prefix(3)), recommendedRouteID: ranked[0].id, match: match)
     }
 
+    /// 把一条签名记进「最近用过」的窗口：去重后追加到末尾，超出上限时丢最早的。
+    /// 上限由调用方给——规划页与「换一条」记的条数不同。
+    static func rememberSignature(_ signature: String, in window: inout [String], limit: Int) {
+        window.removeAll { $0 == signature }
+        window.append(signature)
+        if window.count > limit { window.removeFirst(window.count - limit) }
+    }
+
     static func routeSignature(for route: RouteCandidate) -> String {
         guard !route.coordinates.isEmpty else {
             return "empty:\(Int(route.distanceMeters.rounded())):\(Int(route.durationSeconds.rounded()))"
@@ -254,20 +260,23 @@ struct RoutePlanner: Sendable {
         let count = min(24, route.coordinates.count)
         return (0..<count).map { index in
             let point = route.coordinates[index * (route.coordinates.count - 1) / max(1, count - 1)]
-            return "\(Int((point.latitude * 10_000).rounded())),\(Int((point.longitude * 10_000).rounded()))"
+            return "\(Int((point.latitude * signatureGridScale).rounded())),\(Int((point.longitude * signatureGridScale).rounded()))"
         }.joined(separator: ";")
     }
 
-    private static func rankedBefore(targetDuration: TimeInterval) -> (RouteCandidate, RouteCandidate) -> Bool {
-        {
-            (abs($0.durationSeconds - targetDuration), $0.detourRatio, $0.repeatedSegmentRatio) <
-            (abs($1.durationSeconds - targetDuration), $1.detourRatio, $1.repeatedSegmentRatio)
+    /// 候选排序：离目标时长最近的优先，其次绕行少、回头路少。
+    private static func rankedByTarget(targetDuration: TimeInterval) -> (RouteCandidate, RouteCandidate) -> Bool {
+        { lhs, rhs in
+            (abs(lhs.durationSeconds - targetDuration), lhs.detourRatio, lhs.repeatedSegmentRatio) <
+            (abs(rhs.durationSeconds - targetDuration), rhs.detourRatio, rhs.repeatedSegmentRatio)
         }
     }
 
     private static func geometryOverlap(_ lhs: RouteCandidate, _ rhs: RouteCandidate) -> Double {
         func cells(_ route: RouteCandidate) -> Set<String> {
-            Set(route.coordinates.map { "\(Int($0.latitude * 10_000)),\(Int($0.longitude * 10_000))" })
+            Set(route.coordinates.map {
+                "\(Int($0.latitude * signatureGridScale)),\(Int($0.longitude * signatureGridScale))"
+            })
         }
         let a = cells(lhs)
         let b = cells(rhs)
@@ -316,7 +325,7 @@ struct RoutePlanner: Sendable {
             let angle = Double.random(in: 65...115, using: &random)
             let maximumScale = index == 2 ? 1.0 : 0.95
             let scale = Double.random(in: 0.75...maximumScale, using: &random)
-            return destinationPoint(
+            return Self.destinationPoint(
                 from: midpoint,
                 bearingDegrees: bearing + side * angle,
                 distanceMeters: offset * scale
@@ -333,7 +342,8 @@ struct RoutePlanner: Sendable {
         return atan2(y, x) * 180 / .pi
     }
 
-    private func destinationPoint(from start: Coordinate, bearingDegrees: Double, distanceMeters: Double) -> Coordinate {
+    /// 从某点朝某方位走一段距离后的坐标（球面近似，正北为 0°，顺时针）。`Coordinate.point` 转发到这里，实现只有这一份。
+    static func destinationPoint(from start: Coordinate, bearingDegrees: Double, distanceMeters: Double) -> Coordinate {
         let radius = 6_371_000.0
         let angularDistance = distanceMeters / radius
         let bearing = bearingDegrees * .pi / 180
@@ -357,8 +367,8 @@ struct RoutePlanner: Sendable {
         for (a, b) in zip(coordinates, coordinates.dropFirst()) {
             let length = a.distance(to: b)
             total += length
-            let first = "\(Int(a.latitude * 100_000)),\(Int(a.longitude * 100_000))"
-            let second = "\(Int(b.latitude * 100_000)),\(Int(b.longitude * 100_000))"
+            let first = "\(Int(a.latitude * segmentGridScale)),\(Int(a.longitude * segmentGridScale))"
+            let second = "\(Int(b.latitude * segmentGridScale)),\(Int(b.longitude * segmentGridScale))"
             let key = first < second ? "\(first)|\(second)" : "\(second)|\(first)"
             if !seen.insert(key).inserted, a.distance(to: start) > homeExclusionRadius {
                 repeated += length

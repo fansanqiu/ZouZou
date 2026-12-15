@@ -27,9 +27,7 @@ enum StartTransitionOverlayInteraction: Equatable {
 struct StartTransitionSurface: UIViewRepresentable {
     enum Role: Equatable {
         case window
-        case source
         case sourceID(AnyHashable)
-        case backCancel
         case cancelID(AnyHashable)
     }
 
@@ -230,12 +228,8 @@ final class StartTransitionSurfaceController {
         switch role {
         case .window:
             windowAnchor = anchor
-        case .source:
-            sourceAnchors[StartTransitionSurface.defaultSourceKey] = WeakAnchor(view: anchor)
         case .sourceID(let id):
             sourceAnchors[id] = WeakAnchor(view: anchor)
-        case .backCancel:
-            cancelAnchors[StartTransitionSurface.defaultCancelKey] = WeakAnchor(view: anchor)
         case .cancelID(let id):
             cancelAnchors[id] = WeakAnchor(view: anchor)
         }
@@ -248,17 +242,9 @@ final class StartTransitionSurfaceController {
             let onInvalidated = overlay?.onInvalidated
             dismiss()
             Task { @MainActor in onInvalidated?() }
-        case .source:
-            if sourceAnchors[StartTransitionSurface.defaultSourceKey]?.view === anchor {
-                sourceAnchors.removeValue(forKey: StartTransitionSurface.defaultSourceKey)
-            }
         case .sourceID(let id):
             if sourceAnchors[id]?.view === anchor {
                 sourceAnchors.removeValue(forKey: id)
-            }
-        case .backCancel:
-            if cancelAnchors[StartTransitionSurface.defaultCancelKey]?.view === anchor {
-                cancelAnchors.removeValue(forKey: StartTransitionSurface.defaultCancelKey)
             }
         case .cancelID(let id):
             if cancelAnchors[id]?.view === anchor {

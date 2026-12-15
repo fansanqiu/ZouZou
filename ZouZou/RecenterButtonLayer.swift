@@ -1,6 +1,49 @@
 import SwiftUI
 import UIKit
 
+/// 按钮底：系统玻璃，和导航里那两颗圆钮同一套；开启「减弱透明度」时退回实底，保住对比度。
+struct RecenterButtonSurface: ViewModifier {
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background { Circle().fill(Color(uiColor: .systemBackground)) }
+        } else {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        }
+    }
+}
+
+enum RecenterButtonState: Equatable {
+    /// 可点。
+    case ready
+    /// 权限被拒或定位关闭：图标变淡，但仍可点，点一下重试。
+    case unavailable
+}
+
+/// 浮在地图上的「回到当前位置」圆形按钮：点下就动镜头，不转圈、不禁用。
+struct RecenterButton: View {
+    let state: RecenterButtonState
+    let reduceTransparency: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "scope")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .frame(width: 44, height: 44)
+                .modifier(RecenterButtonSurface(reduceTransparency: reduceTransparency))
+                .contentShape(Circle())
+        }
+        .foregroundStyle(state == .ready ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("回到当前位置")
+        .accessibilityHint("将地图移回你所在的位置")
+    }
+}
+
 /// 浮在地图上的「回到原位」按钮的承载层。
 ///
 /// 面板是 UIKit detent sheet：拖动时只有 presentation layer 在动，SwiftUI 的布局模型停在原位。
