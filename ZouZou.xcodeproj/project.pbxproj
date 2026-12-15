@@ -16,6 +16,7 @@
 		100000000000000000000136 /* PickerPinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000136 /* PickerPinView.swift */; };
 		100000000000000000000137 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000137 /* LocationService.swift */; };
 		100000000000000000000138 /* PlannerLocationTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000138 /* PlannerLocationTap.swift */; };
+		100000000000000000000146 /* PlannerLocationTapModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000146 /* PlannerLocationTapModel.swift */; };
 		100000000000000000000139 /* ServiceProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000139 /* ServiceProtocols.swift */; };
 		10000000000000000000013A /* MapKitPlaceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000013A /* MapKitPlaceService.swift */; };
 		10000000000000000000013B /* CoordinateConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000013B /* CoordinateConversion.swift */; };
@@ -105,6 +106,7 @@
 		200000000000000000000136 /* PickerPinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerPinView.swift; sourceTree = "<group>"; };
 		200000000000000000000137 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
 		200000000000000000000138 /* PlannerLocationTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerLocationTap.swift; sourceTree = "<group>"; };
+		200000000000000000000146 /* PlannerLocationTapModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerLocationTapModel.swift; sourceTree = "<group>"; };
 		200000000000000000000139 /* ServiceProtocols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceProtocols.swift; sourceTree = "<group>"; };
 		20000000000000000000013A /* MapKitPlaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitPlaceService.swift; sourceTree = "<group>"; };
 		20000000000000000000013B /* CoordinateConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoordinateConversion.swift; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
 				200000000000000000000136 /* PickerPinView.swift */,
 				200000000000000000000137 /* LocationService.swift */,
 				200000000000000000000138 /* PlannerLocationTap.swift */,
+				200000000000000000000146 /* PlannerLocationTapModel.swift */,
 				200000000000000000000139 /* ServiceProtocols.swift */,
 				20000000000000000000013A /* MapKitPlaceService.swift */,
 				20000000000000000000013B /* CoordinateConversion.swift */,
@@ -476,6 +479,7 @@
 				100000000000000000000136 /* PickerPinView.swift in Sources */,
 				100000000000000000000137 /* LocationService.swift in Sources */,
 				100000000000000000000138 /* PlannerLocationTap.swift in Sources */,
+				100000000000000000000146 /* PlannerLocationTapModel.swift in Sources */,
 				100000000000000000000139 /* ServiceProtocols.swift in Sources */,
 				10000000000000000000013A /* MapKitPlaceService.swift in Sources */,
 				10000000000000000000013B /* CoordinateConversion.swift in Sources */,

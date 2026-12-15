@@ -18,7 +18,9 @@ struct ContentView: View {
     private static let recentChoiceLead: Duration = .milliseconds(350)
 
     @State private var model: PlannerModel
-    @State private var location = LocationService()
+    @State private var location: LocationService
+    /// 「回到当前位置」那整条定位流程：状态机在独立类型里，这里只持有并调用。
+    @State private var locationTap: PlannerLocationTapModel
     @State private var navigation: NavigationController
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
@@ -81,20 +83,10 @@ struct ContentView: View {
     /// 小屏放不下运动设置：面板改用 .large。
     @State private var settingsNeedsLargeDetent = false
     @State private var plannerViewport: PlannerMapViewport?
-    @State private var plannerLocation = PlannerLocationRequest()
-    @State private var plannerLocationTask: Task<Void, Never>?
-    @State private var plannerLocationError: PlannerLocationError?
-    /// 上一次回到原位失败了（权限被拒或定位关闭）：按钮变淡但仍可再点一次。
-    @State private var plannerLocationFailed = false
-    /// 地图停稳时蓝点是否偏离大头针、比例尺是否偏离默认；还没报上来时按位置偏处理，按钮先露出来。
-    @State private var recenterNeed = RecenterNeed(positionOff: true, scaleOff: false)
-    /// 本轮已点「回到原位」几次；手动动地图、按钮隐藏或失败时归零。
-    @State private var recenterTaps = 0
     /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
     /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
     @State private var choiceAwaitingAuthorization: AwaitingChoice?
     @State private var awaitingAuthorizationTask: Task<Void, Never>?
-    @State private var scaleResetRequest = 0
     @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
     @State private var recentChoiceTask: Task<Void, Never>?
@@ -116,6 +108,10 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
+        // 定位流程和地图读同一个 LocationService：这里建一次，两边共用。
+        let location = LocationService()
+        _location = State(initialValue: location)
+        _locationTap = State(initialValue: PlannerLocationTapModel(location: location))
         _model = State(initialValue: PlannerModel())
         _navigation = State(initialValue: NavigationController(rerouter: { request in
             try await RoutePlanner().plan(request).recommended
@@ -213,8 +209,9 @@ struct ContentView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
-                             plannerError: isPlannerSheetPresented ? nil : plannerLocationError,
-                             dismissPlannerError: clearPlannerLocationError, retry: requestPlannerLocation, settings: openAppSettings))
+                             plannerError: isPlannerSheetPresented ? nil : locationTap.error,
+                             dismissPlannerError: { locationTap.clearError() }, retry: requestPlannerLocation,
+                             settings: openAppSettings))
     }
 
     private var sensoryContent: some View {
@@ -260,26 +257,30 @@ struct ContentView: View {
             model.locationState = state
         }
         .onChange(of: location.authorizationStatus) { _, status in
-            if status != .denied, status != .restricted { plannerLocationFailed = false }
+            if status != .denied, status != .restricted { locationTap.resetFailure() }
             if status == .denied || status == .restricted { clearAwaitingAuthorization() }
-            continuePlannerLocation()
+            locationTap.continueLocation()
         }
         // 授权通过、位置到手后，把刚才那一按接着做完，只做一次。
         .onChange(of: model.canChooseDestination) { _, _ in resumeAwaitingChoice() }
         .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { cancelPlannerLocation() }
+            // 定位流程每走一步都要读前台状态，先把它写进去。
+            locationTap.isSceneActive = phase == .active
+            if phase == .background { locationTap.cancel() }
             if phase == .active {
                 // 从设置回来时系统定位服务开关可能变了，后台重查一次。
                 location.refreshLocationServicesEnabled()
-                continuePlannerLocation()
+                locationTap.continueLocation()
             }
         }
-        .onChange(of: plannerLocationAvailable) { _, available in
-            if !available { cancelPlannerLocation() }
+        .onChange(of: plannerLocationAvailable, initial: true) { _, available in
+            // 每走一步都要读「有没有地方放这颗按钮」，同样先写进去。
+            locationTap.isAvailable = available
+            if !available { locationTap.cancel() }
         }
-        .onChange(of: isWideLayout) { _, _ in cancelPlannerLocation() }
-        .onDisappear { cancelPlannerLocation() }
+        .onChange(of: isWideLayout) { _, _ in locationTap.cancel() }
+        .onDisappear { locationTap.cancel() }
         // Keep the pre-authorized launch camera, unless the user has claimed it.
         .onChange(of: origin, initial: true) { _, origin in
             guard !didClaimInitialCamera, let origin, model.page == .home else { return }
@@ -291,7 +292,7 @@ struct ContentView: View {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
-            cancelPlannerLocation()
+            locationTap.cancel()
             didClaimInitialCamera = true
             if page == .home { location.refreshLocationServicesEnabled() }
             if page == .settings {
@@ -495,7 +496,7 @@ struct ContentView: View {
                     // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
-                                 plannerError: plannerLocationError, dismissPlannerError: clearPlannerLocationError,
+                                 plannerError: locationTap.error, dismissPlannerError: { locationTap.clearError() },
                                  retry: requestPlannerLocation, settings: openAppSettings))
     }
 
@@ -739,7 +740,7 @@ struct ContentView: View {
         .overlay {
             if showsRecenterButton, !showsRecenterInsidePanel {
                 RecenterButtonLayer(
-                    state: recenterButtonState,
+                    state: locationTap.buttonState,
                     reduceTransparency: reduceTransparency,
                     action: tapRecenter,
                     placement: recenterPlacement
@@ -770,8 +771,8 @@ struct ContentView: View {
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: isPlannerSheetPresented ? sheetHeight : 0,
             plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
-            plannerLocationRequest: plannerLocation,
-            scaleResetRequest: scaleResetRequest,
+            plannerLocationRequest: locationTap.request,
+            scaleResetRequest: locationTap.scaleResetRequest,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             plannerRecenterTop: showsRecenterButton && !showsRecenterInsidePanel ? recenterOverlayTop : nil,
             navigationObscuredTop: navigation.isActive ? navigationCardBottom : 0,
@@ -780,19 +781,14 @@ struct ContentView: View {
             onPlannerViewport: { plannerViewport = $0 },
             onUserCameraGesture: {
                 didClaimInitialCamera = true
-                recenterTaps = 0
-                cancelPlannerLocation()
+                locationTap.userMovedMap()
             },
             claimPlannerLocation: { id, fix in
                 guard model.page == page, plannerLocationAvailable, scenePhase == .active else { return false }
-                let now = Date.now
-                return plannerLocation.claim(id, fix: fix, access: location.currentPlannerAccess(at: now), at: now)
+                return locationTap.claim(id: id, fix: fix)
             },
-            onPlannerLocationApplied: plannerLocationApplied,
-            onRecenterNeed: { need in
-                recenterNeed = need
-                if !need.positionOff && !need.scaleOff { recenterTaps = 0 }
-            },
+            onPlannerLocationApplied: { id, applied in locationTap.locationApplied(id, applied) },
+            onRecenterNeed: { locationTap.report($0) },
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap,
@@ -816,13 +812,8 @@ struct ContentView: View {
         }
     }
 
-    private var recenterButtonState: RecenterButtonState {
-        let denied = location.authorizationStatus == .denied || location.authorizationStatus == .restricted
-        return plannerLocationFailed || denied ? .unavailable : .ready
-    }
-
     private var plannerLocationButton: RecenterButton {
-        RecenterButton(state: recenterButtonState, reduceTransparency: reduceTransparency,
+        RecenterButton(state: locationTap.buttonState, reduceTransparency: reduceTransparency,
                        action: tapRecenter)
     }
 
@@ -924,136 +915,19 @@ struct ContentView: View {
         plannerLocationAvailable && scenePhase == .active && startTransition == nil
     }
 
-    /// 先摆正位置，再回默认比例尺：这一次做哪件由 `RecenterStep` 决定。
+    /// 先摆正位置，再回默认比例尺：这一次做哪件由定位流程自己按 `RecenterStep` 决定。
+    /// 接管镜头时告诉「首次镜头」那一关：位置一到，地图不要自己跳走。
     private func tapRecenter() {
-        guard plannerLocationAvailable, scenePhase == .active else { return }
-        // 这一次的定位还没让地图动起来，或镜头正在飞：这次点击不算。
-        if plannerLocation.id != nil, !(plannerLocation.isCorrecting && plannerLocation.phase == .refreshing) { return }
-        recenterTaps += 1
-        switch RecenterStep.next(positionOff: recenterNeed.positionOff, scaleOff: recenterNeed.scaleOff, tap: recenterTaps) {
-        case .recenter:
-            cancelPlannerLocation()
-            requestPlannerLocation()
-        case .resetScale:
-            cancelPlannerLocation()
-            didClaimInitialCamera = true
-            scaleResetRequest += 1
-        case .none:
-            break
-        case .hidden:
-            // 按钮常在：位置和比例尺都对得上时，点一下也摆正一次，免得按了没反应。
-            cancelPlannerLocation()
-            requestPlannerLocation()
-        }
+        if locationTap.tap() { didClaimInitialCamera = true }
     }
 
+    /// 弹窗里的「重试」：重新请求一次定位。
     private func requestPlannerLocation() {
-        guard plannerLocationAvailable, scenePhase == .active else { return }
-        let tappedAt = Date.now
-        let access = location.currentPlannerAccess(at: tappedAt)
-        guard let id = plannerLocation.begin(at: tappedAt, access: access) else { return }
-        didClaimInitialCamera = true
-        plannerLocationError = nil
-        plannerLocationFailed = false
-        plannerLocationTask = Task {
-            // Core Location warns that this system-wide query may block the main thread.
-            let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
-            guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
-            guard enabled else { failPlannerLocation(.servicesOff); return }
-            plannerLocation.advance(id, to: .awaitingAuthorization)
-            continuePlannerLocation()
-        }
+        if locationTap.requestLocation() { didClaimInitialCamera = true }
     }
-
-    private func continuePlannerLocation() {
-        guard scenePhase == .active, plannerLocationAvailable, let id = plannerLocation.id,
-              plannerLocation.phase == .awaitingAuthorization || plannerLocation.phase == .preciseAuthorizationResolved else { return }
-        let now = Date.now
-        let access = location.currentPlannerAccess(at: now)
-        switch access.authorization {
-        case .notDetermined:
-            // Authorization can also be checked again on return from the system prompt.
-            // Core Location will not present a second prompt while one is pending.
-            location.requestPlannerAuthorization()
-        case .authorizedAlways, .authorizedWhenInUse:
-            switch access.accuracy {
-            case .fullAccuracy:
-                refreshPlannerLocation(id, access: access, at: now)
-            case .reducedAccuracy:
-                if plannerLocation.advance(id, to: .awaitingPreciseAuthorization) {
-                    location.requestPlannerPreciseAuthorization {
-                        guard plannerLocationAvailable,
-                              plannerLocation.advance(id, to: .preciseAuthorizationResolved) else { return }
-                        // The prompt may complete before scenePhase reports active again.
-                        continuePlannerLocation()
-                    }
-                } else {
-                    failPlannerLocation(.preciseRequired)
-                }
-            @unknown default:
-                failPlannerLocation(.unavailable)
-            }
-        case .denied, .restricted:
-            failPlannerLocation(.denied)
-        @unknown default:
-            failPlannerLocation(.unavailable)
-        }
-    }
-
-    private func refreshPlannerLocation(_ id: UUID, access: PlannerLocationAccess, at now: Date) {
-        guard plannerLocation.startRefreshing(id, access: access, at: now) else { return }
-        AccessibilityNotification.Announcement("正在获取当前位置").post()
-        plannerLocationTask = Task {
-            do { try await Task.sleep(for: .seconds(9)) } catch { return }
-            let enabled = await Task.detached { CLLocationManager.locationServicesEnabled() }.value
-            guard !Task.isCancelled, plannerLocation.id == id, plannerLocationAvailable else { return }
-            // 旧定位已经把地图移过去了，等不到更新的就保持原样，不提示失败。
-            if plannerLocation.isCorrecting { cancelPlannerLocation(); return }
-            if !enabled { failPlannerLocation(.servicesOff) }
-            else if location.authorizationStatus == .denied || location.authorizationStatus == .restricted {
-                failPlannerLocation(.denied)
-            } else if location.plannerAccuracyAuthorization == .reducedAccuracy {
-                failPlannerLocation(.preciseRequired)
-            } else { failPlannerLocation(plannerLocation.coarseAccuracy == nil ? .unavailable : .lowAccuracy) }
-        }
-    }
-
-    private func plannerLocationApplied(_ id: UUID, _ applied: Bool) {
-        guard plannerLocation.id == id else { return }
-        if applied {
-            // 用较旧的定位先移过去时请求还在等新定位校正；校正落地不再重复播报。
-            let awaitingCorrection = plannerLocation.phase == .refreshing
-            if awaitingCorrection || !plannerLocation.isCorrecting {
-                AccessibilityNotification.Announcement("已回到当前位置").post()
-            }
-            plannerLocationFailed = false
-            if !awaitingCorrection { cancelPlannerLocation() }
-        } else if plannerLocationAvailable, scenePhase == .active {
-            failPlannerLocation(location.plannerAccuracyAuthorization == .reducedAccuracy ? .preciseRequired : .unavailable)
-        } else {
-            cancelPlannerLocation()
-        }
-    }
-
-    private func cancelPlannerLocation() {
-        plannerLocationTask?.cancel()
-        plannerLocationTask = nil
-        plannerLocation.cancel()
-        plannerLocationError = nil
-    }
-
-    private func failPlannerLocation(_ error: PlannerLocationError) {
-        cancelPlannerLocation()
-        recenterTaps = 0
-        plannerLocationError = error
-        // 失败后按钮变淡，但仍可点：下一次点击就是重试。
-        plannerLocationFailed = true
-    }
-
-    private func clearPlannerLocationError() { plannerLocationError = nil }
 
     private func openAppSettings() {
-        clearPlannerLocationError()
+        locationTap.clearError()
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
     }
 
@@ -1101,7 +975,7 @@ struct ContentView: View {
     /// 权限还没问过就直接请求系统授权，不弹提示。
     private func presentBlockedLocationOrAuthorize(authorize: () -> Void) {
         if let error = PlannerLocationError(blocked: model.locationState) {
-            plannerLocationError = error
+            locationTap.show(error)
         } else if location.authorizationStatus == .notDetermined {
             authorize()
             location.requestAuthorizationIfNeeded()
@@ -1147,7 +1021,7 @@ struct ContentView: View {
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
-        cancelPlannerLocation()
+        locationTap.cancel()
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
@@ -1164,7 +1038,7 @@ struct ContentView: View {
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
         // 正在「回到原位」的那次请求让位给用户刚选的地点。
-        cancelPlannerLocation()
+        locationTap.cancel()
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1

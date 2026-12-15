@@ -592,12 +592,20 @@ final class PlannerModel {
         parametersChanged()
     }
 
+    /// 每个页面切换入口开头都做的一步：作废进行中的规划和算路倒计时，丢掉旧批次与时长下限。
+    /// `clearingError` 为 false 时保留失败文案——过场回弹回运动设置要把它显示在设置页上。
+    private func resetTransientPlanningState(clearingError: Bool = true) {
+        cancelPlanning()
+        cancelPlanTimeout()
+        clearPlan()
+        if clearingError { errorMessage = nil }
+        durationFloor = nil
+    }
+
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有起点时不响应（手动起点或系统精确位置）。
     func choose(_ place: Place) {
         guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
-        cancelPlanning()
-        clearPlan()
-        errorMessage = nil
+        resetTransientPlanningState()
         // 最近使用里的绕圈记录：在用户现在的位置绕圈。
         // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
         isAwaitingOrigin = false
@@ -613,7 +621,6 @@ final class PlannerModel {
         }
         isPinMoving = false
         snapLoopDestination()
-        durationFloor = nil
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
@@ -622,6 +629,7 @@ final class PlannerModel {
     func confirmSettings() {
         // 界面上「开始」在等位置时不可点（canConfirmSettings）；模型层仍允许先进算路中、位置到了再规划。
         guard page == .settings, selectedPlace != nil else { return }
+        resetTransientPlanningState()
         snapLoopDestination()
         // 设置页已取得的直达路线交给这次规划复用；还在路上的请求作废，由规划自己请求。
         reusableBasis = matchingPrefetchedBasis()
@@ -677,11 +685,7 @@ final class PlannerModel {
     /// 过场里算路已回来（页面已回首页）、还没进导航时同样可取消；导航中不调用这里。
     func cancelCalculation() {
         guard page == .calculating || page == .failed || (page == .home && plan != nil) else { return }
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
@@ -689,21 +693,14 @@ final class PlannerModel {
     /// 开始过场期间算路失败、回弹释放聚拢后回到运动设置：保留 `errorMessage`，由运动设置展示失败原因。
     func returnToSettingsPreservingError() {
         guard page == .failed else { return }
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        durationFloor = nil
+        resetTransientPlanningState(clearingError: false)
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
     }
 
     /// 运动设置里点返回：回到首页，已选地点和时长保留。
     func backToHome() {
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         isAwaitingOrigin = false
         page = .home
         stopSettingsFloor()
@@ -711,11 +708,7 @@ final class PlannerModel {
 
     /// 关闭运动设置或算路卡片：取消进行中的规划，清空批次，回到首页并取消选中的地点。
     func closeRoutePage() {
-        cancelPlanning()
-        cancelPlanTimeout()
-        clearPlan()
-        errorMessage = nil
-        durationFloor = nil
+        resetTransientPlanningState()
         selectedPlace = nil
         isAwaitingOrigin = false
         page = .home
