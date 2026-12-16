@@ -214,8 +214,8 @@ struct DurationOdometer: Equatable {
         return m >= 0 ? m : m + radix
     }
 
-    /// 按单列滚轮的转速（数字格/秒）映射模糊半径（pt）：慢拨清晰，快滚拉出速度拖影。
-    static func blurRadius(for digitsPerSecond: Double) -> Double {
+    /// 按单列滚轮的转速（数字格/秒）映射拖影半径（pt）：慢拨清晰，快滚拉长拖影。
+    static func trailRadius(for digitsPerSecond: Double) -> Double {
         let speed = abs(digitsPerSecond)
         guard speed > 3.5 else { return 0 }
         let normalized = (speed - 3.5) / 48.0
@@ -376,8 +376,9 @@ private struct OdometerDigitWheel: View {
     let font: Font
     var hidesZero = false
 
-    private var blurRadius: Double {
-        DurationOdometer.blurRadius(for: speed)
+    /// 拖影半径（pt）：静止为 0，快滚时把单列拉成纵向光带。
+    private var trail: Double {
+        DurationOdometer.trailRadius(for: speed)
     }
 
     var body: some View {
@@ -392,34 +393,25 @@ private struct OdometerDigitWheel: View {
                     let step = size.height * 0.68
                     let bleed: CGFloat = 2
                     let base = Int(position.rounded())
+                    // 滚动时上下各叠两层同字副本做纵向拖影；静止时只留清晰的一层。
+                    let layers: [Int] = trail < 0.3 ? [0] : [-2, -1, 0, 1, 2]
+                    let progress = min(1, trail / 10)
                     ZStack {
-                        ForEach((base - 1)...(base + 1), id: \.self) { index in
-                            let delta = Double(index) - position
-                            let digit = DurationOdometer.digit(for: index, radix: radix)
-                            if abs(delta) < 0.995 && !(hidesZero && digit == 0) {
-                                let normalized = min(1.0, abs(delta) / 0.995)
-                                let scaleY = max(0.52, cos(normalized * 1.02))
-                                let scaleX = 1.0 - 0.08 * normalized * normalized
-                                let opacity = 1.0 - pow(normalized, 1.75)
-                                Text("\(digit)")
-                                    .font(font)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .scaleEffect(x: scaleX, y: scaleY)
-                                    .opacity(opacity)
-                                    .offset(y: CGFloat(delta) * step)
-                            }
+                        ForEach(layers, id: \.self) { layer in
+                            digitColumn(step: step, base: base)
+                                .offset(y: CGFloat(layer) * trail * 0.5)
+                                .opacity(Self.layerOpacity(layer, progress: progress))
                         }
                     }
                     .frame(width: size.width, height: size.height + bleed * 2)
-                    // 用系统模糊做出滚动拖影：Metal layerEffect 在半高 sheet 的玻璃背景里会把整层数字吞掉。
-                    .blur(radius: blurRadius * 0.45)
+                    // 拖影的缝靠一点模糊抹平；静止时不画。
+                    .blur(radius: min(1.5, trail * 0.15))
                     .mask {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0.0),
-                                .init(color: .black, location: 0.22),
-                                .init(color: .black, location: 0.78),
+                                .init(color: .black, location: 0.18),
+                                .init(color: .black, location: 0.82),
                                 .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,
@@ -429,6 +421,35 @@ private struct OdometerDigitWheel: View {
                     .position(x: size.width / 2, y: size.height / 2)
                 }
             }
+    }
+
+    /// 单列此刻可见的数字：中间一格最亮，上下邻格随距离变淡并带滚筒透视。
+    private func digitColumn(step: CGFloat, base: Int) -> some View {
+        ZStack {
+            ForEach((base - 1)...(base + 1), id: \.self) { index in
+                let delta = Double(index) - position
+                let digit = DurationOdometer.digit(for: index, radix: radix)
+                if abs(delta) < 0.995 && !(hidesZero && digit == 0) {
+                    let normalized = min(1.0, abs(delta) / 0.995)
+                    Text("\(digit)")
+                        .font(font)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .scaleEffect(x: 1.0 - 0.08 * normalized * normalized, y: max(0.52, cos(normalized * 1.02)))
+                        .opacity(1 - pow(normalized, 2.0))
+                        .offset(y: CGFloat(delta) * step)
+                }
+            }
+        }
+    }
+
+    /// 越滚越淡：核心格从 1 降到 0.45，副本格保持低透明度，整列读作一条灰带。
+    private static func layerOpacity(_ layer: Int, progress: Double) -> Double {
+        switch abs(layer) {
+        case 0: return 1 - 0.55 * progress
+        case 1: return 0.24 * (0.6 + 0.4 * progress)
+        default: return 0.10 * (0.6 + 0.4 * progress)
+        }
     }
 }
 
