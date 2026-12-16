@@ -214,7 +214,7 @@ struct DurationOdometer: Equatable {
         return m >= 0 ? m : m + radix
     }
 
-    /// 按单列滚轮的转速（数字格/秒）映射纵向高斯动态模糊半径（pt）：慢拨清晰，快滚拉出纵向速度拖影。
+    /// 按单列滚轮的转速（数字格/秒）映射模糊半径（pt）：慢拨清晰，快滚拉出速度拖影。
     static func blurRadius(for digitsPerSecond: Double) -> Double {
         let speed = abs(digitsPerSecond)
         guard speed > 3.5 else { return 0 }
@@ -412,11 +412,8 @@ private struct OdometerDigitWheel: View {
                         }
                     }
                     .frame(width: size.width, height: size.height + bleed * 2)
-                    .layerEffect(
-                        ShaderLibrary.odometerMotionBlur(.float(blurRadius)),
-                        maxSampleOffset: CGSize(width: 3, height: 28),
-                        isEnabled: blurRadius >= 0.12
-                    )
+                    // 用系统模糊做出滚动拖影：Metal layerEffect 在半高 sheet 的玻璃背景里会把整层数字吞掉。
+                    .blur(radius: blurRadius * 0.45)
                     .mask {
                         LinearGradient(
                             stops: [
