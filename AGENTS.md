@@ -27,9 +27,9 @@ AirBuild 和其他 IDE 的 AI 共用这份规则。工具若不自动读 `AGENTS
 ### 完成任务、推送与交接
 
 1. 只暂存本任务改过的文件，逐个写路径：`git add <path>…`。不要用 `git add -A` 或 `git add .`。
-2. iOS CI 对每个 ready 的 `main` PR 必跑，验证合并候选。能在本机跑时，先跑 CI 跑的同一条命令：
+2. 涉及 App 代码、依赖或构建配置的改动，必须先在本地用下面的命令完成构建并通过单元测试，再为已验证的改动开 PR（含 Draft）：
    `xcodebuild test -project ZouZou.xcodeproj -scheme ZouZou -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ZouZouTests CODE_SIGNING_ALLOWED=NO`。
-   跑不了（例如没有 Xcode 或可用的 iOS 模拟器）就在 PR 里写明。只改文档时不必跑。
+   本地失败先修复并重跑。当前环境缺少 Xcode 或可用模拟器时，交接给能运行这条命令的 Mac，验证通过后再开 PR。开 PR 时，在正文「验证方式」记录已验证的提交和结果。只改文档时免跑本地 iOS 构建与测试。iOS CI 仍对每个 ready 的 `main` PR 验证合并候选。
 3. 推送前检查冲突：`git fetch origin`，然后
    `git merge-tree --write-tree --name-only origin/main HEAD`。退出码 0 表示无冲突。退出码 1 表示别人已经合入了改同一处的变更，冲突文件列在第一行与第一个空行之间。（`merge-tree --write-tree` 需要 git 2.38；更老的 git 用
    `git merge --no-commit --no-ff origin/main`，看完结果再 `git merge --abort`。）出现冲突时：
