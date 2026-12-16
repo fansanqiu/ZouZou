@@ -9,8 +9,6 @@ struct SportSettingsView: View {
     /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
     let confirm: (CGRect?) -> Void
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
-    /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
-    var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var liveMinutes: Double?
@@ -63,13 +61,9 @@ struct SportSettingsView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                if let headerAccessory {
-                    headerAccessory
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
+                Color.clear.frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
             if let status = model.settingsSubtitle {
                 Text(status)

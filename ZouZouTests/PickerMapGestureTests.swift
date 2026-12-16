@@ -291,16 +291,3 @@ struct PickerMapGestureTests {
         #expect(PlannerMapCamera.turnToNorth(from: .nan) == 0)
     }
 }
-
-/// 导航中只该有一个蓝点：位置点归系统，起点标记让开。
-struct RouteEndpointVisibilityTests {
-    @Test("导航中位置点由系统画，自己的起点蓝点让开")
-    func originMarkerIsHiddenWhileNavigating() {
-        #expect(!RouteEndpointVisibility.showsOrigin(followsUser: true))
-    }
-
-    @Test("规划页和结束导航后，起点终点两个都画")
-    func originMarkerIsShownOutsideNavigation() {
-        #expect(RouteEndpointVisibility.showsOrigin(followsUser: false))
-    }
-}

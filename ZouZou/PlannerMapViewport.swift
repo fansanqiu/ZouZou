@@ -9,17 +9,11 @@ struct PlannerMapViewport: Equatable {
     static let locationTop: CGFloat = 12
     static let locationTrailing: CGFloat = 16
     static let locationSize: CGFloat = 48
-    static let controlGap: CGFloat = 8
 
     func visibleBounds(sheetHeight: CGFloat) -> CGRect {
         var insets = safeArea
         if !isWideLayout { insets.bottom = max(insets.bottom, sheetHeight) }
         return bounds.inset(by: insets)
-    }
-
-    func hasRoomForLocationButton(sheetHeight: CGFloat) -> Bool {
-        let visible = visibleBounds(sheetHeight: sheetHeight)
-        return !visible.isEmpty && visible.height >= Self.locationTop + Self.locationSize + Self.controlGap
     }
 
     var pickerAnchor: CGPoint {
@@ -28,13 +22,6 @@ struct PlannerMapViewport: Equatable {
         let y = isWideLayout ? safeBounds.midY :
             max(safeBounds.minY, min(bounds.minY + bounds.height * 0.30, safeBounds.maxY))
         return CGPoint(x: safeBounds.midX, y: y)
-    }
-
-    /// 归位的基准点：选点页是大头针，运动设置等没有大头针的页面是面板以上可见区域的中点。
-    func recenterAnchor(showsCenterPin: Bool, sheetHeight: CGFloat) -> CGPoint {
-        if showsCenterPin { return pickerAnchor }
-        let visible = visibleBounds(sheetHeight: sheetHeight)
-        return CGPoint(x: visible.midX, y: visible.midY)
     }
 
     var controlMargins: UIEdgeInsets {

@@ -102,14 +102,13 @@ enum NavigationPanelLayout {
 }
 
 /// 导航页右侧三颗按钮（回到当前位置 / 地图模式 / 音量）的尺子。
-/// 四个数照抄首页那颗（`RecenterOverlayLayout`），全 App 的圆扣子只有一种尺寸和一条右缘线。
+/// 全 App 的圆扣子只有一种尺寸和一条右缘线。
 enum NavigationButtonColumnLayout {
-    /// 与首页那颗同一尺寸。
-    static let size: CGFloat = RecenterOverlayLayout.buttonSize
+    static let size: CGFloat = 44
     /// 同一根右缘线。
-    static let trailing: CGFloat = RecenterOverlayLayout.trailing
-    /// 最下那颗到面板上沿，和首页「按钮到面板」同一个数。
-    static let gap: CGFloat = RecenterOverlayLayout.gap
+    static let trailing: CGFloat = 20
+    /// 最下那颗到面板上沿。
+    static let gap: CGFloat = 20
     /// 两颗之间：竖排整列一眼是一个组。
     static let spacing: CGFloat = 12
     /// 三颗竖排的总高（44 × 3 + 12 × 2 = 156）。

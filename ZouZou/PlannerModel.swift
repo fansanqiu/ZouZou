@@ -81,7 +81,7 @@ private extension LocationNotice {
 }
 
 extension LocationNotice {
-    /// 定位状态对应的提示：首页入口、点“回到当前位置”失败、点“去这里”被挡住都从这里取。
+    /// 定位状态对应的提示：首页入口与点“去这里”被挡住时都从这里取。
     /// 未决定和精确位置不提示。
     static func forState(_ state: LocationState) -> LocationNotice? {
         switch state {
@@ -93,9 +93,9 @@ extension LocationNotice {
     }
 }
 
-/// “回到当前位置”失败的原因。三种权限问题换成「定位未开启」的统一提示，其余是通用错误，可以重试。
+/// 点“去这里”被定位挡住的原因。三种权限问题换成「定位未开启」的统一提示，其余是通用错误。
 enum PlannerLocationError: Equatable {
-    case unavailable, lowAccuracy, denied, preciseRequired, servicesOff
+    case denied, preciseRequired, servicesOff
 
     /// 点“去这里”被定位状态挡住时对应的失败原因；未决定或精确位置可用时 return nil（直接请求系统授权）。
     init?(blocked state: LocationState) {
@@ -107,22 +107,12 @@ enum PlannerLocationError: Equatable {
         }
     }
 
-    /// 统一提示；nil 表示这是通用错误，用「重试 / 取消」。
-    var notice: LocationNotice? {
+    /// 每一种都换成「定位未开启」这类统一提示，没有「重试／取消」那一档。
+    var notice: LocationNotice {
         switch self {
         case .denied: LocationNotice.denied
         case .servicesOff: LocationNotice.servicesOff
         case .preciseRequired: LocationNotice.approximate
-        case .unavailable, .lowAccuracy: nil
-        }
-    }
-
-    /// 通用失败的标题与描述；三种权限原因由 `notice` 给出文案，这里 return nil。
-    var genericMessage: (title: String, detail: String)? {
-        switch self {
-        case .unavailable: ("暂时无法获取当前位置", "地图保持不变，请稍后再试。")
-        case .lowAccuracy: ("暂时无法获取当前位置", "当前定位不够准，请到空旷处再试。")
-        case .denied, .preciseRequired, .servicesOff: nil
         }
     }
 }

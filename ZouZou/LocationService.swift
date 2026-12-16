@@ -11,7 +11,6 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
     private(set) var locationServicesEnabled = true
     private(set) var errorMessage: String?
-    @ObservationIgnored private var plannerAccess: PlannerLocationAccess
     @ObservationIgnored private let queryLocationServicesEnabled: @Sendable () -> Bool
     /// 最近一次后台查询；测试等它完成。
     @ObservationIgnored private(set) var locationServicesTask: Task<Void, Never>?
@@ -35,7 +34,6 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         self.queryLocationServicesEnabled = locationServicesEnabled
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
-        plannerAccess = PlannerLocationAccess(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization)
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -57,33 +55,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    // The prompt completion can precede our delegate update. Remember when access changed
-    // so even another tap cannot use an approximate fix still held by MapKit.
-    func currentPlannerAccess(at now: Date = .now) -> PlannerLocationAccess {
-        plannerAccess.update(authorization: manager.authorizationStatus, accuracy: manager.accuracyAuthorization, at: now)
-        return plannerAccess
-    }
-
-    var plannerAccuracyAuthorization: CLAccuracyAuthorization { manager.accuracyAuthorization }
-
-    func requestPlannerAuthorization() {
-        guard manager.authorizationStatus == .notDetermined else { return }
-        manager.requestWhenInUseAuthorization()
-    }
-
-    func requestPlannerPreciseAuthorization(completion: @escaping @MainActor () -> Void) {
-        guard Self.shouldUpdate(authorization: manager.authorizationStatus),
-              manager.accuracyAuthorization == .reducedAccuracy else {
-            completion()
-            return
-        }
-        manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "PlannerRecenter") { _ in
-            // A nil error only means the user answered; it does not imply they granted access.
-            Task { @MainActor in completion() }
-        }
-    }
-
-    /// 只在用户真正需要当前位置时才弹系统授权（首次点「回到当前位置」或「去这里」），冷启动不主动索取。
+    /// 只在用户真正需要当前位置时才弹系统授权（首次点「去这里」），冷启动不主动索取。
     func requestAuthorizationIfNeeded() {
         guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()
@@ -107,7 +79,6 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        _ = currentPlannerAccess()
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         refreshUpdates()

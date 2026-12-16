@@ -26,11 +26,6 @@
     <true/>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>走走使用当前位置规划路线，并在散步、跑步或骑行的导航期间持续提供转向提示。</string>
-    <key>NSLocationTemporaryUsageDescriptionDictionary</key>
-    <dict>
-        <key>PlannerRecenter</key>
-        <string>点按「回到原位」时，走走需要临时使用精确位置，以便将地图移到你所在的位置。</string>
-    </dict>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

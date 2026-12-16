@@ -19,8 +19,8 @@ struct ContentView: View {
 
     @State private var model: PlannerModel
     @State private var location: LocationService
-    /// 「回到当前位置」那整条定位流程：状态机在独立类型里，这里只持有并调用。
-    @State private var locationTap: PlannerLocationTapModel
+    /// 「去这里」被定位状态挡住时的提示；nil 表示没有待处理的失败。
+    @State private var locationBlockedError: PlannerLocationError?
     @State private var navigation: NavigationController
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
@@ -82,14 +82,12 @@ struct ContentView: View {
     @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
-        // 定位流程和地图读同一个 LocationService：这里建一次，两边共用。
+        // 定位和地图读同一个 LocationService：这里建一次，两边共用。
         let location = LocationService()
         _location = State(initialValue: location)
-        _locationTap = State(initialValue: PlannerLocationTapModel(location: location))
         _model = State(initialValue: PlannerModel())
         _navigation = State(initialValue: NavigationController(rerouter: { request in
             try await RoutePlanner().plan(request).recommended
@@ -128,14 +126,9 @@ struct ContentView: View {
         !isWideLayout && !navigation.isActive && summary == nil
             && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
     }
-    /// 面板顶边之外还能不能放下「回到当前位置」：算不算得下由几何那边判，这里只给页面条件。
-    private var plannerLocationAvailable: Bool {
-        guard !navigation.isActive, summary == nil else { return false }
-        return geometry.locationButtonAvailable(
-            isSheetPresented: isPlannerSheetPresented,
-            isWideLayout: isWideLayout,
-            insidePanel: showsRecenterInsidePanel
-        )
+    /// 规划地图此刻可交互：不在导航或小结里，且 App 在前台。
+    private var plannerMapInteractive: Bool {
+        !navigation.isActive && summary == nil && scenePhase == .active
     }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
@@ -183,8 +176,8 @@ struct ContentView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
         .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
-                             plannerError: isPlannerSheetPresented ? nil : locationTap.error,
-                             dismissPlannerError: { locationTap.clearError() }, retry: requestPlannerLocation,
+                             plannerError: isPlannerSheetPresented ? nil : locationBlockedError,
+                             dismissPlannerError: { locationBlockedError = nil },
                              settings: openAppSettings))
     }
 
@@ -231,30 +224,17 @@ struct ContentView: View {
             model.locationState = state
         }
         .onChange(of: location.authorizationStatus) { _, status in
-            if status != .denied, status != .restricted { locationTap.resetFailure() }
             if status == .denied || status == .restricted { clearAwaitingAuthorization() }
-            locationTap.continueLocation()
         }
         // 授权通过、位置到手后，把刚才那一按接着做完，只做一次。
         .onChange(of: model.canChooseDestination) { _, _ in resumeAwaitingChoice() }
         .onChange(of: model.canChoosePin) { _, _ in resumeAwaitingChoice() }
         .onChange(of: scenePhase) { _, phase in
-            // 定位流程每走一步都要读前台状态，先把它写进去。
-            locationTap.isSceneActive = phase == .active
-            if phase == .background { locationTap.cancel() }
             if phase == .active {
                 // 从设置回来时系统定位服务开关可能变了，后台重查一次。
                 location.refreshLocationServicesEnabled()
-                locationTap.continueLocation()
             }
         }
-        .onChange(of: plannerLocationAvailable, initial: true) { _, available in
-            // 每走一步都要读「有没有地方放这颗按钮」，同样先写进去。
-            locationTap.isAvailable = available
-            if !available { locationTap.cancel() }
-        }
-        .onChange(of: isWideLayout) { _, _ in locationTap.cancel() }
-        .onDisappear { locationTap.cancel() }
         // Keep the pre-authorized launch camera, unless the user has claimed it.
         .onChange(of: origin, initial: true) { _, origin in
             guard !didClaimInitialCamera, let origin, model.page == .home else { return }
@@ -266,7 +246,6 @@ struct ContentView: View {
             await model.updatePinName()
         }
         .onChange(of: model.page) { _, page in
-            locationTap.cancel()
             didClaimInitialCamera = true
             if page == .home { location.refreshLocationServicesEnabled() }
             if page == .settings {
@@ -375,8 +354,7 @@ struct ContentView: View {
             isWideLayout: isWideLayout,
             close: closeRoutePage,
             confirm: confirmSettings,
-            sweepCoordinator: sweepCoordinator,
-            headerAccessory: panelHeaderAccessory
+            sweepCoordinator: sweepCoordinator
         )
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -427,13 +405,6 @@ struct ContentView: View {
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.sheetHeight = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.panelTopGlobal = $0.minY }
-            // 单一数据源：读不到就保持上一次的值，不退回布局值（退回去会落后一帧再追回来，按钮就抖）。
-            // 首帧位置不靠这里：面板停稳后按值去重不再发值，按钮由 `RecenterButtonLayer` 在布局里放好。
-            .background(SheetTopReporter { top in
-                guard let top, top > 0 else { return }
-                placeRecenterButton(panelTopWindow: top)
-            })
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
@@ -458,8 +429,8 @@ struct ContentView: View {
                     // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             }
             .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
-                                 plannerError: locationTap.error, dismissPlannerError: { locationTap.clearError() },
-                                 retry: requestPlannerLocation, settings: openAppSettings))
+                                 plannerError: locationBlockedError, dismissPlannerError: { locationBlockedError = nil },
+                                 settings: openAppSettings))
     }
 
     // MARK: - Navigation panel
@@ -650,26 +621,12 @@ struct ContentView: View {
                 ?? frame.height
             settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
-        // 浮在地图上的「回到原位」：贴面板右上角外侧。首帧位置由布局放好，
-        // 之后每 tick 由面板 reporter 直接写它的 hosting view frame（见 placeRecenterButton）。
-        .overlay {
-            if showsRecenterButton, !showsRecenterInsidePanel {
-                RecenterButtonLayer(
-                    state: locationTap.buttonState,
-                    reduceTransparency: reduceTransparency,
-                    action: tapRecenter,
-                    topInset: recenterOverlayTop,
-                    placement: geometry.recenterPlacement
-                )
-            }
-        }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
     }
 
     private var mapView: some View {
-        let page = model.page
         return RouteMapView(
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
@@ -686,25 +643,12 @@ struct ContentView: View {
             },
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: isPlannerSheetPresented ? geometry.sheetHeight : 0,
-            plannerMapInteractive: plannerLocationAvailable && scenePhase == .active,
-            plannerLocationRequest: locationTap.request,
-            scaleResetRequest: locationTap.scaleResetRequest,
+            plannerMapInteractive: plannerMapInteractive,
             plannerTransitionDetentFraction: plannerTransitionDetentFraction,
-            plannerRecenterTop: showsRecenterButton && !showsRecenterInsidePanel ? recenterOverlayTop : nil,
             navigationObscuredTop: navigation.isActive ? geometry.navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
-            onPlannerViewport: { geometry.viewport = $0 },
-            onUserCameraGesture: {
-                didClaimInitialCamera = true
-                locationTap.userMovedMap()
-            },
-            claimPlannerLocation: { id, fix in
-                guard model.page == page, plannerLocationAvailable, scenePhase == .active else { return false }
-                return locationTap.claim(id: id, fix: fix)
-            },
-            onPlannerLocationApplied: { id, applied in locationTap.locationApplied(id, applied) },
-            onRecenterNeed: { locationTap.report($0) },
+            onUserCameraGesture: { didClaimInitialCamera = true },
             onCameraMove: { model.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap,
@@ -728,37 +672,6 @@ struct ContentView: View {
         }
     }
 
-    private var plannerLocationButton: RecenterButton {
-        RecenterButton(state: locationTap.buttonState, reduceTransparency: reduceTransparency,
-                       action: tapRecenter)
-    }
-
-    /// 浮层上边缘距地图顶的距离。按钮常在，压到指南针时钉在指南针下方，不再有隐藏一档。
-    /// 这个数从地图顶起算，用来给「地图让指南针」刷 Compass 的位置；按钮本身由几何那边
-    /// 每 tick 直写 frame，不经这里的布局。
-    private var recenterOverlayTop: CGFloat {
-        geometry.recenterOverlayTop(isSheetPresented: isPlannerSheetPresented, isWideLayout: isWideLayout)
-    }
-
-    /// 面板 reporter 每 tick 报上来的顶边交给几何那边，由它把按钮 frame 写到地图坐标系的同一位置。
-    private func placeRecenterButton(panelTopWindow: CGFloat) {
-        geometry.placeRecenterButton(
-            panelTopWindow: panelTopWindow,
-            isSheetPresented: isPlannerSheetPresented,
-            isWideLayout: isWideLayout
-        )
-    }
-
-    /// 面板顶边上方放不下（小屏运动设置退到 .large）：按钮改落到设置页标题行右侧的空位。
-    private var showsRecenterInsidePanel: Bool { false }
-
-    /// 设置页标题行右侧的「回到原位」；不落在这里时保持那颗 44×44 的空位。
-    private var panelHeaderAccessory: AnyView? {
-        guard showsRecenterInsidePanel, showsRecenterButton else { return nil }
-        return AnyView(plannerLocationButton)
-    }
-
-
     /// 导航右侧三颗按钮：从下往上「回到当前位置」「地图模式」「音量」，整列贴面板上沿。
     private var navigationButtonColumn: some View {
         VStack(spacing: NavigationButtonColumnLayout.spacing) {
@@ -768,11 +681,6 @@ struct ContentView: View {
             }
             NavigationLocateButton(mode: navigationCamera.mode, action: { navigationCamera.tapLocate() })
         }
-    }
-
-    /// 面板卡片顶边在「map」坐标系里的位置。拖动中读窗口里的 presentation 位置，`onGeometryChange` 当兜底。
-    private var navigationPanelTop: CGFloat? {
-        geometry.navigationPanelTop(navigationActive: navigation.isActive)
     }
 
     /// 竖列底边距地图底的距离：最下一颗离面板上沿永远 20，面板一动就跟着走。
@@ -792,24 +700,8 @@ struct ContentView: View {
         )
     }
 
-    /// 12-08 三球：按钮常在，不再因为「位置和比例尺都对得上」自动隐藏。
-    private var showsRecenterButton: Bool {
-        plannerLocationAvailable && scenePhase == .active && startTransition == nil
-    }
-
-    /// 先摆正位置，再回默认比例尺：这一次做哪件由定位流程自己按 `RecenterStep` 决定。
-    /// 接管镜头时告诉「首次镜头」那一关：位置一到，地图不要自己跳走。
-    private func tapRecenter() {
-        if locationTap.tap() { didClaimInitialCamera = true }
-    }
-
-    /// 弹窗里的「重试」：重新请求一次定位。
-    private func requestPlannerLocation() {
-        if locationTap.requestLocation() { didClaimInitialCamera = true }
-    }
-
     private func openAppSettings() {
-        locationTap.clearError()
+        locationBlockedError = nil
         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
     }
 
@@ -857,7 +749,7 @@ struct ContentView: View {
     /// 权限还没问过就直接请求系统授权，不弹提示。
     private func presentBlockedLocationOrAuthorize(authorize: () -> Void) {
         if let error = PlannerLocationError(blocked: model.locationState) {
-            locationTap.show(error)
+            locationBlockedError = error
         } else if location.authorizationStatus == .notDetermined {
             authorize()
             location.requestAuthorizationIfNeeded()
@@ -902,8 +794,6 @@ struct ContentView: View {
         guard model.page == .home else { return }
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
-        // 正在「回到原位」的那次请求让位给用户刚选的地点。
-        locationTap.cancel()
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
@@ -919,8 +809,6 @@ struct ContentView: View {
         }
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
-        // 正在「回到原位」的那次请求让位给用户刚选的地点。
-        locationTap.cancel()
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1

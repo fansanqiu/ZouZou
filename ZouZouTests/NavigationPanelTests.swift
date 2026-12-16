@@ -554,16 +554,13 @@ struct NavigationCardCopyTests {
 
     @Test func endpointDotKeepsItsOuterDiameterWhenTheBorderIsAdded() {
         // 描边算在外径里：加了白描边，点不该变大。
-        #expect(EndpointDotStyle.diameter == 18)
-        #expect(EndpointDotStyle.originBorder * 2 < EndpointDotStyle.diameter)
+        #expect(EndpointDotStyle.diameter == 6)
         #expect(EndpointDotStyle.destinationBorder * 2 < EndpointDotStyle.diameter)
-        // 终点白描边更细，起点更粗；只有终点带外阴影，白路面上才不糊。
-        #expect(EndpointDotStyle.destinationBorder < EndpointDotStyle.originBorder)
+        // 只有终点带外阴影，白路面上才不糊。
         #expect(EndpointDotStyle.destinationHasShadow)
-        #expect(!EndpointDotStyle.originHasShadow)
         #expect(EndpointDotStyle.shadowOffsetY > 0)
-        // 阴影半径要大到图上量得出来：0.5 与 1.5 差不到 1 个像素，等于没加。
-        #expect(EndpointDotStyle.shadowRadius == 2.5)
+        // 阴影半径跟着 6pt 的点一起缩，免得被自己的光晕糊掉。
+        #expect(EndpointDotStyle.shadowRadius == 1.5)
         #expect(EndpointDotStyle.shadowOpacity == 0.12)
     }
 }

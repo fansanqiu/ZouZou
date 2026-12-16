@@ -1476,14 +1476,12 @@ struct PlannerModelTests {
     // MARK: - 统一的定位未开启提示
 
     @Test(arguments: [
-        (PlannerLocationError.denied, deniedLocationNotice as LocationNotice?),
+        (PlannerLocationError.denied, deniedLocationNotice),
         (.servicesOff, servicesOffLocationNotice),
         (.preciseRequired, approximateLocationNotice),
-        (.unavailable, nil as LocationNotice?),
-        (.lowAccuracy, nil),
     ])
-    func recenterFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
-        error: PlannerLocationError, expected: LocationNotice?
+    func locationBlockedFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
+        error: PlannerLocationError, expected: LocationNotice
     ) {
         #expect(error.notice == expected)
     }
@@ -1525,9 +1523,7 @@ struct PlannerModelTests {
         let services = LocationServicesSwitch(false)
         let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
 
-        await service.locationServicesTask?.value
-
-        #expect(service.state == .servicesOff)
+        await waitForLocationState(service, .servicesOff)
     }
 
     /// 系统定位服务重新打开后，状态回到实际授权结果。
@@ -1535,17 +1531,25 @@ struct PlannerModelTests {
         let manager = SpyLocationManager(status: .denied)
         let services = LocationServicesSwitch(false)
         let service = LocationService(manager: manager, locationServicesEnabled: { services.isEnabled })
-        await service.locationServicesTask?.value
-        #expect(service.state == .servicesOff)
+        await waitForLocationState(service, .servicesOff)
 
         services.isEnabled = true
         service.refreshLocationServicesEnabled()
-        await service.locationServicesTask?.value
-
-        #expect(service.state == .denied)
+        await waitForLocationState(service, .denied)
     }
 
     // MARK: - Helpers
+
+    /// 等定位状态落定。给 CLLocationManager 设 delegate 后，系统会异步回调一次授权变化，
+    /// 那次回调会取消并替换正在等的那次查询；只 await 一次会提前返回，读到还没更新的值。
+    private func waitForLocationState(_ service: LocationService, _ expected: LocationState) async {
+        for _ in 0..<200 {
+            await service.locationServicesTask?.value
+            if service.state == expected { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("定位状态没有在 1 秒内变成 \(expected)")
+    }
 
     /// 回到运动设置再点一次「开始」，等规划结束（首页没有路线页，参数变化后靠重新开始来重算）。
     private func replan(_ model: PlannerModel) async {
