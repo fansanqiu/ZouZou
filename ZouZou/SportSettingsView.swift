@@ -391,7 +391,7 @@ private struct OdometerDigitWheel: View {
                 GeometryReader { proxy in
                     let size = proxy.size
                     let step = size.height * 0.68
-                    let bleed: CGFloat = 2
+                    let bleed: CGFloat = 8
                     let base = Int(position.rounded())
                     // 滚动时上下各叠两层同字副本做纵向拖影；静止时只留清晰的一层。
                     let layers: [Int] = trail < 0.3 ? [0] : [-2, -1, 0, 1, 2]
@@ -399,13 +399,13 @@ private struct OdometerDigitWheel: View {
                     ZStack {
                         ForEach(layers, id: \.self) { layer in
                             digitColumn(step: step, base: base)
-                                .offset(y: CGFloat(layer) * trail * 0.5)
+                                .offset(y: CGFloat(layer) * trail * 0.8)
                                 .opacity(Self.layerOpacity(layer, progress: progress))
                         }
                     }
                     .frame(width: size.width, height: size.height + bleed * 2)
                     // 拖影的缝靠一点模糊抹平；静止时不画。
-                    .blur(radius: min(1.5, trail * 0.15))
+                    .blur(radius: min(7, trail * 0.7))
                     .mask {
                         LinearGradient(
                             stops: [
@@ -443,12 +443,12 @@ private struct OdometerDigitWheel: View {
         }
     }
 
-    /// 越滚越淡：核心格从 1 降到 0.45，副本格保持低透明度，整列读作一条灰带。
+    /// 越滚越淡：核心格从 1 降到 0.28，副本格保持低透明度，整列读作一条灰带。
     private static func layerOpacity(_ layer: Int, progress: Double) -> Double {
         switch abs(layer) {
-        case 0: return 1 - 0.55 * progress
-        case 1: return 0.24 * (0.6 + 0.4 * progress)
-        default: return 0.10 * (0.6 + 0.4 * progress)
+        case 0: return 1 - 0.72 * progress
+        case 1: return 0.30 * (0.6 + 0.4 * progress)
+        default: return 0.14 * (0.6 + 0.4 * progress)
         }
     }
 }
