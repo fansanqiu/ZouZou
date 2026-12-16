@@ -773,35 +773,3 @@ fragment float4 sweepDotFragment(
     float alpha = a * cov;
     return float4(alpha, alpha, alpha, alpha);
 }
-
-// MARK: - Part 3: Stitchable Odometer Vertical Motion Blur
-
-[[ stitchable ]] half4 odometerMotionBlur(
-    float2 position,
-    SwiftUI::Layer layer,
-    float radius
-) {
-    if (radius < 0.1f) {
-        return layer.sample(position);
-    }
-    float sigmaY = clamp(radius, 0.1f, 12.0f);
-    float invTwoSigma2 = 0.5f / (sigmaY * sigmaY);
-    half4 acc = half4(0.0h);
-    float wsum = 0.0f;
-    float stepY = max(0.6f, sigmaY * 0.45f);
-    float stepX = clamp(sigmaY * 0.10f, 0.0f, 1.1f);
-    for (int iy = -5; iy <= 5; iy++) {
-        float dy = float(iy) * stepY;
-        float wy = exp(-(dy * dy) * invTwoSigma2);
-        if (stepX > 0.2f && abs(iy) <= 2) {
-            half4 cCenter = layer.sample(position + float2(0.0f, dy));
-            half4 cLeft = layer.sample(position + float2(-stepX, dy));
-            half4 cRight = layer.sample(position + float2(stepX, dy));
-            acc += (cCenter * 0.6h + (cLeft + cRight) * 0.2h) * half(wy);
-        } else {
-            acc += layer.sample(position + float2(0.0f, dy)) * half(wy);
-        }
-        wsum += wy;
-    }
-    return acc / half(max(wsum, 1e-4f));
-}
