@@ -7,14 +7,14 @@ struct DurationArcRuler: View {
     let minimum: Int
     let maximum: Int
     let isEnabled: Bool
-    let onPreview: (Int?) -> Void
+    let onPreview: (Double?) -> Void
     let onCommit: (Int) -> Void
 
     static let height: CGFloat = 112
     /// 每分钟沿弧的间距（pt）。
     private static let spacing: Double = 9
-    /// 指针露在弧上方的高度。
-    private static let topInset: CGFloat = 14
+    /// 基准弧顶点距容器顶部的内边距（留出波峰向外隆起与指针露出的空间）。
+    private static let topInset: CGFloat = 22
     /// 越界时橡皮筋最多拉出的分钟数。
     private static let rubberLimit: Double = 10
     /// 松手后的减速：与 UIScrollView 的 normal 一致，每毫秒保留 0.998。
@@ -27,6 +27,10 @@ struct DurationArcRuler: View {
     @State private var dragStart: Double?
     /// 这次触摸真的改动了时长（拖动过，或按停了惯性）：只有这时才记住新值。
     @State private var interacted = false
+    @State private var isCoasting = false
+    @State private var waveEnergy: Double = 0
+    @State private var waveVelocity: Double = 0
+    @State private var waveLastTick: Date?
     @State private var motion: Task<Void, Never>?
     @State private var tickCount = 0
     @State private var edgeCount = 0
@@ -36,22 +40,42 @@ struct DurationArcRuler: View {
     private var shown: Double { live ?? Double(minutes) }
     private var lower: Double { Double(minimum) }
     private var upper: Double { Double(max(minimum, maximum)) }
+    private var targetWaveEnergy: Double {
+        (!reduceMotion && (touching || dragStart != nil || isCoasting)) ? 1 : 0
+    }
+    private var isWaveSettled: Bool {
+        abs(waveEnergy - targetWaveEnergy) < 0.004 && abs(waveVelocity) < 0.02
+    }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ticks
+        TimelineView(.animation(paused: reduceMotion || isWaveSettled)) { timeline in
+            let activeWave = reduceMotion ? 0 : waveEnergy
+            ZStack(alignment: .top) {
+                ArcTicksCanvas(
+                    value: shown,
+                    minimum: minimum,
+                    upper: upper,
+                    topInset: Double(Self.topInset),
+                    spacing: Self.spacing,
+                    waveEnergy: activeWave,
+                    reduceMotion: reduceMotion
+                )
                 .mask {
                     LinearGradient(
-                        stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2),
-                                .init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
+                        stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
                         startPoint: .leading, endPoint: .trailing
                     )
                 }
-            Capsule()
-                .fill(Color.accentColor)
-                .frame(width: 4, height: 34)
-                .padding(.top, Self.topInset - 10)
-                .allowsHitTesting(false)
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: 3.5, height: 35 + CGFloat(activeWave) * 2)
+                    .padding(.top, 2.5)
+                    .allowsHitTesting(false)
+            }
+            .onChange(of: timeline.date) { _, now in
+                stepWave(at: now)
+            }
         }
         .contentShape(Rectangle())
         .highPriorityGesture(drag, including: isEnabled ? .all : .none)
@@ -71,7 +95,7 @@ struct DurationArcRuler: View {
             }
             // 外部变化（最短时间回来后抬高下限）：不在交互中时以动画移过去，不触发反馈也不记住。
             guard dragStart == nil, motion == nil, !reduceMotion else { return }
-            tween(from: Double(old), to: Double(new)) { live = nil }
+            tween(from: Double(old), to: Double(new), preview: false) { live = nil }
         }
         .onDisappear { stopMotion() }
         .accessibilityElement()
@@ -79,61 +103,6 @@ struct DurationArcRuler: View {
         .accessibilityValue(TargetDuration.label(Int(shown.rounded())))
         .accessibilityAdjustableAction { direction in adjust(direction) }
         .accessibilityIdentifier("duration-ruler")
-    }
-
-    // MARK: - 绘制
-
-    private var ticks: some View {
-        Canvas { context, size in
-            let radius = max(Double(size.width) * 1.15, 360)
-            let center = CGPoint(x: size.width / 2, y: Self.topInset + radius)
-            let anglePerMinute = Self.spacing / radius
-            let halfAngle = asin(min(1, (Double(size.width) / 2 + 24) / radius))
-            let halfSpan = halfAngle / anglePerMinute
-            let value = shown
-            let first = max(minimum, Int((value - halfSpan).rounded(.down)))
-            let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
-            guard first <= last else { return }
-            var major = Path()
-            var middle = Path()
-            var minor = Path()
-            for minute in first...last {
-                let angle = (Double(minute) - value) * anglePerMinute
-                let length: Double = minute.isMultiple(of: 10) ? 20 : minute.isMultiple(of: 5) ? 13 : 8
-                let outer = Self.point(center: center, radius: radius, angle: angle)
-                let inner = Self.point(center: center, radius: radius - length, angle: angle)
-                if minute.isMultiple(of: 10) {
-                    major.move(to: outer); major.addLine(to: inner)
-                    let label = minute.isMultiple(of: 60) ? "\(minute / 60) 小时" : "\(minute)"
-                    let text = context.resolve(
-                        Text(label)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color(uiColor: .secondaryLabel))
-                    )
-                    let anchor = Self.point(center: center, radius: radius - 34, angle: angle)
-                    context.drawLayer { layer in
-                        layer.translateBy(x: anchor.x, y: anchor.y)
-                        layer.rotate(by: .radians(angle))
-                        layer.draw(text, at: .zero)
-                    }
-                } else if minute.isMultiple(of: 5) {
-                    middle.move(to: outer); middle.addLine(to: inner)
-                } else {
-                    minor.move(to: outer); minor.addLine(to: inner)
-                }
-            }
-            context.stroke(major, with: .color(Color(uiColor: .label).opacity(0.75)),
-                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            context.stroke(middle, with: .color(Color(uiColor: .secondaryLabel)),
-                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            context.stroke(minor, with: .color(Color(uiColor: .tertiaryLabel)),
-                           style: StrokeStyle(lineWidth: 1, lineCap: .round))
-        }
-        .accessibilityHidden(true)
-    }
-
-    private static func point(center: CGPoint, radius: Double, angle: Double) -> CGPoint {
-        CGPoint(x: center.x + radius * sin(angle), y: center.y - radius * cos(angle))
     }
 
     // MARK: - 拖动
@@ -187,7 +156,7 @@ struct DurationArcRuler: View {
                 tickCount += 1
             }
         }
-        onPreview(Int(min(upper, max(lower, value)).rounded()))
+        onPreview(min(upper, max(lower, value)))
     }
 
     /// 松手后的惯性：减速到停或碰到上下限，再吸附到整分钟。越界松手直接回弹。
@@ -197,12 +166,13 @@ struct DurationArcRuler: View {
             settle(at: start)
             return
         }
+        isCoasting = true
         motion = Task { @MainActor in
             var value = start
             var speed = velocity
             var last = ContinuousClock.now
             while abs(speed) > 4 {
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(8))
                 guard !Task.isCancelled else { return }
                 let now = ContinuousClock.now
                 let elapsed = (now - last) / .seconds(1)
@@ -217,6 +187,7 @@ struct DurationArcRuler: View {
                 }
                 update(to: value, haptics: true)
             }
+            isCoasting = false
             motion = nil
             settle(at: value)
         }
@@ -234,22 +205,26 @@ struct DurationArcRuler: View {
             commit()
             return
         }
-        tween(from: value, to: Double(target), then: commit)
+        tween(from: value, to: Double(target), preview: true, then: commit)
     }
 
     /// 0.25 秒缓出过渡；期间不给触觉反馈。
-    private func tween(from start: Double, to end: Double, then completion: @escaping () -> Void) {
+    private func tween(from start: Double, to end: Double, preview: Bool, then completion: @escaping () -> Void) {
         stopMotion()
         live = start
         motion = Task { @MainActor in
             let duration = 0.25
             let began = ContinuousClock.now
             while true {
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(8))
                 guard !Task.isCancelled else { return }
                 let t = min(1, ((ContinuousClock.now - began) / .seconds(1)) / duration)
                 let eased = 1 - pow(1 - t, 3)
-                live = start + (end - start) * eased
+                let current = start + (end - start) * eased
+                live = current
+                if preview {
+                    onPreview(min(upper, max(lower, current)))
+                }
                 if t >= 1 { break }
             }
             motion = nil
@@ -260,6 +235,7 @@ struct DurationArcRuler: View {
     private func stopMotion() {
         motion?.cancel()
         motion = nil
+        isCoasting = false
     }
 
     private func clear() {
@@ -284,5 +260,147 @@ struct DurationArcRuler: View {
         committed = next
         onCommit(next)
         clear()
+    }
+
+    private func stepWave(at now: Date) {
+        let target = targetWaveEnergy
+        let rawDt = waveLastTick.map { now.timeIntervalSince($0) } ?? (1.0 / 60.0)
+        let dt = min(max(rawDt, 1.0 / 240.0), 1.0 / 25.0)
+        waveLastTick = now
+
+        let omega = 24.0
+        let damping = 0.82
+        var x = waveEnergy
+        var v = waveVelocity
+        let accel = omega * omega * (target - x) - 2.0 * damping * omega * v
+        v += accel * dt
+        x += v * dt
+
+        if abs(x - target) < 0.004 && abs(v) < 0.02 {
+            waveEnergy = target
+            waveVelocity = 0
+            waveLastTick = nil
+        } else {
+            waveEnergy = min(1.2, max(0, x))
+            waveVelocity = v
+        }
+    }
+}
+
+// MARK: - 弧形刻度波峰解算与绘制
+
+/// 单根刻度在距离中心指针 `delta` 分钟处的几何与明暗形态：靠近指针呈高斯波峰向外隆起，已选侧（左）比未选侧（右）更亮。
+struct DurationArcTickStyle: Equatable {
+    /// 刻度外端相对基准弧半径向外隆起的高度（pt）。
+    let outerLift: Double
+    /// 刻度内端相对基准弧半径向内延伸的长度（pt）。
+    let innerDepth: Double
+    /// 刻度线宽（pt）。
+    let lineWidth: Double
+    /// 刻度基于 `.label` 的不透明度（0...1）。
+    let opacity: Double
+    /// 整十刻度数字标签基于 `.label` 的不透明度（0...1）。
+    let labelOpacity: Double
+
+    static func resolve(minute: Int, delta: Double, waveEnergy: Double, reduceMotion: Bool) -> DurationArcTickStyle {
+        let isMajor = minute.isMultiple(of: 10)
+        let isMiddle = !isMajor && minute.isMultiple(of: 5)
+
+        let clampedEnergy = reduceMotion ? 0 : min(1, max(0, waveEnergy))
+        let sigma = 3.8 + 0.7 * clampedEnergy
+        let bell = exp(-0.5 * (delta * delta) / (sigma * sigma))
+        let peakLift = reduceMotion ? 8.0 : (8.5 + 4.5 * clampedEnergy)
+
+        let baseOuter = isMajor ? 2.2 : (isMiddle ? 1.1 : 0.0)
+        let outerLift = baseOuter * (1.0 - 0.55 * bell) + bell * peakLift
+
+        let baseInner = isMajor ? 12.5 : (isMiddle ? 9.5 : 7.0)
+        let innerDepth = baseInner + bell * 1.5
+
+        let baseWidth = isMajor ? 1.9 : (isMiddle ? 1.45 : 1.05)
+        let lineWidth = baseWidth + bell * 0.35
+
+        // 指针左侧（delta < 0，已选区间）整体提亮，跨指针 [-0.5, 0.5] 平滑过渡，中心波峰处额外高光。
+        let selectedSide = min(1.0, max(0.0, 0.5 - delta))
+        let unselectedAlpha = isMajor ? 0.44 : (isMiddle ? 0.28 : 0.17)
+        let selectedAlpha = isMajor ? 0.74 : (isMiddle ? 0.54 : 0.38)
+        let baseAlpha = unselectedAlpha + (selectedAlpha - unselectedAlpha) * selectedSide
+        let crestBoost = bell * (0.36 + 0.12 * clampedEnergy)
+        let opacity = min(0.96, baseAlpha + crestBoost)
+
+        let labelOpacity = min(0.95, 0.44 + 0.22 * selectedSide + bell * 0.30)
+
+        return DurationArcTickStyle(
+            outerLift: outerLift,
+            innerDepth: innerDepth,
+            lineWidth: lineWidth,
+            opacity: opacity,
+            labelOpacity: labelOpacity
+        )
+    }
+}
+
+private struct ArcTicksCanvas: View {
+    let value: Double
+    let minimum: Int
+    let upper: Double
+    let topInset: Double
+    let spacing: Double
+    let waveEnergy: Double
+    let reduceMotion: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let radius = max(Double(size.width) * 1.15, 360)
+            let center = CGPoint(x: Double(size.width) / 2, y: topInset + radius)
+            let anglePerMinute = spacing / radius
+            let halfAngle = asin(min(1, (Double(size.width) / 2 + 24) / radius))
+            let halfSpan = halfAngle / anglePerMinute
+            let first = max(minimum, Int((value - halfSpan).rounded(.down)))
+            let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
+            guard first <= last else { return }
+
+            let ink = Color(uiColor: .label)
+            for minute in first...last {
+                let delta = Double(minute) - value
+                let angle = delta * anglePerMinute
+                let style = DurationArcTickStyle.resolve(
+                    minute: minute,
+                    delta: delta,
+                    waveEnergy: waveEnergy,
+                    reduceMotion: reduceMotion
+                )
+                let outer = Self.point(center: center, radius: radius + style.outerLift, angle: angle)
+                let inner = Self.point(center: center, radius: radius - style.innerDepth, angle: angle)
+                var tick = Path()
+                tick.move(to: outer)
+                tick.addLine(to: inner)
+                context.stroke(
+                    tick,
+                    with: .color(ink.opacity(style.opacity)),
+                    style: StrokeStyle(lineWidth: style.lineWidth, lineCap: .round)
+                )
+
+                if minute.isMultiple(of: 10) {
+                    let label = minute.isMultiple(of: 60) ? "\(minute / 60) 小时" : "\(minute)"
+                    let text = context.resolve(
+                        Text(label)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(ink.opacity(style.labelOpacity))
+                    )
+                    let anchor = Self.point(center: center, radius: radius - 28, angle: angle)
+                    context.drawLayer { layer in
+                        layer.translateBy(x: anchor.x, y: anchor.y)
+                        layer.rotate(by: .radians(angle))
+                        layer.draw(text, at: .zero)
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private static func point(center: CGPoint, radius: Double, angle: Double) -> CGPoint {
+        CGPoint(x: center.x + radius * sin(angle), y: center.y - radius * cos(angle))
     }
 }

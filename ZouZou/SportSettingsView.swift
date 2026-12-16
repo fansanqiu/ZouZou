@@ -13,14 +13,14 @@ struct SportSettingsView: View {
     var headerAccessory: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var liveMinutes: Int?
+    @State private var liveMinutes: Double?
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
 
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
-    private var displayedMinutes: Int { liveMinutes ?? model.settingsDuration }
+    private var targetMinutes: Double { liveMinutes ?? Double(model.settingsDuration) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,20 +166,297 @@ struct SportSettingsView: View {
     private var durationReadout: some View {
         let accessible = typeSize.isAccessibilitySize
         let numberFont = (accessible ? Font.largeTitle.bold() : .system(size: 52, weight: .bold)).monospacedDigit()
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
-            ForEach(Array(TargetDuration.parts(displayedMinutes).enumerated()), id: \.offset) { _, part in
-                Text("\(part.value)")
-                    .font(numberFont)
-                    .contentTransition(.numericText(value: Double(part.value)))
-                Text(part.unit)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 4)
+        return DurationOdometerView(targetMinutes: targetMinutes, numberFont: numberFont)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(minHeight: 62)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 里程表式时长滚轮读数（*小时**分钟）
+
+/// 运动设置页上方大号读数的按位里程表解算器：固定 `*小时**分钟`（满 10 小时展开十位），按混合进制齿轮联动进位。
+struct DurationOdometer: Equatable {
+    /// 小时十位滚轮连续相位（基数 10；在 599...600 分钟与低位同步进位）。
+    let hourTens: Double
+    /// 小时十位槽位水平展开进度（0 = 收起隐藏，1 = 一字符宽；599...600 分钟平滑过渡）。
+    let hourTensExpansion: Double
+    /// 小时个位滚轮连续相位（基数 10；每小时末 59...60 分钟与分钟位同步进位）。
+    let hourOnes: Double
+    /// 分钟十位滚轮连续相位（基数 6，显示 0...5；每 10 分钟末 9...10 分钟与个位同步进位）。
+    let minuteTens: Double
+    /// 分钟个位滚轮连续相位（基数 10，显示 0...9）。
+    let minuteOnes: Double
+
+    init(minutes rawValue: Double) {
+        let v = max(0, rawValue)
+
+        let k600 = floor(v / 600)
+        let rem600 = v - k600 * 600
+        self.hourTens = k600 + max(0, rem600 - 599)
+        self.hourTensExpansion = min(1, max(0, v - 599))
+
+        let k60 = floor(v / 60)
+        let rem60 = v - k60 * 60
+        self.hourOnes = k60 + max(0, rem60 - 59)
+
+        let k10 = floor(v / 10)
+        let rem10 = v - k10 * 10
+        self.minuteTens = k10 + max(0, rem10 - 9)
+
+        self.minuteOnes = v
+    }
+
+    /// 静止态格式化文本：「0小时30分钟」「1小时05分钟」「10小时00分钟」。
+    static func formatted(_ minutes: Int) -> String {
+        let clamped = max(0, minutes)
+        return String(format: "%d小时%02d分钟", clamped / 60, clamped % 60)
+    }
+
+    /// 给定滚轮整数刻度与循环基数对应的单个数字（0..<radix）。
+    static func digit(for index: Int, radix: Int) -> Int {
+        let m = index % radix
+        return m >= 0 ? m : m + radix
+    }
+
+    /// 按单列滚轮的转速（数字格/秒）映射纵向高斯动态模糊半径（pt）：慢拨清晰，快滚拉出纵向速度拖影。
+    static func blurRadius(for digitsPerSecond: Double) -> Double {
+        let speed = abs(digitsPerSecond)
+        guard speed > 3.5 else { return 0 }
+        let normalized = (speed - 3.5) / 48.0
+        return 10.0 * (1 - exp(-normalized))
+    }
+}
+
+struct DurationOdometerView: View {
+    let targetMinutes: Double
+    let numberFont: Font
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var smoothedMinutes: Double
+    @State private var velocity: Double = 0
+    @State private var hourTensSpeed: Double = 0
+    @State private var hourOnesSpeed: Double = 0
+    @State private var minuteTensSpeed: Double = 0
+    @State private var minuteOnesSpeed: Double = 0
+    @State private var lastTick: Date?
+
+    init(targetMinutes: Double, numberFont: Font) {
+        self.targetMinutes = targetMinutes
+        self.numberFont = numberFont
+        self._smoothedMinutes = State(initialValue: targetMinutes)
+    }
+
+    private var isSettled: Bool {
+        abs(smoothedMinutes - targetMinutes) < 0.0004
+            && abs(velocity) < 0.004
+            && hourTensSpeed < 0.2
+            && hourOnesSpeed < 0.2
+            && minuteTensSpeed < 0.2
+            && minuteOnesSpeed < 0.2
+    }
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion || isSettled)) { timeline in
+            let activeMinutes = reduceMotion ? targetMinutes.rounded() : smoothedMinutes
+            let odometer = DurationOdometer(minutes: activeMinutes)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    CollapsibleDigitSlotLayout(progress: odometer.hourTensExpansion) {
+                        OdometerDigitWheel(
+                            position: odometer.hourTens,
+                            radix: 10,
+                            speed: reduceMotion ? 0 : hourTensSpeed,
+                            font: numberFont,
+                            hidesZero: true
+                        )
+                        .opacity(odometer.hourTensExpansion)
+                    }
+                    OdometerDigitWheel(
+                        position: odometer.hourOnes,
+                        radix: 10,
+                        speed: reduceMotion ? 0 : hourOnesSpeed,
+                        font: numberFont
+                    )
+                }
+                unitText("小时")
+                    .padding(.trailing, 5)
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    OdometerDigitWheel(
+                        position: odometer.minuteTens,
+                        radix: 6,
+                        speed: reduceMotion ? 0 : minuteTensSpeed,
+                        font: numberFont
+                    )
+                    OdometerDigitWheel(
+                        position: odometer.minuteOnes,
+                        radix: 10,
+                        speed: reduceMotion ? 0 : minuteOnesSpeed,
+                        font: numberFont
+                    )
+                }
+                unitText("分钟")
+            }
+            .onChange(of: timeline.date) { _, now in
+                stepSpring(at: now)
             }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .frame(minHeight: 62)
-        .accessibilityHidden(true)
+        .onChange(of: targetMinutes) { _, next in
+            if reduceMotion {
+                smoothedMinutes = next.rounded()
+                velocity = 0
+                resetSpeeds()
+            }
+        }
+    }
+
+    private func unitText(_ text: String) -> some View {
+        Text(text)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func resetSpeeds() {
+        hourTensSpeed = 0
+        hourOnesSpeed = 0
+        minuteTensSpeed = 0
+        minuteOnesSpeed = 0
+        lastTick = nil
+    }
+
+    private func stepSpring(at now: Date) {
+        guard !reduceMotion else {
+            smoothedMinutes = targetMinutes.rounded()
+            velocity = 0
+            resetSpeeds()
+            return
+        }
+
+        let rawDt = lastTick.map { now.timeIntervalSince($0) } ?? (1.0 / 60.0)
+        let dt = min(max(rawDt, 1.0 / 240.0), 1.0 / 25.0)
+        lastTick = now
+
+        let previousOdometer = DurationOdometer(minutes: smoothedMinutes)
+
+        // 临界阻尼弹簧（zeta = 1.0, omega = 28 rad/s）：顺滑跟随手指与惯性，且在 59↔60 等进位边界绝不反复过冲。
+        let omega = 28.0
+        let substeps = 4
+        let h = dt / Double(substeps)
+        var x = smoothedMinutes
+        var v = velocity
+        for _ in 0..<substeps {
+            let accel = omega * omega * (targetMinutes - x) - 2.0 * omega * v
+            v += accel * h
+            x += v * h
+        }
+
+        let nextOdometer = DurationOdometer(minutes: x)
+        let blend = 1.0 - exp(-dt / 0.036)
+        hourTensSpeed += (abs(nextOdometer.hourTens - previousOdometer.hourTens) / dt - hourTensSpeed) * blend
+        hourOnesSpeed += (abs(nextOdometer.hourOnes - previousOdometer.hourOnes) / dt - hourOnesSpeed) * blend
+        minuteTensSpeed += (abs(nextOdometer.minuteTens - previousOdometer.minuteTens) / dt - minuteTensSpeed) * blend
+        minuteOnesSpeed += (abs(nextOdometer.minuteOnes - previousOdometer.minuteOnes) / dt - minuteOnesSpeed) * blend
+
+        if abs(x - targetMinutes) < 0.0004 && abs(v) < 0.004 {
+            smoothedMinutes = targetMinutes
+            velocity = 0
+            if hourTensSpeed < 0.2 { hourTensSpeed = 0 }
+            if hourOnesSpeed < 0.2 { hourOnesSpeed = 0 }
+            if minuteTensSpeed < 0.2 { minuteTensSpeed = 0 }
+            if minuteOnesSpeed < 0.2 { minuteOnesSpeed = 0 }
+            if hourTensSpeed == 0 && hourOnesSpeed == 0 && minuteTensSpeed == 0 && minuteOnesSpeed == 0 {
+                lastTick = nil
+            }
+        } else {
+            smoothedMinutes = x
+            velocity = v
+        }
+    }
+}
+
+private struct OdometerDigitWheel: View {
+    let position: Double
+    let radix: Int
+    let speed: Double
+    let font: Font
+    var hidesZero = false
+
+    private var blurRadius: Double {
+        DurationOdometer.blurRadius(for: speed)
+    }
+
+    var body: some View {
+        // 以隐藏的等宽数字 "8" 锁定单列宽度与基线，任意数字滚动都不改变外框尺寸。
+        Text("8")
+            .font(font)
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay {
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    let step = size.height * 0.68
+                    let bleed: CGFloat = 2
+                    let base = Int(position.rounded())
+                    ZStack {
+                        ForEach((base - 1)...(base + 1), id: \.self) { index in
+                            let delta = Double(index) - position
+                            let digit = DurationOdometer.digit(for: index, radix: radix)
+                            if abs(delta) < 0.995 && !(hidesZero && digit == 0) {
+                                let normalized = min(1.0, abs(delta) / 0.995)
+                                let scaleY = max(0.52, cos(normalized * 1.02))
+                                let scaleX = 1.0 - 0.08 * normalized * normalized
+                                let opacity = 1.0 - pow(normalized, 1.75)
+                                Text("\(digit)")
+                                    .font(font)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .scaleEffect(x: scaleX, y: scaleY)
+                                    .opacity(opacity)
+                                    .offset(y: CGFloat(delta) * step)
+                            }
+                        }
+                    }
+                    .frame(width: size.width, height: size.height + bleed * 2)
+                    .layerEffect(
+                        ShaderLibrary.odometerMotionBlur(.float(blurRadius)),
+                        maxSampleOffset: CGSize(width: 3, height: 28),
+                        isEnabled: blurRadius >= 0.12
+                    )
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black, location: 0.22),
+                                .init(color: .black, location: 0.78),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .position(x: size.width / 2, y: size.height / 2)
+                }
+            }
+    }
+}
+
+private struct CollapsibleDigitSlotLayout: Layout {
+    var progress: Double
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let full = subview.sizeThatFits(.unspecified)
+        return CGSize(width: full.width * progress, height: full.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let full = subview.sizeThatFits(.unspecified)
+        subview.place(
+            at: CGPoint(x: bounds.maxX - full.width, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(full)
+        )
     }
 }
