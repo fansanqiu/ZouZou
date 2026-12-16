@@ -94,7 +94,7 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
-      # 与 iOS CI 使用同一合并候选；不运行 PR 中的脚本或保留 git 凭据。
+      # 从 GitHub 合并候选读取版本字段；不运行 PR 中的脚本或保留 git 凭据。
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

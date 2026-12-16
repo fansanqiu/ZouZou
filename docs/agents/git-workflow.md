@@ -60,8 +60,7 @@ esac
 | `PR 标题符合规范` | 日常 PR 和发版 PR 使用各自的标题；发版来源必须是本仓库。 |
 | `PR 必须关联 issue` | 日常 PR 至少有一整行 `Closes #N`；发版显式通过而非等待该检查。 |
 | `版本号必须前进` | 仅发版与已有 `v` 版本 tag 比较；常规 PR 显式检查版本字段未改。 |
-| `发版前构建与测试` | 所有 ready 的 `main` PR 都跑，不只发版、不跳过文档。 |
 
-iOS CI 在 Mac runner 上测试 GitHub 合并候选（`refs/pull/<n>/merge`），沿用 `ZouZou` scheme 在 iPhone 17 模拟器上编译，并跑 `ZouZouTests`；没有额外地图 SDK 构建输入；不验证大陆 iPhone 的 MapKit 服务覆盖。GitHub 对有合并冲突的 PR 不生成可用的合并候选；先解冲突，再等检查重跑。开启「Require branches to be up to date before merging」，确保候选基于最新 `main`；不要用管理员绕过或降低 runner/测试要求。
+开 PR 前的本地构建与测试见 [AGENTS.md](../../AGENTS.md)。版本检查读取 GitHub 的合并候选（`refs/pull/<n>/merge`）。开启「Require branches to be up to date before merging」，确保候选基于最新 `main`。有合并冲突时先解冲突，再等检查重跑。
 
-**保留 `edited` 事件：** 标题和正文变更需要重跑分支策略，修改 PR 目标为 `main` 也靠此事件触发。iOS CI 同时实跑；即使只改标题或正文，也可能按 PR 编号取消旧构建并对同一候选重跑。不要跳过 required job 来节约用量：GitHub 可能将跳过视为成功，但这不能证明当前候选通过了测试。
+保留 `edited` 事件，让标题、正文变更和 PR 目标切换至 `main` 时重跑分支策略。
