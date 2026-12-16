@@ -78,7 +78,6 @@ struct ContentView: View {
     private var startTransition: StartTransition? {
         isSettingsStartSweepActive ? sweepCoordinator.activeTransition : nil
     }
-    @State private var startButtonDriver = LiquidGlassButtonDriver()
     /// 过场已在覆盖层底下挂载实时导航：到这一步才撤运动设置面板、清规划候选路线。
     @State private var startTransitionCovered = false
     @Environment(\.scenePhase) private var scenePhase
@@ -251,9 +250,6 @@ struct ContentView: View {
             if page == .home { location.refreshLocationServicesEnabled() }
             if page == .settings {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
-                if !isSettingsStartSweepActive, startButtonDriver.state != .idle {
-                    startButtonDriver.resetToIdle(animated: false)
-                }
             }
         }
         // 搜索词或手动起点变化时重新执行搜索。
@@ -358,7 +354,6 @@ struct ContentView: View {
             isWideLayout: isWideLayout,
             close: closeRoutePage,
             confirm: confirmSettings,
-            buttonDriver: startButtonDriver,
             sweepCoordinator: sweepCoordinator
         )
         .toolbar(.hidden, for: .navigationBar)
@@ -842,28 +837,20 @@ struct ContentView: View {
     private func confirmSettings(source: CGRect?) {
         guard !sweepCoordinator.isRunning, model.page == .settings, model.canConfirmSettings else { return }
         let initialDepartureCount = model.departureCount
-        let reduceMotion = self.reduceMotion
         var didMountNavigation = false
 
         sweepCoordinator.trigger(
             from: LiquidGlassSweepID.settingsStart,
             fallbackSource: source,
             settleDelay: .zero,
-            overlayOptions: .heroActionButton(
-                driver: startButtonDriver,
-                cancelAnchorID: LiquidGlassSweepID.settingsBackCancel
-            ),
+            // 系统按钮留在快照里随画面一同聚拢，不再叠一层自定义保留按钮。
+            overlayOptions: LiquidGlassSweepOverlayOptions(cancelAnchorID: LiquidGlassSweepID.settingsBackCancel),
             prepareReveal: {
                 didMountNavigation = await prepareNavigationRevealUnderOverlay()
-                if !didMountNavigation {
-                    startButtonDriver.resetToIdle(animated: !reduceMotion, at: .now)
-                }
                 return didMountNavigation
             },
             onCancel: {
-                let now = Date.now
                 withoutStartAnimation { model.cancelCalculation() }
-                startButtonDriver.resetToIdle(animated: !reduceMotion, at: now)
             },
             onComplete: { reason in
                 switch reason {
@@ -871,7 +858,6 @@ struct ContentView: View {
                     if !didMountNavigation, let route = model.selectedRoute {
                         withoutStartAnimation { depart(on: route) }
                     }
-                    startButtonDriver.resetToIdle(animated: false)
                 case .cancelled:
                     break
                 case .released:
@@ -884,14 +870,12 @@ struct ContentView: View {
                     } else if !didMountNavigation, model.page == .failed {
                         withoutStartAnimation { model.returnToSettingsPreservingError() }
                     }
-                    startButtonDriver.resetToIdle(animated: false)
                 }
                 withoutStartAnimation {
                     startTransitionCovered = false
                 }
             }
         ) {
-            startButtonDriver.setState(.pending, animated: !reduceMotion, at: .now)
             withoutStartAnimation { model.confirmSettings() }
             if let planning = model.planning {
                 await planning.value
@@ -900,7 +884,6 @@ struct ContentView: View {
             if model.departureCount > initialDepartureCount, model.selectedRoute != nil {
                 return .reveal
             }
-            startButtonDriver.resetToIdle(animated: !reduceMotion, at: .now)
             return .release
         }
     }
