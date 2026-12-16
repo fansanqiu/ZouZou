@@ -230,47 +230,46 @@ struct DurationOdometerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var smoothedMinutes: Double
     @State private var velocity: Double = 0
-    @State private var hourTensSpeed: Double = 0
-    @State private var hourOnesSpeed: Double = 0
-    @State private var minuteTensSpeed: Double = 0
     @State private var minuteOnesSpeed: Double = 0
     @State private var lastTick: Date?
+    /// 高位三列（小时十位/个位、分钟十位）各自带一层短弹簧跟随：进位时也能完整滚一格并带上拖影。
+    @State private var lagged: LaggedColumns
 
     init(targetMinutes: Double, numberFont: Font) {
         self.targetMinutes = targetMinutes
         self.numberFont = numberFont
         self._smoothedMinutes = State(initialValue: targetMinutes)
+        self._lagged = State(initialValue: LaggedColumns(DurationOdometer(minutes: targetMinutes)))
     }
 
     private var isSettled: Bool {
         abs(smoothedMinutes - targetMinutes) < 0.0004
             && abs(velocity) < 0.004
-            && hourTensSpeed < 0.2
-            && hourOnesSpeed < 0.2
-            && minuteTensSpeed < 0.2
             && minuteOnesSpeed < 0.2
+            && lagged.isSettled(DurationOdometer(minutes: smoothedMinutes))
     }
 
     var body: some View {
         TimelineView(.animation(paused: reduceMotion || isSettled)) { timeline in
             let activeMinutes = reduceMotion ? targetMinutes.rounded() : smoothedMinutes
             let odometer = DurationOdometer(minutes: activeMinutes)
+            let shown = reduceMotion ? odometer : odometer.replacingHigherColumns(with: lagged)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     CollapsibleDigitSlotLayout(progress: odometer.hourTensExpansion) {
                         OdometerDigitWheel(
-                            position: odometer.hourTens,
+                            position: shown.hourTens,
                             radix: 10,
-                            speed: reduceMotion ? 0 : hourTensSpeed,
+                            speed: reduceMotion ? 0 : lagged.hourTensSpeed,
                             font: numberFont,
                             hidesZero: true
                         )
                         .opacity(odometer.hourTensExpansion)
                     }
                     OdometerDigitWheel(
-                        position: odometer.hourOnes,
+                        position: shown.hourOnes,
                         radix: 10,
-                        speed: reduceMotion ? 0 : hourOnesSpeed,
+                        speed: reduceMotion ? 0 : lagged.hourOnesSpeed,
                         font: numberFont
                     )
                 }
@@ -278,9 +277,9 @@ struct DurationOdometerView: View {
                     .padding(.trailing, 5)
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     OdometerDigitWheel(
-                        position: odometer.minuteTens,
+                        position: shown.minuteTens,
                         radix: 6,
-                        speed: reduceMotion ? 0 : minuteTensSpeed,
+                        speed: reduceMotion ? 0 : lagged.minuteTensSpeed,
                         font: numberFont
                     )
                     OdometerDigitWheel(
@@ -312,10 +311,8 @@ struct DurationOdometerView: View {
     }
 
     private func resetSpeeds() {
-        hourTensSpeed = 0
-        hourOnesSpeed = 0
-        minuteTensSpeed = 0
         minuteOnesSpeed = 0
+        lagged = LaggedColumns(DurationOdometer(minutes: targetMinutes.rounded()))
         lastTick = nil
     }
 
@@ -347,25 +344,96 @@ struct DurationOdometerView: View {
 
         let nextOdometer = DurationOdometer(minutes: x)
         let blend = 1.0 - exp(-dt / 0.036)
-        hourTensSpeed += (abs(nextOdometer.hourTens - previousOdometer.hourTens) / dt - hourTensSpeed) * blend
-        hourOnesSpeed += (abs(nextOdometer.hourOnes - previousOdometer.hourOnes) / dt - hourOnesSpeed) * blend
-        minuteTensSpeed += (abs(nextOdometer.minuteTens - previousOdometer.minuteTens) / dt - minuteTensSpeed) * blend
+        lagged.step(toward: nextOdometer, dt: dt, blend: blend)
         minuteOnesSpeed += (abs(nextOdometer.minuteOnes - previousOdometer.minuteOnes) / dt - minuteOnesSpeed) * blend
 
         if abs(x - targetMinutes) < 0.0004 && abs(v) < 0.004 {
             smoothedMinutes = targetMinutes
             velocity = 0
-            if hourTensSpeed < 0.2 { hourTensSpeed = 0 }
-            if hourOnesSpeed < 0.2 { hourOnesSpeed = 0 }
-            if minuteTensSpeed < 0.2 { minuteTensSpeed = 0 }
             if minuteOnesSpeed < 0.2 { minuteOnesSpeed = 0 }
-            if hourTensSpeed == 0 && hourOnesSpeed == 0 && minuteTensSpeed == 0 && minuteOnesSpeed == 0 {
+            if lagged.isSettled(nextOdometer) { lagged.snap(to: nextOdometer) }
+            if minuteOnesSpeed == 0 && lagged.isSettled(nextOdometer) {
                 lastTick = nil
             }
         } else {
             smoothedMinutes = x
             velocity = v
         }
+    }
+}
+
+/// 高位列的跟随状态：位置落后目标一小段，进位时显示完整的一格滚动。
+private struct LaggedColumns {
+    private static let omega = 22.0
+    /// 高位列一次进位只滚一格，转速（格/秒）远低于个位列，放大后才能达到同等拖影强度。
+    private static let speedBoost = 5.0
+
+    var hourTens: Double
+    var hourOnes: Double
+    var minuteTens: Double
+    private var velocities = [0.0, 0.0, 0.0]
+    private(set) var hourTensSpeed = 0.0
+    private(set) var hourOnesSpeed = 0.0
+    private(set) var minuteTensSpeed = 0.0
+
+    init(_ odometer: DurationOdometer) {
+        hourTens = odometer.hourTens
+        hourOnes = odometer.hourOnes
+        minuteTens = odometer.minuteTens
+    }
+
+    mutating func step(toward target: DurationOdometer, dt: Double, blend: Double) {
+        let goals = [target.hourTens, target.hourOnes, target.minuteTens]
+        var positions = [hourTens, hourOnes, minuteTens]
+        var speeds = [hourTensSpeed, hourOnesSpeed, minuteTensSpeed]
+        let substeps = 4
+        let h = dt / Double(substeps)
+        for i in 0..<3 {
+            let before = positions[i]
+            var x = before
+            var v = velocities[i]
+            for _ in 0..<substeps {
+                let accel = Self.omega * Self.omega * (goals[i] - x) - 2 * Self.omega * v
+                v += accel * h
+                x += v * h
+            }
+            positions[i] = x
+            velocities[i] = v
+            let raw = abs(x - before) / dt * Self.speedBoost
+            speeds[i] += (raw - speeds[i]) * blend
+        }
+        hourTens = positions[0]; hourOnes = positions[1]; minuteTens = positions[2]
+        hourTensSpeed = speeds[0]; hourOnesSpeed = speeds[1]; minuteTensSpeed = speeds[2]
+    }
+
+    func isSettled(_ target: DurationOdometer) -> Bool {
+        abs(hourTens - target.hourTens) < 0.004 && abs(hourOnes - target.hourOnes) < 0.004
+            && abs(minuteTens - target.minuteTens) < 0.004
+            && velocities.allSatisfy { abs($0) < 0.02 }
+    }
+
+    mutating func snap(to target: DurationOdometer) {
+        self = LaggedColumns(target)
+    }
+}
+
+private extension DurationOdometer {
+    init(hourTens: Double, hourTensExpansion: Double, hourOnes: Double, minuteTens: Double, minuteOnes: Double) {
+        self.hourTens = hourTens
+        self.hourTensExpansion = hourTensExpansion
+        self.hourOnes = hourOnes
+        self.minuteTens = minuteTens
+        self.minuteOnes = minuteOnes
+    }
+
+    func replacingHigherColumns(with lagged: LaggedColumns) -> DurationOdometer {
+        DurationOdometer(
+            hourTens: lagged.hourTens,
+            hourTensExpansion: hourTensExpansion,
+            hourOnes: lagged.hourOnes,
+            minuteTens: lagged.minuteTens,
+            minuteOnes: minuteOnes
+        )
     }
 }
 
@@ -391,7 +459,7 @@ private struct OdometerDigitWheel: View {
                 GeometryReader { proxy in
                     let size = proxy.size
                     let step = size.height * 0.68
-                    let bleed: CGFloat = 2
+                    let bleed: CGFloat = 8
                     let base = Int(position.rounded())
                     // 滚动时上下各叠两层同字副本做纵向拖影；静止时只留清晰的一层。
                     let layers: [Int] = trail < 0.3 ? [0] : [-2, -1, 0, 1, 2]
@@ -399,13 +467,13 @@ private struct OdometerDigitWheel: View {
                     ZStack {
                         ForEach(layers, id: \.self) { layer in
                             digitColumn(step: step, base: base)
-                                .offset(y: CGFloat(layer) * trail * 0.5)
+                                .offset(y: CGFloat(layer) * trail * 0.8)
                                 .opacity(Self.layerOpacity(layer, progress: progress))
                         }
                     }
                     .frame(width: size.width, height: size.height + bleed * 2)
                     // 拖影的缝靠一点模糊抹平；静止时不画。
-                    .blur(radius: min(1.5, trail * 0.15))
+                    .blur(radius: min(7, trail * 0.7))
                     .mask {
                         LinearGradient(
                             stops: [
@@ -443,12 +511,12 @@ private struct OdometerDigitWheel: View {
         }
     }
 
-    /// 越滚越淡：核心格从 1 降到 0.45，副本格保持低透明度，整列读作一条灰带。
+    /// 越滚越淡：核心格从 1 降到 0.28，副本格保持低透明度，整列读作一条灰带。
     private static func layerOpacity(_ layer: Int, progress: Double) -> Double {
         switch abs(layer) {
-        case 0: return 1 - 0.55 * progress
-        case 1: return 0.24 * (0.6 + 0.4 * progress)
-        default: return 0.10 * (0.6 + 0.4 * progress)
+        case 0: return 1 - 0.72 * progress
+        case 1: return 0.30 * (0.6 + 0.4 * progress)
+        default: return 0.14 * (0.6 + 0.4 * progress)
         }
     }
 }
