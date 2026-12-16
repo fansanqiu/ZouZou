@@ -461,11 +461,11 @@ struct PlannerModelTests {
         #expect(DurationOdometer(minutes: 720.0).hourTensExpansion == 1)
     }
 
-    @Test func durationOdometerBlurStaysCrispAtSlowSpeedAndSaturatesAtHighSpeed() {
-        #expect(DurationOdometer.blurRadius(for: 0) == 0)
-        #expect(DurationOdometer.blurRadius(for: 3.0) == 0)
-        let medium = DurationOdometer.blurRadius(for: 20)
-        let fast = DurationOdometer.blurRadius(for: 120)
+    @Test func durationOdometerTrailStaysCrispAtSlowSpeedAndSaturatesAtHighSpeed() {
+        #expect(DurationOdometer.trailRadius(for: 0) == 0)
+        #expect(DurationOdometer.trailRadius(for: 3.0) == 0)
+        let medium = DurationOdometer.trailRadius(for: 20)
+        let fast = DurationOdometer.trailRadius(for: 120)
         #expect(medium > 0)
         #expect(fast > medium)
         #expect(fast <= 10.0)
