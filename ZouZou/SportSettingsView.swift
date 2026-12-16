@@ -1,13 +1,13 @@
 import SwiftUI
 
 /// 选点与绕圈共用的运动设置；「好」由调用方决定去路线页还是直接导航。
+/// 版面与「设置」sheet 一致：不铺底色，露出 sheet 自带的玻璃；左上角只有关闭。
 struct SportSettingsView: View {
     let model: PlannerModel
     let isWideLayout: Bool
     let close: () -> Void
     /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
     let confirm: (CGRect?) -> Void
-    var buttonDriver = LiquidGlassButtonDriver()
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
     /// 标题行右侧 44×44 的空位：小屏放不下浮在地图上的「回到原位」时，按钮落到这里。
     var headerAccessory: AnyView? = nil
@@ -26,40 +26,38 @@ struct SportSettingsView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 8) {
                     sports
                     durationControl
                 }
                 .padding(.horizontal, horizontalInset)
-                .padding(.top, 12)
+                .padding(.top, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             confirmButton
-                .background(Color(uiColor: .systemBackground))
         }
-        .background(Color(uiColor: .systemBackground))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .onAppear { appearedAt = .now }
     }
 
+    /// 与「设置」sheet 一致：左上角只有关闭，标题居中，没有状态小字时不留空行。
     private var header: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                Button {
+                Button(role: .close) {
                     close()
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
-                        .background(Color(.tertiarySystemFill), in: .circle)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
-                .accessibilityLabel("返回首页")
+                .accessibilityLabel("关闭运动设置")
                 Text("运动设置")
                     .font(.headline)
                     .multilineTextAlignment(.center)
@@ -73,30 +71,35 @@ struct SportSettingsView: View {
                         .allowsHitTesting(false)
                 }
             }
-            Text(model.settingsSubtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
+            if let status = model.settingsSubtitle {
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, horizontalInset)
         .padding(.top, 8)
     }
 
     private var confirmButton: some View {
-        LiquidGlassActionButton(
-            driver: buttonDriver,
-            isEnabled: model.canConfirmSettings,
-            interactive: true,
-            action: confirmDurationSettings
-        )
+        // 系统 primary 按钮：与其它页的主操作同一个样式，过场仍从这颗按钮起卷。
+        Button(action: confirmDurationSettings) {
+            Text("开始")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .disabled(!model.canConfirmSettings)
         .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { confirmSource = $0 }
         .padding(.horizontal, horizontalInset)
-        .padding(.top, 16)
+        .padding(.top, 12)
         .padding(.bottom, 8)
         .accessibilityHint(confirmHint)
     }
@@ -127,9 +130,9 @@ struct SportSettingsView: View {
 
     /// 上方大数字，下方弧形刻度尺（参考 @rohitcreates_ 的「Select weight」），只能拖动调整。
     private var durationControl: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             durationReadout
-                .padding(.top, 20)
+                .padding(.top, 8)
             DurationArcRuler(
                 minutes: model.settingsDuration,
                 minimum: model.settingsMinimum,
@@ -143,17 +146,19 @@ struct SportSettingsView: View {
             .padding(.horizontal, -horizontalInset)
             .opacity(model.canAdjustDuration ? 1 : 0.4)
             .animation(.easeOut(duration: 0.2), value: model.canAdjustDuration)
-            HStack(spacing: 6) {
-                if model.settingsFloor == .loading {
-                    ProgressView().controlSize(.small)
+            if let rangeText = model.durationRangeText {
+                HStack(spacing: 6) {
+                    if model.settingsFloor == .loading {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(rangeText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(model.durationRangeText)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
         }
         .frame(maxWidth: .infinity)
     }

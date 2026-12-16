@@ -474,15 +474,15 @@ final class PlannerModel {
         settingsFloor != .loading && settingsMinimum < TargetDuration.maximum
     }
 
-    /// 刻度尺下方的小字。
-    var durationRangeText: String {
+    /// 刻度尺下方的小字：只在等最短时间或超出 12 小时时出现，正常状态不占一行。
+    var durationRangeText: String? {
         switch settingsFloor {
         case .loading:
             return "正在算最短时间…"
         case .ready(let minutes) where minutes > TargetDuration.maximum:
             return "直达也要 \(TargetDuration.label(minutes))，已超过 12 小时"
         default:
-            return "最短 \(TargetDuration.label(settingsMinimum)) · 最长 12 小时"
+            return nil
         }
     }
 
@@ -695,13 +695,11 @@ final class PlannerModel {
         return selectedPlace != nil
     }
 
-    /// 运动设置标题旁的小字：等位置时「正在找你的位置…」，绕圈「家门口绕圈」，否则「去人民公园 · 1.2 公里」。
-    var settingsSubtitle: String {
+    /// 运动设置标题下的小字：只在等位置或绕圈时出现，正常选点不重复终点名和距离。
+    var settingsSubtitle: String? {
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
         if isLoop { return "家门口绕圈" }
-        let name = selectedPlace?.name ?? "终点"
-        guard let distance = destinationDistance else { return "去\(name)" }
-        return "去\(name) · \(Formatting.distance(distance))"
+        return nil
     }
 
     /// 算路卡片上点「取消」（或失败后返回）：取消规划，回到运动设置；地点、运动方式、时长都保留。

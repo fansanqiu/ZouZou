@@ -890,7 +890,8 @@ struct PlannerModelTests {
         #expect(model.settingsDuration == 31)
         #expect(model.canConfirmSettings)
         #expect(model.canAdjustDuration)
-        #expect(model.durationRangeText == "最短 31 分钟 · 最长 12 小时")
+        #expect(model.durationRangeText == nil)
+        #expect(model.settingsSubtitle == nil)
         #expect(model.rememberedDuration == 20)
         #expect(model.store.duration == 20)
     }
@@ -929,6 +930,7 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .failure(StubError()))
         let model = makeSettingsModel(routes: routes, place: Place.pin(at: Coordinate(latitude: 0.001, longitude: 0)))
         #expect(model.settingsFloor == .ready(10))
+        #expect(model.settingsSubtitle == "家门口绕圈")
         #expect(model.canConfirmSettings)
         #expect(routes.directRequestCount == 0)
     }
