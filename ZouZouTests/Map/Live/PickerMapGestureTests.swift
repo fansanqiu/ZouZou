@@ -174,7 +174,8 @@ struct PickerMapGestureTests {
         map.layoutIfNeeded()
         let anchor = CGPoint(x: 195, y: 240)
         let pin = CLLocationCoordinate2D(latitude: 31.2304 + 0.004, longitude: 121.4737 + 0.003)
-        for (distance, heading) in [(3_000.0, 0.0), (3_000.0, 60), (120_000.0, 215)] {
+        let moves: [(distance: Double?, heading: Double?)] = [(3_000, 0), (3_000, 60), (120_000, 215), (nil, nil)]
+        for (distance, heading) in moves {
             let camera = map.camera.copy() as! MKMapCamera
             camera.centerCoordinate = CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737)
             camera.centerCoordinateDistance = 4_000
@@ -187,9 +188,9 @@ struct PickerMapGestureTests {
             map.setCamera(solved, animated: false)
             map.layoutIfNeeded()
             let landed = map.convert(pin, toPointTo: map)
-            #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 0.5, "distance \(distance), heading \(heading)")
-            #expect(abs(map.camera.centerCoordinateDistance - distance) < 1)
-            #expect(abs(map.camera.heading - heading) < 0.01)
+            #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 0.5)
+            #expect(abs(map.camera.centerCoordinateDistance - (distance ?? 4_000)) < 1)
+            #expect(abs(map.camera.heading - (heading ?? 20)) < 0.01)
         }
     }
 

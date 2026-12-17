@@ -52,6 +52,7 @@
 		E64AE38801684ADFA2CAAA1B /* DurationOdometerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0657F7AF2E25445B8E683903 /* DurationOdometerTests.swift */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
 		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
+		14F292643470480E8C073385 /* RecenterButtonLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */; };
 		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
 		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
 		C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */; };
@@ -164,6 +165,7 @@
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000C /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
+		97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecenterButtonLayer.swift; sourceTree = "<group>"; };
 		2000000000000000000000BC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
 		B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelPresentation.swift; sourceTree = "<group>"; };
@@ -286,6 +288,7 @@
 				200000000000000000000141 /* ErrorAlert.swift */,
 				200000000000000000000147 /* PanelGeometry.swift */,
 				2000000000000000000000B9 /* SheetTopReporter.swift */,
+				97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */,
 				200000000000000000000001 /* ZouZouApp.swift */,
 			);
 			path = App;
@@ -807,6 +810,7 @@
 				100000000000000000000007 /* PlannerModel.swift in Sources */,
 				10000000000000000000000A /* Navigation.swift in Sources */,
 				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
+				14F292643470480E8C073385 /* RecenterButtonLayer.swift in Sources */,
 				1000000000000000000000BC /* OnboardingView.swift in Sources */,
 				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
 				C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */,

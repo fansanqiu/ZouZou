@@ -1,3 +1,4 @@
+import Accessibility
 import MapKit
 import UIKit
 
@@ -9,6 +10,7 @@ final class PickerMapCamera: NSObject {
     private var pickerCoordinate: CLLocationCoordinate2D?
     private var appliedCenter: Coordinate?
     private var appliedFocusRequest = 0
+    private var pendingRecenter: (coordinate: CLLocationCoordinate2D, announcement: String)?
     private var userClaimedPickerCamera = false
     private weak var installedMap: MKMapView?
     private var pinLifted = false
@@ -85,6 +87,7 @@ final class PickerMapCamera: NSObject {
         }
         if exitedPicker {
             appliedCenter = nil
+            pendingRecenter = nil
             pickerCoordinate = nil
             moving = false
             gestureMove = false
@@ -110,7 +113,7 @@ final class PickerMapCamera: NSObject {
             needsPickerCenter = false
             appliedFocusRequest = input.pickerFocusRequest
             if focusRequested, !needsInitialCamera, let target = input.centerTarget {
-                focusPicker(on: target, on: map)
+                focusPicker(on: target, recenterAnnouncement: input.pickerFocusAnnouncement, on: map)
             } else if !userClaimedPickerCamera {
                 applyPickerCenter(input.centerTarget, in: viewport, on: map)
             } else {
@@ -125,6 +128,7 @@ final class PickerMapCamera: NSObject {
 
     func claimForUserGesture() {
         guard let input, !input.followsUser else { return }
+        pendingRecenter = nil
         userClaimedPickerCamera = true
         input.onUserCameraGesture()
     }
@@ -508,16 +512,34 @@ final class PickerMapCamera: NSObject {
         reportIdle(on: map)
     }
 
-    /// A chosen search result: slide the map so it lands under the pin, keeping the zoom.
-    /// It is the user's choice, so it wins over an earlier gesture and the launch center.
-    private func focusPicker(on target: Coordinate, on map: MKMapView) {
+    /// An explicit focus wins over an earlier gesture and the launch center.
+    private func focusPicker(on target: Coordinate, recenterAnnouncement: String?, on map: MKMapView) {
         appliedCenter = target
         needsInitialCamera = false
+        pendingRecenter = nil
         interruptMotion(on: map)
         userClaimedPickerCamera = true
         let animated = input?.reduceMotion == false
-        align(MapKitCoordinates.toMap(target), toPinOn: map, animated: animated)
-        // An animated move reports idle from regionDidChange; a jump has to report it here.
+        let coordinate = MapKitCoordinates.toMap(target)
+        if let recenterAnnouncement {
+            guard let anchor = pickerAnchor(), !anyPickerGestureActive else { return }
+            pendingRecenter = (coordinate, recenterAnnouncement)
+            let point = map.convert(coordinate, toPointTo: map)
+            if hypot(point.x - anchor.x, point.y - anchor.y) < 0.5 {
+                reportIdle(on: map)
+                return
+            }
+            guard let camera = PlannerMapCamera.pinnedCamera(on: map, pin: coordinate, at: anchor,
+                                                            distance: nil, heading: nil) else {
+                pendingRecenter = nil
+                reportIdle(on: map)
+                return
+            }
+            map.setCamera(camera, animated: animated)
+        } else {
+            align(coordinate, toPinOn: map, animated: animated)
+        }
+        // Animated moves report idle from regionDidChange.
         if !animated { reportIdle(on: map) }
     }
 
@@ -569,6 +591,13 @@ final class PickerMapCamera: NSObject {
                   let point = self.validCoordinate(at: anchor, on: map) else { return }
             self.pickerCoordinate = point
             self.input?.onCameraIdle(MapKitCoordinates.fromMap(point))
+            if let recenter = self.pendingRecenter {
+                self.pendingRecenter = nil
+                let landed = map.convert(recenter.coordinate, toPointTo: map)
+                if hypot(landed.x - anchor.x, landed.y - anchor.y) <= 2 {
+                    AccessibilityNotification.Announcement(recenter.announcement).post()
+                }
+            }
         }
     }
 

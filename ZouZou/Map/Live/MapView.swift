@@ -14,8 +14,9 @@ struct RouteMapView: UIViewRepresentable {
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
     let centerPinAccessibilityName: String?
     let centerTarget: Coordinate?
-    /// Bumped once per chosen search result: move `centerTarget` under the pin even after a gesture.
+    /// Move `centerTarget` under the pin even after a gesture or when repeating the same target.
     var pickerFocusRequest = 0
+    var pickerFocusAnnouncement: String?
     let followsUser: Bool
     /// 导航镜头：跟随、总览或手动。只在 `followsUser`（导航中）时生效。
     let navigationCamera: NavigationCameraMachine.Mode

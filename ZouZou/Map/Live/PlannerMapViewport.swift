@@ -29,6 +29,23 @@ struct PlannerMapViewport: Equatable {
                      bottom: safeArea.bottom + 8, right: max(8, safeArea.right))
     }
 
+    /// The compact button tracks the live sheet while there is room below the compass.
+    func recenterButtonFrame(sheetTop: CGFloat?) -> CGRect? {
+        let safeBounds = bounds.inset(by: safeArea)
+        let size: CGFloat = 44
+        let gap: CGFloat = 20
+        let belowCompass = safeBounds.minY + Self.locationTop + Self.locationSize + 8
+        let y: CGFloat
+        if isWideLayout {
+            y = belowCompass
+        } else {
+            guard let sheetTop, sheetTop.isFinite else { return nil }
+            y = sheetTop - gap - size
+        }
+        guard y >= belowCompass, y + size <= safeBounds.maxY else { return nil }
+        return CGRect(x: safeBounds.maxX - gap - size, y: y, width: size, height: size)
+    }
+
     /// Use the target detent on page entry (the sheet may still report its old height),
     /// then sample live occlusion for later intentional fits.
     func previewPadding(sheetHeight: CGFloat, transitionDetentFraction: CGFloat? = nil) -> UIEdgeInsets {
