@@ -34,12 +34,14 @@
 		100000000000000000000007 /* PlannerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* PlannerModel.swift */; };
 		100000000000000000000008 /* RoutePlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* RoutePlannerTests.swift */; };
 		1000000000000000000002A0 /* PlannerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002A0 /* PlannerModelTests.swift */; };
+		E64AE38801684ADFA2CAAA1B /* DurationOdometerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0657F7AF2E25445B8E683903 /* DurationOdometerTests.swift */; };
 		10000000000000000000000A /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* Navigation.swift */; };
 		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
 		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
 		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
+		944E00040BB24A58814ED029 /* DurationOdometerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DD922EE3D744BA92BED357 /* DurationOdometerView.swift */; };
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
 		10000000000000000000000E /* DestinationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* DestinationPickerView.swift */; };
 		10000000000000000000000D /* NavigationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* NavigationOverlay.swift */; };
@@ -122,6 +124,7 @@
 		200000000000000000000007 /* PlannerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerModel.swift; sourceTree = "<group>"; };
 		200000000000000000000008 /* RoutePlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePlannerTests.swift; sourceTree = "<group>"; };
 		2000000000000000000002A0 /* PlannerModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerModelTests.swift; sourceTree = "<group>"; };
+		0657F7AF2E25445B8E683903 /* DurationOdometerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationOdometerTests.swift; sourceTree = "<group>"; };
 		200000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		20000000000000000000000A /* 走走.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "走走.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000B /* ZouZouTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZouZouTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -131,6 +134,7 @@
 		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
+		64DD922EE3D744BA92BED357 /* DurationOdometerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationOdometerView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* DestinationPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerView.swift; sourceTree = "<group>"; };
 		20000000000000000000000F /* NavigationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationOverlay.swift; sourceTree = "<group>"; };
@@ -382,6 +386,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000144 /* DurationArcRuler.swift */,
+				64DD922EE3D744BA92BED357 /* DurationOdometerView.swift */,
 				2000000000000000000000F1 /* SportSettingsView.swift */,
 			);
 			path = SportSettings;
@@ -542,9 +547,18 @@
 		50000000000000000000002E /* Planning */ = {
 			isa = PBXGroup;
 			children = (
+				472DEA1011CE4EFFA4303D66 /* SportSettings */,
 				2000000000000000000002A0 /* PlannerModelTests.swift */,
 			);
 			path = Planning;
+			sourceTree = "<group>";
+		};
+		472DEA1011CE4EFFA4303D66 /* SportSettings */ = {
+			isa = PBXGroup;
+			children = (
+				0657F7AF2E25445B8E683903 /* DurationOdometerTests.swift */,
+			);
+			path = SportSettings;
 			sourceTree = "<group>";
 		};
 		50000000000000000000002F /* Settings */ = {
@@ -719,6 +733,7 @@
 				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
+				944E00040BB24A58814ED029 /* DurationOdometerView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
 				1000000000000000000AE0B1 /* EndCard.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
@@ -778,6 +793,7 @@
 				100000000000000000000A02 /* RouteRefreshTests.swift in Sources */,
 				100000000000000000000008 /* RoutePlannerTests.swift in Sources */,
 				1000000000000000000002A0 /* PlannerModelTests.swift in Sources */,
+				E64AE38801684ADFA2CAAA1B /* DurationOdometerTests.swift in Sources */,
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
 				100000000000000000000090 /* UserCenterTests.swift in Sources */,
