@@ -55,7 +55,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         }
     }
 
-    /// 只在用户真正需要当前位置时才弹系统授权（首次点「去这里」），冷启动不主动索取。
+    /// 首次点「去这里」或「回到原位」时才请求系统授权。
     func requestAuthorizationIfNeeded() {
         guard manager.authorizationStatus == .notDetermined else { return }
         manager.requestWhenInUseAuthorization()

@@ -18,15 +18,19 @@ struct ContentView: View {
 
     @State private var model: PlannerModel
     @State private var location: LocationService
-    /// 「去这里」被定位状态挡住时的提示；nil 表示没有待处理的失败。
+    /// 首页定位动作被权限或系统定位开关挡住时的提示。
     @State private var locationBlockedError: PlannerLocationError?
     @State private var navigation: NavigationController
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
     @State private var centerTarget: Coordinate?
-    /// 每选一次搜索结果加一：地图据此把大头针移到 `centerTarget`，即使用户之前拖过地图。
+    /// 每次主动聚焦加一，即使目标坐标和上次一样也要响应。
     @State private var pickerFocusRequest = 0
+    @State private var pickerFocusAnnouncement: String?
+    @State private var isWaitingForRecenter = false
+    @State private var recenterError: String?
+    @State private var recenterPlacement = RecenterButtonPlacement()
     @State private var isWideLayout = false
     /// 设置页：面板在 sheet 里时从面板弹，否则从根视图弹。
     @State private var showingUserCenter = false
@@ -126,6 +130,15 @@ struct ContentView: View {
     private var plannerMapInteractive: Bool {
         !navigation.isActive && summary == nil && scenePhase == .active
     }
+    private var canRecenter: Bool {
+        isPickingDestination && summary == nil && startTransition == nil
+            && (isWideLayout || sheetDetent != .large)
+            && !showingUserCenter && !showingUserCenterFromSheet
+    }
+    private var recenterLocationBlock: PlannerLocationError? {
+        let error = PlannerLocationError(blocked: location.state)
+        return error == .preciseRequired ? nil : error
+    }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
     private var isCalculating: Bool { model.page == .calculating || model.page == .failed }
@@ -138,7 +151,7 @@ struct ContentView: View {
         }
     }
     private var hasError: Bool {
-        modelAlertMessage != nil || location.errorMessage != nil || navigation.errorMessage != nil
+        recenterError != nil || modelAlertMessage != nil || location.errorMessage != nil || navigation.errorMessage != nil
     }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
@@ -219,6 +232,17 @@ struct ContentView: View {
         // 首次启动直接显示首页；定位授权只在实际需要当前位置时请求。
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
+            resumeRecenter()
+        }
+        .onChange(of: canRecenter) { _, available in
+            if !available { isWaitingForRecenter = false }
+        }
+        .task(id: isWaitingForRecenter && location.authorizationStatus != .notDetermined) {
+            guard isWaitingForRecenter, location.authorizationStatus != .notDetermined else { return }
+            do { try await Task.sleep(for: .seconds(9)) } catch { return }
+            guard isWaitingForRecenter, canRecenter else { return }
+            isWaitingForRecenter = false
+            recenterError = "暂时无法获取当前位置，请稍后再试。"
         }
         .onChange(of: location.authorizationStatus) { _, status in
             if status == .denied || status == .restricted { clearAwaitingAuthorization() }
@@ -230,6 +254,9 @@ struct ContentView: View {
             if phase == .active {
                 // 从设置回来时系统定位服务开关可能变了，后台重查一次。
                 location.refreshLocationServicesEnabled()
+                resumeRecenter()
+            } else if phase == .background {
+                isWaitingForRecenter = false
             }
         }
         // Keep the pre-authorized launch camera, unless the user has claimed it.
@@ -402,6 +429,12 @@ struct ContentView: View {
     private var plannerSheet: some View {
         panel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.sheetHeight = $0 }
+            .background {
+                if isPickingDestination {
+                    SheetTopReporter(onChange: recenterPlacement.place)
+                        .onDisappear { recenterPlacement.place(sheetTop: nil) }
+                }
+            }
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
             // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
@@ -527,6 +560,16 @@ struct ContentView: View {
                     .transition(slide(from: .top))
             }
         }
+        .overlay {
+            if isPickingDestination, summary == nil, startTransition == nil {
+                RecenterButtonLayer(
+                    placement: recenterPlacement, isWideLayout: isWideLayout,
+                    isAvailable: plannerMapInteractive && !showingUserCenter && !showingUserCenterFromSheet,
+                    isDimmed: recenterLocationBlock != nil,
+                    action: tapRecenter
+                )
+            }
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             geometry.mapTopGlobal = frame.minY
             geometry.mapHeight = frame.height
@@ -553,6 +596,7 @@ struct ContentView: View {
             centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
             centerTarget: centerTarget,
             pickerFocusRequest: pickerFocusRequest,
+            pickerFocusAnnouncement: pickerFocusAnnouncement,
             followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
             navigationOverviewBox: navigation.route.flatMap {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
@@ -565,7 +609,10 @@ struct ContentView: View {
             navigationObscuredTop: navigation.isActive ? geometry.navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
-            onUserCameraGesture: { didClaimInitialCamera = true },
+            onUserCameraGesture: {
+                didClaimInitialCamera = true
+                isWaitingForRecenter = false
+            },
             onCameraMove: { picker.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; picker.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap,
@@ -621,10 +668,11 @@ struct ContentView: View {
     // MARK: - Actions
 
     private var errorText: String {
-        modelAlertMessage ?? location.errorMessage ?? navigation.errorMessage ?? "未知错误"
+        recenterError ?? modelAlertMessage ?? location.errorMessage ?? navigation.errorMessage ?? "未知错误"
     }
 
     private func clearErrors() {
+        recenterError = nil
         model.errorMessage = nil
         picker.errorMessage = nil
         location.clearError()
@@ -641,6 +689,7 @@ struct ContentView: View {
     }
 
     private func chooseDestination(_ place: Place) {
+        isWaitingForRecenter = false
         guard model.canChooseDestination else {
             presentBlockedLocationOrAuthorize { awaitAuthorization(for: .place(place)) }
             return
@@ -650,6 +699,7 @@ struct ContentView: View {
 
     /// 大头针下的「去这里」：位置还没到手时先要授权，允许后接着把这一按做完。
     private func choosePinDestination() {
+        isWaitingForRecenter = false
         guard model.canChoosePin else {
             // 地图还在动或还没停稳：这次点击不算。
             guard picker.canAimAtDestination else { return }
@@ -703,9 +753,39 @@ struct ContentView: View {
         choiceAwaitingAuthorization = nil
     }
 
+    private func tapRecenter() {
+        guard canRecenter, scenePhase == .active, !isWaitingForRecenter else { return }
+        clearAwaitingAuthorization()
+        recentChoiceTask?.cancel()
+        didClaimInitialCamera = true
+        isWaitingForRecenter = true
+        resumeRecenter()
+        if isWaitingForRecenter { location.requestAuthorizationIfNeeded() }
+    }
+
+    private func resumeRecenter() {
+        guard isWaitingForRecenter, canRecenter, scenePhase == .active else { return }
+        switch location.state {
+        case .precise(let coordinate?), .approximate(let coordinate?):
+            isWaitingForRecenter = false
+            picker.mapWillMove()
+            centerTarget = coordinate
+            pickerFocusAnnouncement = location.accuracyAuthorization == .reducedAccuracy
+                ? "已回到大致位置" : "已回到当前位置"
+            pickerFocusRequest += 1
+        case .denied, .restricted, .servicesOff:
+            isWaitingForRecenter = false
+            locationBlockedError = recenterLocationBlock
+        case .notDetermined, .precise(nil), .approximate(nil):
+            break
+        }
+    }
+
     /// 点搜索结果：收起键盘、面板回到 200 露出搜索，大头针移到该地点；不进运动设置。
     private func focusSearchResult(_ place: Place) {
         guard model.page == .home else { return }
+        isWaitingForRecenter = false
+        pickerFocusAnnouncement = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
         didClaimInitialCamera = true
@@ -721,6 +801,8 @@ struct ContentView: View {
             chooseDestination(place)
             return
         }
+        isWaitingForRecenter = false
+        pickerFocusAnnouncement = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
         didClaimInitialCamera = true

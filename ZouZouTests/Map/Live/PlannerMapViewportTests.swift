@@ -20,6 +20,16 @@ struct PlannerMapViewportTests {
         }
     }
 
+    @Test func recenterButtonTracksTheSheetAndHidesWhenTheMapIsCovered() {
+        #expect(compact.recenterButtonFrame(sheetTop: 570) == CGRect(x: 336, y: 506, width: 44, height: 44))
+        #expect(compact.recenterButtonFrame(sheetTop: 245) == CGRect(x: 336, y: 181, width: 44, height: 44))
+        #expect(compact.recenterButtonFrame(sheetTop: 70) == nil)
+        #expect(compact.recenterButtonFrame(sheetTop: nil) == nil)
+
+        let wide = PlannerMapViewport(bounds: compact.bounds, safeArea: compact.safeArea, isWideLayout: true)
+        #expect(wide.recenterButtonFrame(sheetTop: nil) == CGRect(x: 336, y: 128, width: 44, height: 44))
+    }
+
     @Test func previewPaddingUsesSheetHeightWithoutChangingControlMargins() {
         #expect(compact.previewPadding(sheetHeight: 200).bottom == 230)
         #expect(compact.previewPadding(sheetHeight: 550).bottom == 580)
