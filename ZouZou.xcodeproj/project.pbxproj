@@ -13,6 +13,7 @@
 		BC02FA6942764867B905180F /* RouteMapDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A3C9D1D4144D509924654D /* RouteMapDrawing.swift */; };
 		100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000134 /* RouteMapViewCoordinator.swift */; };
 		100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000135 /* PickerGestureRecognizers.swift */; };
+		86A4B9D39C674D8ABF5124E6 /* PickerMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 471A1AB29DBB41E689A66648 /* PickerMapCamera.swift */; };
 		100000000000000000000136 /* PickerPinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000136 /* PickerPinView.swift */; };
 		100000000000000000000137 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000137 /* LocationService.swift */; };
 		100000000000000000000147 /* PanelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000147 /* PanelGeometry.swift */; };
@@ -116,6 +117,7 @@
 		F3A3C9D1D4144D509924654D /* RouteMapDrawing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapDrawing.swift; sourceTree = "<group>"; };
 		200000000000000000000134 /* RouteMapViewCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapViewCoordinator.swift; sourceTree = "<group>"; };
 		200000000000000000000135 /* PickerGestureRecognizers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerGestureRecognizers.swift; sourceTree = "<group>"; };
+		471A1AB29DBB41E689A66648 /* PickerMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerMapCamera.swift; sourceTree = "<group>"; };
 		200000000000000000000136 /* PickerPinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerPinView.swift; sourceTree = "<group>"; };
 		200000000000000000000137 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
 		200000000000000000000147 /* PanelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelGeometry.swift; sourceTree = "<group>"; };
@@ -455,6 +457,7 @@
 				200000000000000000000006 /* MapView.swift */,
 				20000000000000000000013E /* NavigationMapCamera.swift */,
 				200000000000000000000135 /* PickerGestureRecognizers.swift */,
+				471A1AB29DBB41E689A66648 /* PickerMapCamera.swift */,
 				200000000000000000000133 /* PickerInput.swift */,
 				200000000000000000000136 /* PickerPinView.swift */,
 				200000000000000000000132 /* PlannerMapCamera.swift */,
@@ -807,6 +810,7 @@
 				BC02FA6942764867B905180F /* RouteMapDrawing.swift in Sources */,
 				100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */,
 				100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */,
+				86A4B9D39C674D8ABF5124E6 /* PickerMapCamera.swift in Sources */,
 				100000000000000000000136 /* PickerPinView.swift in Sources */,
 				100000000000000000000137 /* LocationService.swift in Sources */,
 				100000000000000000000147 /* PanelGeometry.swift in Sources */,

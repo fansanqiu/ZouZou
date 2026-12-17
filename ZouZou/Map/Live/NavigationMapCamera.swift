@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 
 /// 跟随镜头的缩放区间。
 ///
@@ -32,7 +33,7 @@ enum NavigationFollowZoom {
 }
 
 /// 导航地图镜头：跟随（大比例尺跟着人走）、总览（剩余路线全段）、手动（用户拖过或缩放过）。
-/// 定位按钮在跟随与总览之间切换；手动后停手 8 秒自动回到跟随。
+/// 定位按钮在跟随与总览之间切换，手动模式在停手后自动回到跟随。
 struct NavigationCameraMachine: Equatable, Sendable {
     enum Mode: Equatable, Sendable {
         case following
@@ -92,6 +93,55 @@ struct NavigationCameraMachine: Equatable, Sendable {
         mode = .following
         self.lastGestureEnd = nil
         return true
+    }
+}
+
+/// 跟随时由 MapKit 写镜头。这里管理跟随模式及缩放区间。
+@MainActor
+final class NavigationMapTracking {
+    private(set) var isFollowing = false
+    private var transitioningTrackingMode = false
+    /// 地图重建或换实例时要重设区间。
+    private weak var zoomRangeMap: MKMapView?
+
+    func setFollowing(_ enabled: Bool, animated: Bool, on map: MKMapView) {
+        isFollowing = enabled
+        if enabled {
+            setTracking(.followWithHeading, animated: animated, on: map)
+            applyZoomRange(on: map)
+        } else {
+            clearZoomRange(on: map)
+            setTracking(.none, animated: false, on: map)
+        }
+    }
+
+    func didChangeMode(to mode: MKUserTrackingMode) -> Bool {
+        guard !transitioningTrackingMode, isFollowing, mode == .none else { return false }
+        isFollowing = false
+        return true
+    }
+
+    private func setTracking(_ mode: MKUserTrackingMode, animated: Bool, on map: MKMapView) {
+        transitioningTrackingMode = true
+        map.setUserTrackingMode(mode, animated: animated)
+        transitioningTrackingMode = false
+    }
+
+    /// 跟随时的缩放区间交给 MapKit 自己夹紧：可见宽度约 285–475 米（相机距离 1200–2000 米），
+    /// 中间那档就是原来想要的「眼前约 400 米」。只设一次，之后不再碰镜头。
+    func applyZoomRange(on map: MKMapView) {
+        guard zoomRangeMap !== map else { return }
+        map.cameraZoomRange = MKMapView.CameraZoomRange(
+            minCenterCoordinateDistance: NavigationFollowZoom.minDistance,
+            maxCenterCoordinateDistance: NavigationFollowZoom.maxDistance)
+        zoomRangeMap = map
+    }
+
+    /// 离开跟随（总览、手动、结束导航）时放开区间，否则总览拉不远。
+    private func clearZoomRange(on map: MKMapView) {
+        guard zoomRangeMap === map else { zoomRangeMap = nil; return }
+        map.cameraZoomRange = nil
+        zoomRangeMap = nil
     }
 }
 
