@@ -38,6 +38,7 @@
 		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
 		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
 		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
+		C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
@@ -129,6 +130,7 @@
 		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
 		2000000000000000000000BC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
+		B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelPresentation.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
@@ -314,6 +316,7 @@
 				20000000000000000000000C /* Navigation.swift */,
 				20000000000000000000000F /* NavigationOverlay.swift */,
 				200000000000000000000105 /* NavigationPanelLayout.swift */,
+				B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */,
 				200000000000000000000056 /* NavigationPanelLogic.swift */,
 				20000000000000000000013F /* NavigationTurnCopy.swift */,
 				200000000000000000000142 /* RouteRefresh.swift */,
@@ -717,6 +720,7 @@
 				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
 				1000000000000000000000BC /* OnboardingView.swift in Sources */,
 				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
+				C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
 				1000000000000000000000F1 /* SportSettingsView.swift in Sources */,
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
