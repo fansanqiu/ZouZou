@@ -12,7 +12,6 @@ struct ContentView: View {
     /// 三球最终需求（1817）：首页面板保留 3 档——200pt、0.7、全屏，只移除 medium。
     /// 全屏正常可停靠，搜索态自动全屏、小屏兜底等行为照旧。
     private static let sheetDetents: Set<PresentationDetent> = [peekDetent, settingsDetent, .large]
-    /// 导航面板的两个档位：和首页同一个 sheet，收起 140、展开 250。
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -41,7 +40,7 @@ struct ContentView: View {
     @State private var endCardPicker = EndCardPicker()
     /// 导航面板分段：显示地图 / 隐藏地图。隐藏地图整屏盖住地图，只继续计时。
     @State private var navigationMapMode: NavigationPanelMode = .showsMap
-    /// 隐藏地图到点提醒：通知排定 / 取消与权限说明卡。
+    /// 隐藏地图到点提醒：通知排定 / 取消。
     @State private var reminder: HiddenMapReminderCoordinator
 
     /// 全屏自动回落的档位：设置页回 0.70，选点页回 200 露出搜索（Colo 1813 规格点 3）。
@@ -52,11 +51,7 @@ struct ContentView: View {
     @State private var sheetDetent: PresentationDetent = Self.peekDetent
     /// 面板、地图和屏幕的几何：量到的数写进这里，高度与边距也从这里读。
     @State private var geometry = PanelGeometry()
-    /// 导航面板当前档位：收起 / 展开。
-    @State private var navigationPanelDetent: PresentationDetent
-        = .height(NavigationPanelLayout.collapsedHeight)
-    /// 隐藏地图还没问过通知权限：弹一次系统说明，由面板那一层出。
-    @State private var hiddenMapPermissionAsk = false
+    @State private var navigationPanel = NavigationPanelPresentation()
     /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
@@ -440,100 +435,20 @@ struct ContentView: View {
         activeContext?.targetDurationSeconds ?? navigation.route?.durationSeconds ?? 0
     }
 
-    private func startHiddenMapReminder() {
-        hiddenMapPermissionAsk = false
-        let delay = HiddenMapReminderPlan.delaySeconds(
-            durationSeconds: hiddenMapDurationSeconds, elapsed: navigation.elapsedTime()
-        )
-        let content = HiddenMapReminderPlan.content(durationSeconds: hiddenMapDurationSeconds)
-        Task { await reminder.startAfterExplaining(delaySeconds: delay, content: content) }
-    }
-
-    private func skipHiddenMapReminder() {
-        hiddenMapPermissionAsk = false
-        reminder.skipExplaining()
-    }
-
-    /// 收起档：基准值与内容高取较大者，按屏高与转向卡封顶。
-    private var panelCollapsedHeight: CGFloat {
-        geometry.detentHeight(isExpanded: false, cardBottom: navigationCardLimit)
-    }
-
-    private var panelExpandedHeight: CGFloat {
-        geometry.detentHeight(isExpanded: true, cardBottom: navigationCardLimit)
-    }
-
-    /// 转向卡下沿：面板长上去别盖住正在走的那一步；隐藏地图和卡片不在时按 nil。
-    private var navigationCardLimit: CGFloat? {
-        guard navigation.isActive, navigationMapMode != .hidesMap, geometry.navigationCardBottom > 0 else { return nil }
-        return geometry.navigationCardBottom
-    }
-
-    private var isNavigationPanelExpanded: Bool {
-        navigationPanelDetent == .height(panelExpandedHeight)
-    }
-
-    private var navigationPanelDetents: Set<PresentationDetent> {
-        [.height(panelCollapsedHeight), .height(panelExpandedHeight)]
-    }
-
-    /// 档位跟着重算后的高度走，也不带动画：第一次量到就位，别滑一下。
-    private func setPanelDetent(from old: CGFloat, to new: CGFloat) {
-        guard navigationPanelDetent == .height(old) else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { navigationPanelDetent = .height(new) }
-    }
-
-    /// 读数区能滚的高度：封顶之后剩下的那一截；没封顶就是 nil（不滚）。
-    private var panelReadingsLimit: CGFloat? {
-        geometry.readingsLimit(isExpanded: isNavigationPanelExpanded, cardBottom: navigationCardLimit)
-    }
-
-    /// 导航底部面板：和首页同一个 sheet，收起与展开两档，把手交给系统。
-    private var navigationPanelSheet: some View {
-        NavigationPanelContent(
-            navigation: navigation,
-            finish: finishNavigation,
-            isExpanded: isNavigationPanelExpanded,
-            onReadingsHeight: { geometry.store(readingsHeight: $0) },
-            onActionsHeight: { geometry.store(actionsHeight: $0) },
-            readingsHeightLimit: panelReadingsLimit,
-            sweepCoordinator: sweepCoordinator
-        )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.navigationPanelTopGlobal = $0.minY }
-        // 拖动中 SwiftUI 的布局停住，动的只是 presentation layer：这里每帧读，按钮列才不落后一帧。
-        .background(SheetTopReporter(
-            onChange: { geometry.navigationPanelTopWindow = $0 },
-            onSettledChange: { geometry.navigationPanelSettled = $0 }
-        ))
-        .presentationDetents(navigationPanelDetents, selection: $navigationPanelDetent)
-        // 量出来的高度变了，当前档位跟着新值走，别停在一个已经不在档位集合里的旧值。
-        .onChange(of: panelCollapsedHeight) { old, new in
-            setPanelDetent(from: old, to: new)
-        }
-        .onChange(of: panelExpandedHeight) { old, new in
-            setPanelDetent(from: old, to: new)
-        }
-        .presentationDragIndicator(.visible)
-        // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
-        .presentationBackgroundInteraction(.enabled)
-        .interactiveDismissDisabled(true)
-        // 权限说明必须从面板这一层弹：它是最上面的 sheet，系统 alert 才压得住，
-        // 舞台那一层弹会和 sheet 打架。文案见 HiddenMapPermission，触发在舞台。
-        .alert(HiddenMapPermission.title, isPresented: $hiddenMapPermissionAsk) {
-            Button(HiddenMapPermission.startTitle, action: startHiddenMapReminder)
-            Button(HiddenMapPermission.skipTitle, role: .cancel, action: skipHiddenMapReminder)
-        } message: {
-            Text(HiddenMapPermission.message)
-        }
-    }
-
     /// 导航中把面板当 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
     private var navigationPanelPresentation: some View {
         mapLayer
             .sheet(isPresented: Binding(get: { navigation.isActive }, set: { _ in })) {
-                navigationPanelSheet
+                NavigationPanelSheet(
+                    presentation: navigationPanel,
+                    geometry: geometry,
+                    includesTurnCard: navigationMapMode != .hidesMap,
+                    navigation: navigation,
+                    reminder: reminder,
+                    reminderDurationSeconds: hiddenMapDurationSeconds,
+                    finish: finishNavigation,
+                    sweepCoordinator: sweepCoordinator
+                )
             }
     }
 
@@ -563,7 +478,7 @@ struct ContentView: View {
                     reminder: reminder,
                     durationSeconds: hiddenMapDurationSeconds,
                     topInset: geometry.topSafeInset,
-                    onNeedsPermission: { hiddenMapPermissionAsk = true }
+                    onNeedsPermission: { navigationPanel.showsReminderPermission = true }
                 )
                 .transition(.opacity)
             }
@@ -688,14 +603,10 @@ struct ContentView: View {
         geometry.buttonColumnBottom(navigationActive: navigation.isActive)
     }
 
-    /// 总览取景要让出的底部高度：面板在地图里挡住多高。
-    ///
-    /// 用档位高度算的稳定值，不用每帧读到的面板上沿。面板是 sheet，进场那 0.4 秒
-    /// 它一路滑上来，每帧读数都不一样，跟着改边距等于每帧让跟随模式重新居中一次——
-    /// 屏幕上是地图在抖（12-09 三球报的就是这个）。按钮列仍然读每帧值，它要跟手。
     private var navigationObscuredBottom: CGFloat {
-        geometry.obscuredBottom(
-            detentHeight: isNavigationPanelExpanded ? panelExpandedHeight : panelCollapsedHeight,
+        navigationPanel.obscuredBottom(
+            in: geometry,
+            includesTurnCard: navigationMapMode != .hidesMap,
             navigationActive: navigation.isActive
         )
     }
@@ -722,7 +633,7 @@ struct ContentView: View {
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
-        navigationPanelDetent = .height(panelCollapsedHeight)
+        navigationPanel.collapse()
         navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
 
