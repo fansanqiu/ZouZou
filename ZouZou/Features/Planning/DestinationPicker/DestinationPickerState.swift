@@ -35,6 +35,8 @@ final class DestinationPickerState {
     var hasSearchQuery: Bool { !trimmedQuery.isEmpty }
     private(set) var searchResults: [Place] = []
     private(set) var isSearching = false
+    /// 即使移动和停稳发生在同一次视图更新内，停稳后也会重新搜索。
+    private(set) var pinSearchRevision = 0
 
     private(set) var lastMapCenter: Coordinate?
     private(set) var isPinMoving = false
@@ -48,6 +50,7 @@ final class DestinationPickerState {
     var errorMessage: String?
 
     @ObservationIgnored private var searchGeneration = 0
+    @ObservationIgnored private var searchUsesPin = false
     @ObservationIgnored private var pinGeneration = 0
     private let placeSearch: any PlaceSearching
     private let pinNameDelay: Duration
@@ -64,19 +67,29 @@ final class DestinationPickerState {
         destinationQuery = ""
     }
 
-    /// 起点由规划流程提供；起点变更时立即作废旧响应。
+    /// 手动起点变更或精确位置的可用性变化时立即作废旧响应。
     func originDidChange() { invalidateSearch() }
 
     private func invalidateSearch() {
         searchGeneration += 1
+        searchUsesPin = false
         isSearching = false
     }
 
+    private func pinSearchBiasDidChange() {
+        pinSearchRevision += 1
+        guard searchUsesPin else { return }
+        invalidateSearch()
+        searchResults = []
+    }
+
     func search(near origin: Coordinate?) async {
-        guard isActive, !Task.isCancelled, hasSearchQuery else { return }
+        guard isActive, !Task.isCancelled, hasSearchQuery, origin != nil || !isPinMoving else { return }
         searchGeneration += 1
+        searchUsesPin = origin == nil
         let generation = searchGeneration
         let query = trimmedQuery
+        let bias = origin ?? lastMapCenter
         searchResults = []
         isSearching = true
         defer { if generation == searchGeneration { isSearching = false } }
@@ -84,7 +97,7 @@ final class DestinationPickerState {
         do {
             try await Task.sleep(for: .milliseconds(350))
             guard isCurrent() else { return }
-            let results = try await placeSearch.search(query, near: origin ?? lastMapCenter)
+            let results = try await placeSearch.search(query, near: bias)
             guard isCurrent() else { return }
             searchResults = results
         } catch is CancellationError {
@@ -115,12 +128,14 @@ final class DestinationPickerState {
 
     func mapWillMove() {
         guard isActive else { return }
+        if !isPinMoving { pinSearchBiasDidChange() }
         isPinMoving = true
         pinGeneration += 1
     }
 
     func mapDidStop(at center: Coordinate) {
         guard isActive else { return }
+        if isPinMoving || lastMapCenter != center { pinSearchBiasDidChange() }
         if let focusedPlace, center.distance(to: focusedPlace.coordinate) < Self.focusTolerance {
             lastMapCenter = center
             isPinMoving = false

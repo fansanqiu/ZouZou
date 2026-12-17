@@ -4,6 +4,26 @@ import Testing
 
 @MainActor
 struct RouteMapDrawingTests {
+    @Test func tappingAnAlternateRouteReturnsItsID() {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let drawing = RouteMapDrawing()
+        let origin = Coordinate(latitude: 31.232, longitude: 121.471)
+        let destination = Coordinate(latitude: 31.237, longitude: 121.478)
+        let bend = Coordinate(latitude: 31.232, longitude: 121.478)
+        let first = RouteCandidate(distanceMeters: 850, durationSeconds: 600, coordinates: [origin, destination])
+        let second = RouteCandidate(distanceMeters: 1_200, durationSeconds: 900, coordinates: [origin, bend, destination])
+        map.setRegion(MKCoordinateRegion(center: MapKitCoordinates.toMap(bend),
+                                         span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)),
+                      animated: false)
+        _ = drawing.update(routes: [first, second], selectedRouteID: first.id, origin: origin,
+                           destination: destination, destinationPin: nil, on: map)
+
+        let a = map.convert(MapKitCoordinates.toMap(origin), toPointTo: map)
+        let b = map.convert(MapKitCoordinates.toMap(bend), toPointTo: map)
+        let alternateTap = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        #expect(drawing.routeID(at: alternateTap, on: map) == second.id)
+    }
+
     @Test func routeAndDestinationDrawingFollowMapMode() throws {
         let map = RouteMapView.LayoutMap(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let coordinator = RouteMapView.Coordinator()

@@ -43,39 +43,86 @@ struct DestinationPickerStateTests {
     }
 
     /// 退出后马上重输同一个词，也不能把上一次的结果填进新搜索。
-    @Test func exitingAndReenteringSameQueryDiscardsPendingResults() async {
+    @Test func exitingAndReenteringSameQueryDiscardsPendingResults() async throws {
         let request = PendingPlaceRequest<String, [Place]>()
         let model = makeModel(
             search: DeferredPlaceSearch(searchPlaces: { query, _ in await request.perform(query) })
         )
         model.picker.destinationQuery = "公园"
-        let pending = Task { await model.picker.search(near: model.origin) }
-        var started = request.started.makeAsyncIterator()
-        #expect(await started.next() == "公园")
-
-        model.picker.exitSearch()
-        model.picker.destinationQuery = "公园"
-        await request.complete(with: [destination])
-        await pending.value
+        try await withPendingRequest(request, returning: [destination]) {
+            await model.picker.search(near: model.origin)
+        } whilePending: { query in
+            try #require(query == "公园")
+            model.picker.exitSearch()
+            model.picker.destinationQuery = "公园"
+        }
 
         #expect(model.picker.searchResults.isEmpty)
     }
 
-    @Test func preciseOriginChangeDiscardsResultsFromPreviousSearchBias() async {
+    @Test(arguments: [false, true])
+    func searchKeepsItsOriginSnapshotAndResultsWhileLocationAndMapMove(usesManualOrigin: Bool) async throws {
         let request = PendingPlaceRequest<Coordinate?, [Place]>()
         let model = makeModel(
-            search: DeferredPlaceSearch(searchPlaces: { _, bias in await request.perform(bias) })
+            search: DeferredPlaceSearch(searchPlaces: { _, bias in await request.perform(bias) }),
+            locationState: usesManualOrigin ? .denied : .precise(origin)
         )
+        if usesManualOrigin {
+            model.picker.mapDidStop(at: origin)
+            model.setManualOriginAtPin()
+        }
         model.picker.destinationQuery = "公园"
-        let pending = Task { await model.picker.search(near: model.origin) }
-        var started = request.started.makeAsyncIterator()
-        #expect(await started.next() == .some(origin))
+        let initialKey = model.searchKey
+        try await withPendingRequest(request, returning: [destination]) {
+            await model.picker.search(near: model.origin)
+        } whilePending: { bias in
+            try #require(bias == origin)
+            model.locationState = .precise(destination.coordinate)
+            #expect(model.searchKey == initialKey)
+            model.picker.mapWillMove()
+            #expect(model.searchKey == initialKey)
+            model.picker.mapDidStop(at: destination.coordinate)
+            #expect(model.searchKey == initialKey)
+            #expect(model.picker.isSearching)
+        }
 
-        model.locationState = .precise(destination.coordinate)
-        await request.complete(with: [destination])
-        await pending.value
+        #expect(model.picker.searchResults == [destination])
+        model.locationState = .precise(origin)
+        #expect(model.searchKey == initialKey)
+        #expect(model.picker.searchResults == [destination])
+    }
+
+    @Test(arguments: [true, false])
+    func changingPinDiscardsPendingFallbackAndSearchUsesNewCenter(startsWithMovement: Bool) async throws {
+        let request = PendingPlaceRequest<Coordinate?, [Place]>()
+        let firstCenter = origin
+        let newResult = destination
+        let model = makeModel(search: DeferredPlaceSearch(searchPlaces: { _, bias in
+            if bias == firstCenter { return await request.perform(bias) }
+            return bias == newResult.coordinate ? [newResult] : []
+        }), locationState: .denied)
+        model.picker.mapDidStop(at: firstCenter)
+        model.picker.destinationQuery = "公园"
+        let initialKey = model.searchKey
+        try await withPendingRequest(request, returning: [Place.pin(at: firstCenter)]) {
+            await model.picker.search(near: model.origin)
+        } whilePending: { bias in
+            try #require(bias == firstCenter)
+            if startsWithMovement {
+                model.picker.mapWillMove()
+            } else {
+                model.picker.mapDidStop(at: newResult.coordinate)
+            }
+            #expect(model.searchKey != initialKey)
+            #expect(!model.picker.isSearching)
+        }
 
         #expect(model.picker.searchResults.isEmpty)
+        let keyBeforeSettle = model.searchKey
+        model.picker.mapDidStop(at: newResult.coordinate)
+        #expect((model.searchKey != keyBeforeSettle) == startsWithMovement)
+        await model.picker.search(near: model.origin)
+        #expect(model.picker.searchResults == [newResult])
     }
 
     @Test func searchRebiasesWhenManualOriginChangesOrIsCleared() async {
@@ -84,14 +131,19 @@ struct DestinationPickerStateTests {
         model.picker.destinationQuery = "公园"
         model.picker.mapDidStop(at: origin)
         model.setManualOriginAtPin()
+        let initialKey = model.searchKey
         model.picker.mapDidStop(at: destination.coordinate)
+        #expect(model.searchKey == initialKey)
         await model.picker.search(near: model.origin)
         #expect(search.lastNear == origin)
         model.setManualOriginAtPin()
+        let updatedKey = model.searchKey
+        #expect(updatedKey != initialKey)
         await model.picker.search(near: model.origin)
         #expect(search.lastNear == destination.coordinate)
         model.locationState = .precise(origin)
         model.clearManualOrigin()
+        #expect(model.searchKey != updatedKey)
         await model.picker.search(near: model.origin)
         #expect(search.lastNear == origin)
     }
@@ -99,9 +151,13 @@ struct DestinationPickerStateTests {
     @Test func searchFallsBackToSettledMapCenterWhenOriginIsUnavailable() async {
         let search = RecordingPlaceSearch(places: [destination])
         let model = makeModel(search: search, locationState: .denied)
+        model.picker.mapDidStop(at: origin)
+        model.picker.mapWillMove()
         model.picker.destinationQuery = "  公园\n"
-        model.picker.mapDidStop(at: destination.coordinate)
+        await model.picker.search(near: model.origin)
+        #expect(search.queries.isEmpty)
 
+        model.picker.mapDidStop(at: destination.coordinate)
         await model.picker.search(near: model.origin)
 
         #expect(search.queries == ["公园"])
@@ -147,7 +203,7 @@ struct DestinationPickerStateTests {
         #expect(model.picker.pinAddress == .resolving)
     }
 
-    @Test func movingPinDiscardsPreviousAddressEvenWhenItArrivesLast() async {
+    @Test func movingPinDiscardsPreviousAddressEvenWhenItArrivesLast() async throws {
         let request = PendingPlaceRequest<Coordinate, String>()
         let firstCenter = origin
         let model = makeModel(search: DeferredPlaceSearch(name: { coordinate in
@@ -155,17 +211,15 @@ struct DestinationPickerStateTests {
             return "新路"
         }))
         model.picker.mapDidStop(at: firstCenter)
-        let pending = Task { await model.picker.updatePinName() }
-        var started = request.started.makeAsyncIterator()
-        #expect(await started.next() == firstCenter)
-
-        model.picker.mapWillMove()
-        model.picker.mapDidStop(at: destination.coordinate)
-        await model.picker.updatePinName()
-        #expect(model.picker.pinAddress == .resolved("新路"))
-
-        await request.complete(with: "旧路")
-        await pending.value
+        try await withPendingRequest(request, returning: "旧路") {
+            await model.picker.updatePinName()
+        } whilePending: { coordinate in
+            try #require(coordinate == firstCenter)
+            model.picker.mapWillMove()
+            model.picker.mapDidStop(at: destination.coordinate)
+            await model.picker.updatePinName()
+            #expect(model.picker.pinAddress == .resolved("新路"))
+        }
 
         #expect(model.picker.pinAddress == .resolved("新路"))
         #expect(model.pinPlace.coordinate == destination.coordinate)
@@ -276,21 +330,50 @@ private struct DeferredPlaceSearch: PlaceSearching {
     func namePin(at coordinate: Coordinate) async throws -> String { await name(coordinate) }
 }
 
+@MainActor
+private func withPendingRequest<Input: Sendable, Output: Sendable>(
+    _ request: PendingPlaceRequest<Input, Output>,
+    returning output: Output,
+    perform: @escaping @MainActor () async -> Void,
+    whilePending: (Input) async throws -> Void
+) async throws {
+    let pending = Task {
+        await perform()
+        request.finishStarting()
+    }
+    do {
+        var started = request.started.makeAsyncIterator()
+        let input = try #require(await started.next(), "Expected the service request to start")
+        try await whilePending(input)
+    } catch {
+        await request.complete(with: output)
+        await pending.value
+        throw error
+    }
+    await request.complete(with: output)
+    await pending.value
+}
+
 /// 服务收到请求后，由测试决定何时返回，即使调用已被作废。
 private actor PendingPlaceRequest<Input: Sendable, Output: Sendable> {
     private let start = AsyncStream<Input>.makeStream()
     nonisolated var started: AsyncStream<Input> { start.stream }
     private var response: CheckedContinuation<Output, Never>?
+    private var completedOutput: Output?
+
+    nonisolated func finishStarting() { start.continuation.finish() }
 
     func perform(_ input: Input) async -> Output {
-        await withCheckedContinuation { continuation in
+        if let completedOutput { return completedOutput }
+        return await withCheckedContinuation { continuation in
             response = continuation
             start.continuation.yield(input)
-            start.continuation.finish()
+            finishStarting()
         }
     }
 
     func complete(with output: Output) {
+        completedOutput = output
         response?.resume(returning: output)
         response = nil
     }

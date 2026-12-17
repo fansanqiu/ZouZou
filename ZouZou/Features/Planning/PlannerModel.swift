@@ -109,7 +109,12 @@ final class PlannerModel {
     var selectedPlace: Place?
     let picker: DestinationPickerState
     private(set) var manualOrigin: Coordinate? {
-        didSet { if (oldValue ?? preciseOrigin) != origin { picker.originDidChange() } }
+        didSet { if oldValue != manualOrigin { picker.originDidChange() } }
+    }
+
+    var searchKey: SearchKey {
+        SearchKey(query: picker.destinationQuery, manualOrigin: manualOrigin, enabled: picker.isActive,
+                  pinRevision: picker.hasSearchQuery && origin == nil ? picker.pinSearchRevision : nil)
     }
 
     var pinPlace: Place { picker.pinPlace(near: origin) }
@@ -194,7 +199,7 @@ final class PlannerModel {
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
         didSet {
-            if manualOrigin == nil && oldValue.preciseCoordinate != preciseOrigin {
+            if manualOrigin == nil && (oldValue.preciseCoordinate == nil) != (preciseOrigin == nil) {
                 picker.originDidChange()
             }
             if manualOrigin == nil && !locationState.isSameCase(as: oldValue) {

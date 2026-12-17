@@ -249,8 +249,8 @@ struct ContentView: View {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
             }
         }
-        // 搜索词或起点变化时重新执行搜索。
-        .task(id: SearchKey(query: picker.destinationQuery, origin: origin, enabled: picker.isActive)) {
+        // 每次搜索使用当时的位置。无可用起点时，改用停稳的大头针。
+        .task(id: model.searchKey) {
             await picker.search(near: origin)
         }
         .onChange(of: navigation.isActive) { _, isActive in
