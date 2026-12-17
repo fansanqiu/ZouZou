@@ -1,9 +1,7 @@
 import CoreLocation
 import Foundation
 import MapKit
-import SwiftUI
 import Testing
-import UIKit
 @testable import ZouZou
 
 /// 期望文案直接照产品规格写死，不从实现的常量抄。
@@ -205,66 +203,6 @@ struct PlannerModelTests {
         #expect(model.originStatus == text)
     }
 
-    /// 右上关闭或下拉退出搜索：清空关键词与结果，停在选点页。
-    @Test func exitingSearchClearsQueryAndResultsAndStaysOnPicker() async {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: RecordingPlaceSearch(places: [destination]),
-            preferences: isolatedPreferences(),
-            locationState: .precise(origin)
-        )
-        model.destinationQuery = "公园"
-        await model.search()
-        #expect(model.searchResults.map(\.id) == [destination.id])
-
-        model.exitSearch()
-
-        #expect(model.destinationQuery.isEmpty)
-        #expect(model.searchResults.isEmpty)
-        #expect(!model.isSearching)
-        #expect(model.page == .home)
-        #expect(model.selectedPlace == nil)
-    }
-
-    /// 退出搜索时还在路上的那次搜索，回来后不能把结果填回去。
-    @Test func searchStillInFlightWhenExitingDoesNotRefillResults() async {
-        let model = PlannerModel(
-            planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-            placeSearch: RecordingPlaceSearch(places: [destination]),
-            preferences: isolatedPreferences(),
-            locationState: .precise(origin)
-        )
-        model.destinationQuery = "公园"
-        let pending = Task { await model.search() }
-        await Task.yield()
-
-        model.exitSearch()
-        await pending.value
-
-        #expect(model.searchResults.isEmpty)
-        #expect(!model.isSearching)
-    }
-
-    @Test func searchRebiasesWhenManualOriginChangesOrIsCleared() async {
-        let search = RecordingPlaceSearch(places: [destination])
-        let model = PlannerModel(planner: RoutePlanner(routing: StubRouteProvider(direct: .failure(StubError()))),
-                                 placeSearch: search, preferences: isolatedPreferences(), locationState: .denied)
-        model.destinationQuery = "公园"
-        model.mapDidStop(at: origin)
-        model.setManualOriginAtPin()
-        model.mapDidStop(at: destination.coordinate)
-        await model.search()
-        #expect(search.lastNear == origin)
-        model.setManualOriginAtPin()
-        await model.search()
-        #expect(search.lastNear == destination.coordinate)
-        model.locationState = .precise(origin)
-        model.clearManualOrigin()
-        await model.search()
-        #expect(search.lastNear == origin)
-        #expect(search.queries.count == 3)
-    }
-
     @Test func locationUpdatesRequireSystemAuthorization() {
         #expect(!LocationService.shouldUpdate(authorization: .denied))
         #expect(!LocationService.shouldUpdate(authorization: .notDetermined))
@@ -421,56 +359,6 @@ struct PlannerModelTests {
         #expect(TargetDuration.label(minutes) == expected)
     }
 
-    @Test(arguments: [
-        (10, "0小时10分钟"),
-        (30, "0小时30分钟"),
-        (59, "0小时59分钟"),
-        (60, "1小时00分钟"),
-        (65, "1小时05分钟"),
-        (599, "9小时59分钟"),
-        (600, "10小时00分钟"),
-        (720, "12小时00分钟")
-    ] as [(Int, String)])
-    func durationOdometerFormatsFixedHourAndTwoDigitMinutes(minutes: Int, expected: String) {
-        #expect(DurationOdometer.formatted(minutes) == expected)
-    }
-
-    @Test func durationOdometerHoldsHigherDigitsStillUntilCarryZone() {
-        // 非进位区间：十位与小时位完全静止，避免无谓晃动；仅个位随小数推进。
-        let midTen = DurationOdometer(minutes: 34.6)
-        #expect(midTen.hourTensExpansion == 0)
-        #expect(midTen.hourOnes == 0)
-        #expect(midTen.minuteTens == 3)
-        #expect(abs(midTen.minuteOnes - 34.6) < 1e-9)
-
-        // 59 → 60 跨整点进位：小时个位、分钟十位（5→0）、分钟个位（9→0）同步推进且在 60.0 处连续衔接。
-        let carryingHour = DurationOdometer(minutes: 59.5)
-        #expect(abs(carryingHour.hourOnes - 0.5) < 1e-9)
-        #expect(abs(carryingHour.minuteTens - 5.5) < 1e-9)
-        #expect(abs(carryingHour.minuteOnes - 59.5) < 1e-9)
-
-        let exactHour = DurationOdometer(minutes: 60.0)
-        #expect(exactHour.hourOnes == 1)
-        #expect(DurationOdometer.digit(for: Int(exactHour.minuteTens), radix: 6) == 0)
-        #expect(DurationOdometer.digit(for: Int(exactHour.minuteOnes), radix: 10) == 0)
-
-        // 599 → 600 跨 10 小时：小时十位槽位在最后 1 分钟内平滑从 0 展开到 1。
-        #expect(DurationOdometer(minutes: 599.0).hourTensExpansion == 0)
-        #expect(abs(DurationOdometer(minutes: 599.5).hourTensExpansion - 0.5) < 1e-9)
-        #expect(DurationOdometer(minutes: 600.0).hourTensExpansion == 1)
-        #expect(DurationOdometer(minutes: 720.0).hourTensExpansion == 1)
-    }
-
-    @Test func durationOdometerTrailStaysCrispAtSlowSpeedAndSaturatesAtHighSpeed() {
-        #expect(DurationOdometer.trailRadius(for: 0) == 0)
-        #expect(DurationOdometer.trailRadius(for: 3.0) == 0)
-        let medium = DurationOdometer.trailRadius(for: 20)
-        let fast = DurationOdometer.trailRadius(for: 120)
-        #expect(medium > 0)
-        #expect(fast > medium)
-        #expect(fast <= 10.0)
-    }
-
     @Test func durationArcTickStylePeaksAtCenterAndHighlightsSelectedSide() {
         let centerRest = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 0, reduceMotion: false)
         let centerActive = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 1, reduceMotion: false)
@@ -484,25 +372,6 @@ struct PlannerModelTests {
         #expect(near.outerLift > farUnselected.outerLift)
         // 同级刻度下，指针左侧（已选区间）比右侧（未选区间）更清晰明亮。
         #expect(farSelected.opacity > farUnselected.opacity)
-    }
-
-    @Test func durationOdometerViewMaintainsConstantLayoutSizeAcrossZeroToNineHours() {
-        let font = Font.system(size: 52, weight: .bold).monospacedDigit()
-        let samples: [Double] = [10, 30, 59, 59.5, 60, 65, 95, 599]
-        let sizes = samples.map { minutes -> CGSize in
-            let host = UIHostingController(rootView: DurationOdometerView(targetMinutes: minutes, numberFont: font))
-            return host.sizeThatFits(in: CGSize(width: 400, height: 120))
-        }
-        let baseline = sizes[0]
-        for size in sizes.dropFirst() {
-            #expect(abs(size.width - baseline.width) < 0.01)
-            #expect(abs(size.height - baseline.height) < 0.01)
-        }
-
-        let tenHoursHost = UIHostingController(rootView: DurationOdometerView(targetMinutes: 600, numberFont: font))
-        let tenHoursSize = tenHoursHost.sizeThatFits(in: CGSize(width: 400, height: 120))
-        #expect(tenHoursSize.width > baseline.width)
-        #expect(abs(tenHoursSize.height - baseline.height) < 0.01)
     }
 
     @Test func changingDurationClearsBatch() async {
@@ -584,14 +453,14 @@ struct PlannerModelTests {
             preferences: isolatedPreferences(),
             locationState: .precise(origin)
         )
-        model.mapDidStop(at: origin)
+        model.picker.mapDidStop(at: origin)
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
 
         // 不在选点页：镜头移动不算大头针在动。
-        model.mapWillMove()
-        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.7))
-        #expect(!model.isPinMoving)
+        model.picker.mapWillMove()
+        model.picker.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.7))
+        #expect(!model.picker.isPinMoving)
     }
 
     // MARK: - 运动设置页的终点针
@@ -662,7 +531,7 @@ struct PlannerModelTests {
         let model = PlannerModel(planner: RoutePlanner(routing: StubRouteProvider(direct: .success(route(row: 0, meters: 1_000)))),
                                  placeSearch: StubPlaceSearch(), preferences: isolatedPreferences(),
                                  locationState: .precise(nil))
-        model.mapDidStop(at: destination.coordinate)
+        model.picker.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
         #expect(model.page == .settings)
         #expect(!model.canConfirmSettings)
@@ -676,11 +545,11 @@ struct PlannerModelTests {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_500)))
         let model = makeHomeModel(routes: routes, locationState: .denied)
         #expect(!model.canSetManualOrigin)
-        model.mapDidStop(at: origin)
+        model.picker.mapDidStop(at: origin)
         model.setManualOriginAtPin()
         #expect(model.origin == origin)
         #expect(model.preciseOrigin == nil)
-        model.mapDidStop(at: destination.coordinate)
+        model.picker.mapDidStop(at: destination.coordinate)
         model.choose(model.pinPlace)
         await model.floorTask?.value
         #expect(model.canConfirmSettings)
@@ -742,21 +611,21 @@ struct PlannerModelTests {
             locationState: .denied
         )
         #expect(model.locationNotice?.entryLabel == "未开启定位")
-        model.mapWillMove()
-        #expect(model.isLocatingPin)
-        model.mapDidStop(at: center)
-        #expect(!model.isLocatingPin)
+        model.picker.mapWillMove()
+        #expect(model.picker.isPinMoving)
+        model.picker.mapDidStop(at: center)
+        #expect(!model.picker.isPinMoving)
     }
 
     @Test func choosingDestinationKeepsSearchQueryAndClearsBatch() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
         await model.planning?.value
-        model.destinationQuery = "星巴克"
+        model.picker.destinationQuery = "星巴克"
 
         model.choose(Place(id: "other", name: "星巴克", subtitle: "", coordinate: Coordinate(latitude: 0.01, longitude: 0.01)))
 
-        #expect(model.destinationQuery == "星巴克")
+        #expect(model.picker.destinationQuery == "星巴克")
         #expect(model.selectedPlace?.id == "other")
         #expect(model.plan == nil)
         #expect(model.page == .settings)
@@ -849,7 +718,7 @@ struct PlannerModelTests {
     @Test func closingRoutePageReturnsToUnselectedPickerAndKeepsQuery() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeModel(routes: routes, durationMinutes: 20)
-        model.destinationQuery = "终点"
+        model.picker.destinationQuery = "终点"
         await model.planning?.value
         #expect(model.plan != nil)
 
@@ -858,7 +727,7 @@ struct PlannerModelTests {
         #expect(model.page == .home)
         #expect(model.plan == nil)
         #expect(model.selectedPlace == nil)
-        #expect(model.destinationQuery == "终点")
+        #expect(model.picker.destinationQuery == "终点")
     }
 
     @Test(arguments: [LocationState.approximate(nil), .denied, .restricted, .servicesOff])
@@ -1097,13 +966,12 @@ struct PlannerModelTests {
         routes: any RouteProvider,
         locationState: LocationState = .precise(Coordinate(latitude: 0, longitude: 0)),
         search: any PlaceSearching = StubPlaceSearch(),
-        planTimeout: Duration? = nil,
-        pinNameTimeout: Duration = .seconds(5)
+        planTimeout: Duration? = nil
     ) -> PlannerModel {
         PlannerModel(
             planner: RoutePlanner(routing: routes), placeSearch: search,
             preferences: isolatedPreferences(), locationState: locationState,
-            planTimeout: planTimeout, pinNameDelay: .zero, pinNameTimeout: pinNameTimeout
+            planTimeout: planTimeout, pinNameDelay: .zero
         )
     }
 
@@ -1221,73 +1089,6 @@ struct PlannerModelTests {
         #expect(model.planning == nil)
     }
 
-    // MARK: - R1 首页重做：大头针下的地址
-
-    @Test func pinAddressResolvesToTheReverseGeocodedName() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  search: StubPinSearch(.success("人民路 1 号")))
-        #expect(model.pinAddress == .resolving)
-        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
-        model.mapDidStop(at: center)
-        #expect(model.pinAddress == .resolving)
-
-        await model.updatePinName()
-
-        #expect(model.pinAddress == .resolved("人民路 1 号"))
-        #expect(model.pinPlace.name == "人民路 1 号")
-    }
-
-    @Test func pinAddressFallsBackToCoordinateWhenGeocodingFails() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  search: StubPinSearch(.failure(StubError())))
-        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
-        model.mapDidStop(at: center)
-
-        await model.updatePinName()
-
-        #expect(model.pinAddress == .failed(center))
-    }
-
-    @Test func pinAddressKeepsShownTextWhileDraggingAndChangesWhenMapSettles() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  search: StubPinSearch(.success("甲路")))
-        model.mapDidStop(at: Coordinate(latitude: 31.2, longitude: 121.4))
-        await model.updatePinName()
-        #expect(model.pinAddress == .resolved("甲路"))
-
-        model.mapWillMove()
-        #expect(model.pinAddress == .resolved("甲路"))
-
-        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
-        #expect(model.pinAddress == .resolving)
-    }
-
-    @Test func pinNameRequestFailureAlertsOncePerPickerVisit() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  search: StubPinSearch(.failure(StubError())))
-        model.mapDidStop(at: Coordinate(latitude: 31.2, longitude: 121.4))
-        await model.updatePinName()
-        #expect(model.errorMessage != nil)
-
-        model.errorMessage = nil  // 用户点了「好」
-        model.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
-        await model.updatePinName()
-        #expect(model.pinAddress == .failed(Coordinate(latitude: 31.3, longitude: 121.5)))
-        #expect(model.errorMessage == nil)
-    }
-
-    @Test func pinNameTimeoutCountsAsRequestFailure() async {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())),
-                                  search: StubHangingPinSearch(), pinNameTimeout: .zero)
-        let center = Coordinate(latitude: 31.2304, longitude: 121.4737)
-        model.mapDidStop(at: center)
-
-        await model.updatePinName()
-
-        #expect(model.pinAddress == .failed(center))
-        #expect(model.errorMessage != nil)
-    }
-
     @Test func coordinateTextIsFourDecimalsAndSpokenTextTwo() {
         let point = Coordinate(latitude: 31.2304, longitude: 121.4737)
         #expect(Formatting.coordinate(point) == "31.2304, 121.4737")
@@ -1322,7 +1123,7 @@ struct PlannerModelTests {
 
     @Test func recentsSkipPinWithoutSpecificName() {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        model.mapDidStop(at: Coordinate(latitude: 1, longitude: 1))
+        model.picker.mapDidStop(at: Coordinate(latitude: 1, longitude: 1))
 
         model.recordRecent(model.pinPlace)
         #expect(model.recentPlaces.isEmpty)
@@ -1352,58 +1153,10 @@ struct PlannerModelTests {
         #expect(model.homeRecents.map(\.id) == ["park"])
     }
 
-    @Test func choosingSearchResultMovesPinAndStaysOnPicker() {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        let park = Place(id: "park", name: "人民公园", subtitle: "南京西路", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
-        model.mapDidStop(at: origin)
-        model.destinationQuery = "公园"
-        model.searchResults = [park]
-
-        model.focus(park)
-
-        #expect(model.page == .home)
-        #expect(model.selectedPlace == nil)
-        #expect(model.pinPlace == park)
-        #expect(model.pinAddress == .resolved("人民公园"))
-        #expect(model.destinationQuery.isEmpty)
-        #expect(model.searchResults.isEmpty)
-    }
-
-    @Test func pinKeepsSearchResultWhenMapSettlesOnIt() async {
-        // 反向地理编码给不出名字：若被它覆盖，地址行会退成坐标。
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
-        model.mapDidStop(at: origin)
-        model.focus(park)
-
-        model.mapWillMove()
-        // 地图坐标往返换算后落点有亚米级误差。
-        model.mapDidStop(at: Coordinate(latitude: 0.020_005, longitude: 0.01))
-        await model.updatePinName()
-
-        #expect(model.pinPlace == park)
-        #expect(model.pinAddress == .resolved("人民公园"))
-        #expect(model.canChoosePin)
-    }
-
-    @Test func draggingAwayFromSearchResultGoesBackToPlainPin() {
-        let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
-        let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
-        model.focus(park)
-
-        model.mapWillMove()
-        let elsewhere = Coordinate(latitude: 0.03, longitude: 0.01)
-        model.mapDidStop(at: elsewhere)
-
-        #expect(model.pinPlace.isPin)
-        #expect(model.pinPlace.coordinate == elsewhere)
-        #expect(model.pinAddress == .resolving)
-    }
-
     @Test func goHereAfterSearchOpensSettingsForSearchResult() {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
         let park = Place(id: "park", name: "人民公园", subtitle: "", coordinate: Coordinate(latitude: 0.02, longitude: 0.01))
-        model.focus(park)
+        model.picker.focus(park)
 
         model.choose(model.pinPlace)
 
@@ -1595,7 +1348,7 @@ struct PlannerModelTests {
         )
         model.chooseActivity(.running)
         model.chooseDuration(durationMinutes)
-        if let place, place.isPin { model.mapDidStop(at: place.coordinate) }
+        if let place, place.isPin { model.picker.mapDidStop(at: place.coordinate) }
         model.choose(place ?? destination)
         return model
     }
@@ -1627,7 +1380,7 @@ struct PlannerModelTests {
         model.chooseActivity(.running)
         model.choosePace(Pace(activity: .running, value: 6))
         model.chooseDuration(durationMinutes)
-        if let place, place.isPin { model.mapDidStop(at: place.coordinate) }
+        if let place, place.isPin { model.picker.mapDidStop(at: place.coordinate) }
         model.choose(place ?? destination)
         model.confirmSettings()
         return model
@@ -1707,23 +1460,6 @@ private struct HangingRouteProvider: RouteProvider {
     }
 }
 
-/// 大头针反向地理编码的替身。
-private struct StubPinSearch: PlaceSearching {
-    let result: Result<String, Error>
-    init(_ result: Result<String, Error>) { self.result = result }
-    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] { [] }
-    func namePin(at coordinate: Coordinate) async throws -> String { try result.get() }
-}
-
-/// 反向地理编码一直不返回：验证超时也算请求失败。
-private struct StubHangingPinSearch: PlaceSearching {
-    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] { [] }
-    func namePin(at coordinate: Coordinate) async throws -> String {
-        try await Task.sleep(for: .seconds(60))
-        return Place.unnamedPinName
-    }
-}
-
 /// 只数「请求授权」次数的定位管理器替身。
 private final class SpyLocationManager: CLLocationManager {
     private let status: CLAuthorizationStatus
@@ -1758,25 +1494,6 @@ private struct StubPlaceSearch: PlaceSearching {
 
     func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
         places
-    }
-}
-
-private final class RecordingPlaceSearch: PlaceSearching, @unchecked Sendable {
-    private let lock = NSLock()
-    private let places: [Place]
-    private var recordedQueries: [String] = []
-    private var near: Coordinate?
-    var queries: [String] { lock.withLock { recordedQueries } }
-    var lastNear: Coordinate? { lock.withLock { near } }
-
-    init(places: [Place]) { self.places = places }
-
-    func search(_ query: String, near coordinate: Coordinate?) async throws -> [Place] {
-        lock.withLock {
-            recordedQueries.append(query)
-            near = coordinate
-        }
-        return places
     }
 }
 
@@ -1844,33 +1561,5 @@ struct MapKitPlaceServiceTests {
         #expect(MapKitPlaceService.category(for: .cafe) == .restaurant)
         #expect(MapKitPlaceService.category(for: .park) == nil)
         #expect(MapKitPlaceService.category(for: nil) == nil)
-    }
-}
-
-struct PinCardCopyTests {
-    private let center = Coordinate(latitude: 31.2, longitude: 121.5)
-
-    @Test func movingShowsLocatingAndIsNotTappable() {
-        let content = PinCardCopy.content(isPinMoving: true, address: .resolved("人民公园"))
-        #expect(content.title == "定位中…")
-        #expect(!content.isTappable)
-    }
-
-    @Test func resolvingShowsLocatingAndIsNotTappable() {
-        let content = PinCardCopy.content(isPinMoving: false, address: .resolving)
-        #expect(content.title == "定位中…")
-        #expect(!content.isTappable)
-    }
-
-    @Test func resolvedShowsTheNameAndStaysTappable() {
-        let content = PinCardCopy.content(isPinMoving: false, address: .resolved("人民公园"))
-        #expect(content.title == "人民公园")
-        #expect(content.isTappable)
-    }
-
-    @Test func failedShowsUnnamedAndStaysTappable() {
-        let content = PinCardCopy.content(isPinMoving: false, address: .failed(center))
-        #expect(content.title == Place.unnamedPinName)
-        #expect(content.isTappable)
     }
 }

@@ -3,7 +3,8 @@ import SwiftUI
 /// 首页底部面板：搜索框 + 设置图标、大头针下的地址行、「最近」。
 /// 搜索时搜索结果顶替地址行与最近使用；面板内容整体可滚动。
 struct DestinationPickerView: View {
-    @Bindable var model: PlannerModel
+    let model: PlannerModel
+    private var picker: DestinationPickerState { model.picker }
     var isDestinationFocused: FocusState<Bool>.Binding
     let isWideLayout: Bool
     /// 点一项地点：进运动设置。
@@ -41,7 +42,7 @@ struct DestinationPickerView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .animation(motion, value: model.searchResults.map(\.id))
+        .animation(motion, value: picker.searchResults.map(\.id))
         .animation(motion, value: model.homeRecents.map(\.id))
         // 定位入口出现与消失：开启「减弱动效」时不做动画。
         .animation(reduceMotion ? nil : Animation.default, value: model.locationNotice)
@@ -63,7 +64,7 @@ struct DestinationPickerView: View {
 
     /// 输入框有焦点或关键词非空：设置图标换成关闭。
     private var isInSearch: Bool {
-        PickerLayout.isInSearch(isFocused: isDestinationFocused.wrappedValue, query: model.destinationQuery)
+        PickerLayout.isInSearch(isFocused: isDestinationFocused.wrappedValue, query: picker.destinationQuery)
     }
 
     private var avatar: some View {
@@ -94,18 +95,19 @@ struct DestinationPickerView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        @Bindable var picker = model.picker
+        return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索地点", text: $model.destinationQuery)
+            TextField("搜索地点", text: $picker.destinationQuery)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused(isDestinationFocused)
-            if !model.destinationQuery.isEmpty {
+            if !picker.destinationQuery.isEmpty {
                 Button {
-                    model.destinationQuery = ""
+                    picker.destinationQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.tertiary)
@@ -142,7 +144,7 @@ struct DestinationPickerView: View {
 
     /// 搜索词非空时显示搜索结果。
     private var isSearchActive: Bool {
-        !model.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        picker.hasSearchQuery
     }
 
     /// 搜索框下方的玻璃胶囊：说明缺哪一种定位条件，点它打开走走的系统设置页。
@@ -182,7 +184,7 @@ struct DestinationPickerView: View {
 
     /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名。
     private var pinCard: some View {
-        let content = PinCardCopy.content(isPinMoving: model.isLocatingPin, address: model.pinAddress)
+        let content = PinCardCopy.content(isPinMoving: picker.isPinMoving, address: picker.pinAddress)
         return Button {
             choosePin()
         } label: {
@@ -190,7 +192,7 @@ struct DestinationPickerView: View {
         }
         .buttonStyle(.plain)
         // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
-        .disabled(!model.canAimAtDestination || !content.isTappable)
+        .disabled(!picker.canAimAtDestination || !content.isTappable)
         .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16)
         // 只有箭头的显隐需要过渡，文字是原地换。
@@ -220,14 +222,14 @@ struct DestinationPickerView: View {
     /// 搜索结果：与首页同一种卡片行。
     @ViewBuilder
     private var searchResultsCard: some View {
-        if model.isSearching && model.searchResults.isEmpty {
+        if picker.isSearching && picker.searchResults.isEmpty {
             HStack(spacing: 8) {
                 ProgressView()
                 Text("正在搜索").foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 16)
-        } else if model.searchResults.isEmpty {
+        } else if picker.searchResults.isEmpty {
             Label("未找到地点，请尝试其他关键词", systemImage: "magnifyingglass")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -235,7 +237,7 @@ struct DestinationPickerView: View {
                 .padding(.horizontal, 16)
         } else {
             VStack(spacing: 0) {
-                ForEach(Array(model.searchResults.enumerated()), id: \.element.id) { index, place in
+                ForEach(Array(picker.searchResults.enumerated()), id: \.element.id) { index, place in
                     if index > 0 {
                         Divider().padding(.leading, 58)
                     }
@@ -385,6 +387,27 @@ struct DestinationPickerView: View {
         .accessibilityElement(children: .combine)
     }
 
+}
+
+/// 大头针卡片那一行显示什么：移动中和解析中都是「定位中…」，其余显示地名。
+enum PinCardCopy {
+    struct Content: Equatable {
+        var title: String
+        var isTappable: Bool
+    }
+
+    static let locating = "定位中…"
+
+    static func content(isPinMoving: Bool, address: PinAddress) -> Content {
+        switch address {
+        case .resolved(let name) where !isPinMoving:
+            return Content(title: name, isTappable: true)
+        case .failed where !isPinMoving:
+            return Content(title: Place.unnamedPinName, isTappable: true)
+        default:
+            return Content(title: locating, isTappable: false)
+        }
+    }
 }
 
 /// 面板顶部排版：常规字号固定头部，辅助功能字号下随内容一起滚动。
