@@ -25,12 +25,7 @@ extension RouteMapView {
         private var moving = false
         private var transitioningTrackingMode = false
         private var cameraRevision = 0
-        private var lines: [RouteLine] = []
-        private var endpoints: [Endpoint] = []
-        private var destinationPin: DestinationPin?
-        private var fitPoints: [Coordinate] = []
-        private var lastGeometry: PlannerMapPreviewFitKey.Geometry?
-        private var lastSelection: UUID?
+        private let drawing = RouteMapDrawing()
         private var layoutTask: Task<Void, Never>?
         private var idleTask: Task<Void, Never>?
         private var needsInitialCamera = true
@@ -131,8 +126,9 @@ extension RouteMapView {
             if pin.accessibilityLabel != pinLabel { pin.accessibilityLabel = pinLabel }
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             setPickerGestures(next.showsCenterPin && !next.followsUser, on: map)
-            let geometryChanged = render(next, on: map)
-            updateDestinationPin(next.destinationPin, on: map)
+            let geometryChanged = drawing.update(routes: next.routes, selectedRouteID: next.selectedRouteID,
+                                                 origin: next.origin, destination: next.destination,
+                                                 destinationPin: next.destinationPin, on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
@@ -213,8 +209,8 @@ extension RouteMapView {
                 } else if viewportChanged, !moving, let pickerCoordinate {
                     align(pickerCoordinate, toPinOn: map, animated: false)
                 }
-            } else if let lastGeometry {
-                let key = PlannerMapPreviewFitKey(viewport: viewport, page: input.plannerPage, geometry: lastGeometry)
+            } else if let geometry = drawing.geometry {
+                let key = PlannerMapPreviewFitKey(viewport: viewport, page: input.plannerPage, geometry: geometry)
                 guard previewFitKey != key else { return }
                 let enteredPage = previewFitKey?.page != key.page
                 previewFitKey = key
@@ -877,59 +873,8 @@ extension RouteMapView {
             zoomRangeMap = nil
         }
 
-        private func render(_ input: RouteMapView, on map: LayoutMap) -> Bool {
-            let geometry = PlannerMapPreviewFitKey.Geometry(routes: input.routes.map(\.id), origin: input.origin, destination: input.destination)
-            let changed = geometry != lastGeometry
-            guard changed || lastSelection != input.selectedRouteID else { return false }
-            lastGeometry = geometry
-            lastSelection = input.selectedRouteID
-            map.removeOverlays(lines)
-            lines = (input.routes.filter { $0.id != input.selectedRouteID } + input.routes.filter { $0.id == input.selectedRouteID }).compactMap { route in
-                let points = route.coordinates.map(MapKitCoordinates.toMap)
-                guard points.count >= 2 else { return nil }
-                let line = RouteLine(coordinates: points, count: points.count)
-                line.routeID = route.id
-                line.highlighted = route.id == input.selectedRouteID || input.routes.count == 1
-                return line
-            }
-            map.addOverlays(lines, level: .aboveRoads)
-            if changed {
-                map.removeAnnotations(endpoints)
-                endpoints = [input.destination].compactMap { coordinate in
-                    guard let coordinate else { return nil }
-                    let annotation = Endpoint()
-                    annotation.coordinate = MapKitCoordinates.toMap(coordinate)
-                    annotation.title = "终点"
-                    return annotation
-                }
-                map.addAnnotations(endpoints)
-                fitPoints = input.routes.flatMap(\.coordinates) + [input.origin, input.destination].compactMap { $0 }
-            }
-            return changed
-        }
-
-        private func updateDestinationPin(_ coordinate: Coordinate?, on map: LayoutMap) {
-            let point = coordinate.map(MapKitCoordinates.toMap)
-            if let current = destinationPin {
-                if let point, current.coordinate.latitude == point.latitude,
-                   current.coordinate.longitude == point.longitude { return }
-                map.removeAnnotation(current)
-                destinationPin = nil
-            }
-            if let point {
-                let annotation = DestinationPin()
-                annotation.coordinate = point
-                map.addAnnotation(annotation)
-                destinationPin = annotation
-            }
-            // 有图钉时由它承担「终点」旁白，脚下的 6pt 落点让出，避免同一处读两遍。
-            for endpoint in endpoints {
-                map.view(for: endpoint)?.isAccessibilityElement = point == nil
-            }
-        }
-
         private func fitCamera(padding: UIEdgeInsets, points: [Coordinate]? = nil, on map: LayoutMap) {
-            let fitPoints = points ?? self.fitPoints
+            let fitPoints = points ?? drawing.fitPoints
             guard !following, !map.bounds.isEmpty, !fitPoints.isEmpty else { return }
             let rect = fitPoints.map { MKMapPoint(MapKitCoordinates.toMap($0)) }.reduce(MKMapRect.null) { result, point in
                 result.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
@@ -943,22 +888,9 @@ extension RouteMapView {
 
         @objc private func routeTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended, let map = gesture.view as? LayoutMap,
-                  input?.showsCenterPin == false, input?.followsUser == false else { return }
-            let tap = gesture.location(in: map)
-            var best: (UUID, CGFloat)?
-            for line in lines.reversed() {
-                guard let id = line.routeID else { continue }
-                let vertices = line.points()
-                let points = (0..<line.pointCount).map { map.convert(vertices[$0].coordinate, toPointTo: map) }
-                for (a, b) in zip(points, points.dropFirst()) {
-                    let dx = b.x - a.x, dy = b.y - a.y
-                    let length = dx * dx + dy * dy
-                    let t = length > 0 ? min(1, max(0, ((tap.x - a.x) * dx + (tap.y - a.y) * dy) / length)) : 0
-                    let distance = hypot(tap.x - a.x - t * dx, tap.y - a.y - t * dy)
-                    if distance <= 22, distance < (best?.1 ?? .infinity) { best = (id, distance) }
-                }
-            }
-            if let id = best?.0 { input?.onSelectRoute(id) }
+                  let input, !input.showsCenterPin, !input.followsUser,
+                  let id = drawing.routeID(at: gesture.location(in: map), on: map) else { return }
+            input.onSelectRoute(id)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -976,48 +908,11 @@ extension RouteMapView {
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
-            if annotation is DestinationPin {
-                let identifier = "destination-pin"
-                let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
-                view.annotation = annotation
-                view.image = Theme.centerPinImage
-                // The stem's foot sits on the destination, above the 6pt destination dot.
-                view.centerOffset = CGPoint(x: 0, y: -Theme.centerPinImage.size.height / 2)
-                view.zPriority = .max
-                view.displayPriority = .required
-                view.isAccessibilityElement = true
-                view.accessibilityLabel = "终点"
-                return view
-            }
-            guard let endpoint = annotation as? Endpoint else { return nil }
-            let identifier = "destination"
-            let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-                ?? MKAnnotationView(annotation: endpoint, reuseIdentifier: identifier)
-            view.annotation = endpoint
-            let dot = EndpointDotStyle.self
-            view.frame.size = CGSize(width: dot.diameter, height: dot.diameter)
-            view.layer.cornerRadius = dot.cornerRadius(for: dot.diameter)
-            view.layer.borderWidth = dot.destinationBorder
-            view.layer.borderColor = UIColor.white.cgColor
-            view.backgroundColor = Theme.accent
-            view.layer.shadowColor = dot.destinationHasShadow ? UIColor.black.cgColor : nil
-            view.layer.shadowOpacity = dot.destinationHasShadow ? Float(dot.shadowOpacity) : 0
-            view.layer.shadowRadius = dot.shadowRadius
-            view.layer.shadowOffset = CGSize(width: 0, height: dot.shadowOffsetY)
-            view.isAccessibilityElement = destinationPin == nil
-            view.accessibilityLabel = endpoint.title
-            return view
+            drawing.view(for: annotation, on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: any MKOverlay) -> MKOverlayRenderer {
-            guard let line = overlay as? RouteLine else { return MKOverlayRenderer(overlay: overlay) }
-            let renderer = MKPolylineRenderer(polyline: line)
-            renderer.strokeColor = line.highlighted ? Theme.accent : Theme.alternateRoute.withAlphaComponent(0.85)
-            renderer.lineWidth = line.highlighted ? 7 : 5
-            renderer.lineCap = .round
-            renderer.lineJoin = .round
-            return renderer
+            drawing.renderer(for: overlay)
         }
     }
 }
