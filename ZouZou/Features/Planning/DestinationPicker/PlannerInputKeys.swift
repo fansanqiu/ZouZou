@@ -3,6 +3,8 @@ import Foundation
 struct SearchKey: Equatable {
     let query: String
     let manualOrigin: Coordinate?
+    let enabled: Bool
+    let pinRevision: Int?
 }
 
 /// 触发系统定位授权的那一按：允许后执行一次就清掉。

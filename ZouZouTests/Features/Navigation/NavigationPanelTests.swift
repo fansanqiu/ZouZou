@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import ZouZou
@@ -387,6 +388,23 @@ struct NavigationButtonColumnLayoutTests {
     @Test func panelTopTooLowKeepsTheButtonsOnScreen() {
         // 面板上沿被量到地图底以下（切页第一帧）：不返回负数把按钮挤出屏幕。
         #expect(buttonBottom(panelTop: 900) == mapHeight - NavigationButtonColumnLayout.gap)
+    }
+}
+
+struct NavigationPanelDetentTests {
+    @Test func expandedSelectionSurvivesChangingHeights() {
+        let initial = NavigationPanelDetents(collapsedHeight: 140, expandedHeight: 250)
+        let selection = initial.selection(for: .height(250), keeping: .collapsed)
+        #expect(selection == .expanded)
+
+        // 两档封顶到相同高度时，系统只看到一个高度，原档位仍保留。
+        let capped = NavigationPanelDetents(collapsedHeight: 200, expandedHeight: 200)
+        let unchanged = capped.selection(for: .height(200), keeping: selection)
+        #expect(unchanged == .expanded)
+
+        let measured = NavigationPanelDetents(collapsedHeight: 250, expandedHeight: 359)
+        #expect(measured.height(for: unchanged) == 359)
+        #expect(measured.selection(for: .height(250), keeping: unchanged) == .collapsed)
     }
 }
 

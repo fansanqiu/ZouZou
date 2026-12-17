@@ -1,0 +1,113 @@
+import MapKit
+import Testing
+@testable import ZouZou
+
+@MainActor
+struct RouteMapDrawingTests {
+    @Test func tappingAnAlternateRouteReturnsItsID() {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let drawing = RouteMapDrawing()
+        let origin = Coordinate(latitude: 31.232, longitude: 121.471)
+        let destination = Coordinate(latitude: 31.237, longitude: 121.478)
+        let bend = Coordinate(latitude: 31.232, longitude: 121.478)
+        let first = RouteCandidate(distanceMeters: 850, durationSeconds: 600, coordinates: [origin, destination])
+        let second = RouteCandidate(distanceMeters: 1_200, durationSeconds: 900, coordinates: [origin, bend, destination])
+        map.setRegion(MKCoordinateRegion(center: MapKitCoordinates.toMap(bend),
+                                         span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)),
+                      animated: false)
+        _ = drawing.update(routes: [first, second], selectedRouteID: first.id, origin: origin,
+                           destination: destination, destinationPin: nil, on: map)
+
+        let a = map.convert(MapKitCoordinates.toMap(origin), toPointTo: map)
+        let b = map.convert(MapKitCoordinates.toMap(bend), toPointTo: map)
+        let alternateTap = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        #expect(drawing.routeID(at: alternateTap, on: map) == second.id)
+    }
+
+    @Test func routeAndDestinationDrawingFollowMapMode() throws {
+        let map = RouteMapView.LayoutMap(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let coordinator = RouteMapView.Coordinator()
+        coordinator.install(on: map)
+        map.delegate = coordinator
+        defer { RouteMapView.dismantleUIView(map, coordinator: coordinator) }
+
+        let origin = Coordinate(latitude: 31.232, longitude: 121.471)
+        let destination = Coordinate(latitude: 31.237, longitude: 121.478)
+        let bend = Coordinate(latitude: 31.232, longitude: 121.478)
+        let first = RouteCandidate(distanceMeters: 850, durationSeconds: 600, coordinates: [origin, destination])
+        let second = RouteCandidate(distanceMeters: 1_200, durationSeconds: 900, coordinates: [origin, bend, destination])
+
+        func update(picking: Bool = false, pin: Bool = false, routes: [RouteCandidate] = [],
+                    selected: UUID? = nil, navigating: Bool = false) {
+            coordinator.update(RouteMapView(
+                routes: routes, selectedRouteID: selected,
+                origin: picking ? nil : origin, destination: picking ? nil : destination,
+                destinationPin: pin ? destination : nil, showsUserLocation: false,
+                showsCenterPin: picking, centerPinAccessibilityName: picking ? "人民广场" : nil,
+                centerTarget: picking ? destination : nil, followsUser: navigating,
+                navigationCamera: .overview, navigationOverviewBox: nil,
+                plannerPage: pin ? .settings : .home, isWideLayout: false,
+                plannerSheetHeight: 0, plannerMapInteractive: !navigating, plannerTransitionDetentFraction: nil,
+                navigationObscuredTop: 0, navigationObscuredBottom: 0, reduceMotion: true,
+                onUserCameraGesture: {}, onCameraMove: {}, onCameraIdle: { _ in },
+                onSelectRoute: { _ in }, onNavigationGesture: { _ in }
+            ), on: map)
+        }
+
+        func destinationViews() throws -> [MKAnnotationView] {
+            try map.annotations.filter { !($0 is MKUserLocation) }.map { annotation in
+                try #require(coordinator.mapView(map, viewFor: annotation))
+            }
+        }
+
+        func routeStrokes() throws -> [MKPolylineRenderer] {
+            try map.overlays(in: .aboveRoads).map { overlay in
+                try #require(coordinator.mapView(map, rendererFor: overlay) as? MKPolylineRenderer)
+            }
+        }
+
+        update(picking: true)
+        #expect(map.subviews.contains { !$0.isHidden && $0.accessibilityLabel == "地图，针在人民广场" })
+        #expect(try destinationViews().isEmpty)
+        #expect(map.overlays.isEmpty)
+
+        update(pin: true)
+        let markers = try destinationViews()
+        let pin = try #require(markers.first { $0.image != nil })
+        let dot = try #require(markers.first { $0.image == nil })
+        let pinPoint = try #require(pin.annotation).coordinate
+        let dotPoint = try #require(dot.annotation).coordinate
+        #expect(pinPoint.latitude == dotPoint.latitude && pinPoint.longitude == dotPoint.longitude)
+        #expect(pin.isAccessibilityElement && pin.accessibilityLabel == "终点")
+        #expect(dot.bounds.width == 6 && !dot.isAccessibilityElement)
+
+        update(routes: [first, second], selected: first.id)
+        let preview = try routeStrokes()
+        #expect(preview.map(\.lineWidth) == [5, 7])
+        #expect(preview.map(\.polyline.pointCount) == [3, 2])
+        let previewMarkers = try destinationViews()
+        #expect(previewMarkers.count == 1)
+        #expect(previewMarkers.first?.isAccessibilityElement == true)
+
+        update(routes: [first, second], selected: second.id)
+        let reselected = try routeStrokes()
+        #expect(reselected.map(\.lineWidth) == [5, 7])
+        #expect(reselected.map(\.polyline.pointCount) == [2, 3])
+
+        update(routes: [second], selected: second.id, navigating: true)
+        let navigation = try routeStrokes()
+        #expect(navigation.map(\.lineWidth) == [7])
+        let navigationMarkers = try destinationViews()
+        #expect(navigationMarkers.count == 1)
+        let destinationDot = try #require(navigationMarkers.first)
+        #expect(destinationDot.image == nil && destinationDot.isAccessibilityElement && destinationDot.accessibilityLabel == "终点")
+        let route = try #require(navigation.first?.polyline)
+        let destinationPoint = MKMapPoint(try #require(destinationDot.annotation).coordinate)
+        #expect(route.points()[route.pointCount - 1].distance(to: destinationPoint) < 0.01)
+
+        update(picking: true)
+        #expect(map.overlays.isEmpty)
+        #expect(try destinationViews().isEmpty)
+        #expect(map.subviews.contains { !$0.isHidden && $0.accessibilityLabel == "地图，针在人民广场" })
+    }
+}

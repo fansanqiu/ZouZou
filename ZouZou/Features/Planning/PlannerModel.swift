@@ -10,36 +10,6 @@ enum PlannerPage: Equatable {
     case failed
 }
 
-/// 大头针下面那一行地址的三种状态。
-enum PinAddress: Equatable {
-    /// 地图停下后正在反向地理编码。
-    case resolving
-    case resolved(String)
-    /// 查不到名称：显示占位名。
-    case failed(Coordinate)
-}
-
-/// 大头针卡片那一行显示什么：移动中和解析中都是「定位中…」，其余显示地名。
-enum PinCardCopy {
-    struct Content: Equatable {
-        var title: String
-        var isTappable: Bool
-    }
-
-    static let locating = "定位中…"
-
-    static func content(isPinMoving: Bool, address: PinAddress) -> Content {
-        switch address {
-        case .resolved(let name) where !isPinMoving:
-            return Content(title: name, isTappable: true)
-        case .failed where !isPinMoving:
-            return Content(title: Place.unnamedPinName, isTappable: true)
-        default:
-            return Content(title: locating, isTappable: false)
-        }
-    }
-}
-
 /// 首页定位入口与「定位未开启」弹窗的唯一文案来源：入口标签、弹窗标题、描述、取消按钮和设置去向都从这里来。
 struct LocationNotice: Equatable, Sendable {
     var entryLabel: String
@@ -122,7 +92,7 @@ enum PlannerLocationError: Equatable {
 final class PlannerModel {
     /// 视图只读取页面阶段，通过"选择终点""开始""取消""重试""返回"切换。导航开始或停止都不改变它。
     private(set) var page: PlannerPage = .home {
-        didSet { if page != .home { didPinNameFailureAlerted = false } }
+        didSet { picker.isActive = page == .home }
     }
     private(set) var activity: Activity = .cycling
     /// 记住的期望总耗时：只有在运动设置里拨动转盘才改变并写回偏好存储。
@@ -136,99 +106,27 @@ final class PlannerModel {
     private(set) var lastDeparture: LastDeparture?
     /// 最近使用：最新在前，最多 8 个；出发时记录。
     private(set) var recentPlaces: [Place] = []
-    var destinationQuery = ""
     var selectedPlace: Place?
-    var searchResults: [Place] = []
-    private(set) var lastMapCenter: Coordinate?
-    private(set) var manualOrigin: Coordinate?
-    private var pinName = Place.unnamedPinName
-    /// 大头针下面那一行地址的状态（纯枚举）。
-    private(set) var pinAddress: PinAddress = .resolving
-
-    var pinPlace: Place {
-        if let focusedPlace { return focusedPlace }
-        return Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
+    let picker: DestinationPickerState
+    private(set) var manualOrigin: Coordinate? {
+        didSet { if oldValue != manualOrigin { picker.originDidChange() } }
     }
 
-    /// 选中的搜索结果：大头针停在它上面时，地址行和「去这里」都用它；地图被拖走就清掉。
-    private var focusedPlace: Place?
-    /// 地图停稳的位置离搜索结果这么近（米）仍算停在它上面：坐标往返换算有亚米级误差。
-    private static let focusTolerance: Double = 5
-
-    /// 点搜索结果：退出搜索，把大头针和地址行换成这个地点，页面停在选点页。由视图把地图移过去。
-    func focus(_ place: Place) {
-        guard page == .home else { return }
-        exitSearch()
-        focusedPlace = place
-        pinMoveGeneration += 1
-        lastMapCenter = place.coordinate
-        pinName = place.name
-        pinAddress = .resolved(place.name)
-        isPinMoving = false
+    var searchKey: SearchKey {
+        SearchKey(query: picker.destinationQuery, manualOrigin: manualOrigin, enabled: picker.isActive,
+                  pinRevision: picker.hasSearchQuery && origin == nil ? picker.pinSearchRevision : nil)
     }
 
-    var canChoosePin: Bool { !isPinMoving && lastMapCenter != nil && canChooseDestination }
-    /// 大头针这一行能不能点：地图停稳、有落点，就能点（位置没到手时点了先要授权）。
-    var canAimAtDestination: Bool { !isPinMoving && lastMapCenter != nil }
-    var canSetManualOrigin: Bool { !isPinMoving && lastMapCenter != nil && preciseOrigin == nil }
+    var pinPlace: Place { picker.pinPlace(near: origin) }
+    var canChoosePin: Bool { picker.canAimAtDestination && canChooseDestination }
+    var canSetManualOrigin: Bool { picker.canAimAtDestination && preciseOrigin == nil }
 
     func setManualOriginAtPin() {
         guard canSetManualOrigin else { return }
-        manualOrigin = lastMapCenter
+        manualOrigin = picker.lastMapCenter
     }
 
     func clearManualOrigin() { manualOrigin = nil }
-
-    /// 地址等待上限：超过后按查不到名称处理，不让地址行一直转圈。
-    private let pinNameTimeout: Duration
-
-    private struct PinNameTimeout: Error {}
-
-    /// 一次进入选点页只就反向地理编码失败提示一次，离开选点页后重置。
-    private var didPinNameFailureAlerted = false
-
-    /// 地图停下后反向地理编码：成功显示名称，查不到名称显示占位名，出错或超时提示一次；中途又动了就丢弃。
-    func updatePinName() async {
-        guard page == .home, !isPinMoving, focusedPlace == nil, let center = lastMapCenter else { return }
-        let generation = pinMoveGeneration
-        func isCurrent() -> Bool {
-            !Task.isCancelled && page == .home && !isPinMoving
-                && pinMoveGeneration == generation && lastMapCenter == center
-        }
-        do {
-            try await Task.sleep(for: pinNameDelay)
-            let service = placeSearch
-            let timeout = pinNameTimeout
-            let name = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await service.namePin(at: center) }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw PinNameTimeout()
-                }
-                defer { group.cancelAll() }
-                return try await group.next() ?? Place.unnamedPinName
-            }
-            guard isCurrent() else { return }
-            if name == Place.unnamedPinName {
-                pinAddress = .failed(center)
-            } else {
-                pinName = name
-                pinAddress = .resolved(name)
-            }
-        } catch is CancellationError {
-        } catch {
-            guard isCurrent() else { return }
-            pinAddress = .failed(center)
-            reportPinNameFailureOnce()
-        }
-    }
-
-    /// 没拿到名字和拿不到答案分开处理：只有后者打断用户，且一次进入选点页只说一次。
-    private func reportPinNameFailureOnce() {
-        guard !didPinNameFailureAlerted else { return }
-        didPinNameFailureAlerted = true
-        errorMessage = "暂时无法获取这个位置的名称，可以直接从这里出发。"
-    }
 
     /// 首页「最近」：最新在前，最多 `RecentPlaces.homeLimit` 条，不含绕圈记录和没有具体名称的旧记录。
     var homeRecents: [Place] { RecentPlaces.home(recentPlaces) }
@@ -286,44 +184,11 @@ final class PlannerModel {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// 地图正在移动（大头针抬起）：从镜头开始移动到停下事件。此时大头针行显示"正在定位…"。
-    private(set) var isPinMoving = false
-    /// 地图移动时不允许选择前一次的精确大头针坐标。
-    var isLocatingPin: Bool { isPinMoving }
-
-    /// 地图开始移动。只在首页有意义（别的页面没有大头针）。
-    func mapWillMove() {
-        guard page == .home else { return }
-        isPinMoving = true
-        pinMoveGeneration += 1
-    }
-
-    /// 地图停下：立即结束定位状态；中心没变时不用动。
-    func mapDidStop(at center: Coordinate) {
-        guard page == .home else { return }
-        if let focusedPlace, center.distance(to: focusedPlace.coordinate) < Self.focusTolerance {
-            lastMapCenter = center
-            isPinMoving = false
-            return
-        }
-        focusedPlace = nil
-        if lastMapCenter != center {
-            pinName = Place.unnamedPinName
-            pinAddress = .resolving
-            lastMapCenter = center
-        }
-        isPinMoving = false
-    }
-
-    @ObservationIgnored private var pinMoveGeneration = 0
-
     var plan: RoutePlan?
     var selectedRouteID: UUID?
     private(set) var planOrigin: Coordinate?
     private(set) var planDestination: Place?
     private var plannedLoop = false
-    private var searchGeneration = 0
-    var isSearching = false
     var isPlanning = false
     var errorMessage: String? {
         didSet { if errorMessage == nil { isLoopUnavailable = false } }
@@ -334,6 +199,9 @@ final class PlannerModel {
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
         didSet {
+            if manualOrigin == nil && (oldValue.preciseCoordinate == nil) != (preciseOrigin == nil) {
+                picker.originDidChange()
+            }
             if manualOrigin == nil && !locationState.isSameCase(as: oldValue) {
                 cancelPlanning()
                 clearPlan()
@@ -350,7 +218,6 @@ final class PlannerModel {
         }
     }
 
-    private let placeSearch: any PlaceSearching
     private let planner: RoutePlanner
     /// 偏好存储：读写与旧数据迁移都在它里面；测试时传入独立的 suite。
     let store: PreferenceStore
@@ -364,7 +231,6 @@ final class PlannerModel {
     /// 算路成功并可以直接进入导航的次数；界面观察它来开始导航。
     private(set) var departureCount = 0
     private let planTimeout: Duration?
-    private let pinNameDelay: Duration
 
     init(
         planner: RoutePlanner = RoutePlanner(),
@@ -376,10 +242,10 @@ final class PlannerModel {
         pinNameTimeout: Duration = .seconds(5)
     ) {
         self.planTimeout = planTimeout
-        self.pinNameDelay = pinNameDelay
-        self.pinNameTimeout = pinNameTimeout
         self.planner = planner
-        self.placeSearch = placeSearch
+        self.picker = DestinationPickerState(
+            placeSearch: placeSearch, pinNameDelay: pinNameDelay, pinNameTimeout: pinNameTimeout
+        )
         let store = PreferenceStore(defaults: preferences)
         self.store = store
         self.locationState = locationState
@@ -619,7 +485,7 @@ final class PlannerModel {
 
     /// 选择终点：设置终点并弹出运动设置（此时还不规划）；搜索词保留。没有起点时不响应（手动起点或系统精确位置）。
     func choose(_ place: Place) {
-        guard canChooseDestination, !place.isPin || (canChoosePin && lastMapCenter == place.coordinate) else { return }
+        guard canChooseDestination, !place.isPin || (canChoosePin && picker.lastMapCenter == place.coordinate) else { return }
         resetTransientPlanningState()
         // 最近使用里的绕圈记录：在用户现在的位置绕圈。
         // 位置还没到时先记下，等位置到了再定坐标（不用占位坐标算距离）。
@@ -634,7 +500,6 @@ final class PlannerModel {
         } else {
             selectedPlace = place
         }
-        isPinMoving = false
         snapLoopDestination()
         page = .settings
         refreshSettingsFloor(keepingCurrent: false)
@@ -813,41 +678,6 @@ final class PlannerModel {
         if manualOrigin != nil { return true }
         if case .precise = locationState { return true }
         return false
-    }
-
-    /// 退出搜索（右上关闭或下拉）：清空关键词与结果；页面停在选点页。
-    /// 还在路上的那次搜索回来时关键词已不同，`search()` 自己会丢弃它。
-    func exitSearch() {
-        destinationQuery = ""
-        searchResults = []
-        isSearching = false
-    }
-
-    func search() async {
-        guard !Task.isCancelled else { return }
-        searchGeneration += 1
-        let generation = searchGeneration
-        let query = destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let manualStart = manualOrigin
-        searchResults = []
-        isSearching = !query.isEmpty
-        guard !query.isEmpty else { return }
-        defer { if generation == searchGeneration { isSearching = false } }
-        func isCurrent() -> Bool {
-            !Task.isCancelled && searchGeneration == generation && manualOrigin == manualStart
-                && destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines) == query
-        }
-        do {
-            try await Task.sleep(for: .milliseconds(350))
-            guard isCurrent() else { return }
-            let results = try await placeSearch.search(query, near: origin ?? lastMapCenter)
-            guard isCurrent() else { return }
-            searchResults = results
-        } catch is CancellationError {
-        } catch {
-            guard isCurrent() else { return }
-            errorMessage = error.localizedDescription
-        }
     }
 
     /// 绕圈时终点吸附为起点坐标。
