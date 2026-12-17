@@ -42,6 +42,8 @@
 		1000000000000000000000F1 /* SportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F1 /* SportSettingsView.swift */; };
 		1000000000000000000000F2 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000F2 /* SummaryView.swift */; };
 		10000000000000000000000E /* DestinationPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* DestinationPickerView.swift */; };
+		141000000000000000000001 /* DestinationPickerState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141000000000000000000002 /* DestinationPickerState.swift */; };
+		141000000000000000000003 /* DestinationPickerStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141000000000000000000004 /* DestinationPickerStateTests.swift */; };
 		10000000000000000000000D /* NavigationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* NavigationOverlay.swift */; };
 		100000000000000000000056 /* NavigationPanelLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000056 /* NavigationPanelLogic.swift */; };
 		100000000000000000000057 /* NavigationPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000057 /* NavigationPanelTests.swift */; };
@@ -133,6 +135,8 @@
 		2000000000000000000000F1 /* SportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportSettingsView.swift; sourceTree = "<group>"; };
 		2000000000000000000000F2 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* DestinationPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerView.swift; sourceTree = "<group>"; };
+		141000000000000000000002 /* DestinationPickerState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerState.swift; sourceTree = "<group>"; };
+		141000000000000000000004 /* DestinationPickerStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPickerStateTests.swift; sourceTree = "<group>"; };
 		20000000000000000000000F /* NavigationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationOverlay.swift; sourceTree = "<group>"; };
 		200000000000000000000056 /* NavigationPanelLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLogic.swift; sourceTree = "<group>"; };
 		200000000000000000000057 /* NavigationPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelTests.swift; sourceTree = "<group>"; };
@@ -373,6 +377,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000010 /* DestinationPickerView.swift */,
+				141000000000000000000002 /* DestinationPickerState.swift */,
 				200000000000000000000140 /* PlannerInputKeys.swift */,
 			);
 			path = DestinationPicker;
@@ -543,8 +548,17 @@
 			isa = PBXGroup;
 			children = (
 				2000000000000000000002A0 /* PlannerModelTests.swift */,
+				141000000000000000000005 /* DestinationPicker */,
 			);
 			path = Planning;
+			sourceTree = "<group>";
+		};
+		141000000000000000000005 /* DestinationPicker */ = {
+			isa = PBXGroup;
+			children = (
+				141000000000000000000004 /* DestinationPickerStateTests.swift */,
+			);
+			path = DestinationPicker;
 			sourceTree = "<group>";
 		};
 		50000000000000000000002F /* Settings */ = {
@@ -722,6 +736,7 @@
 				1000000000000000000000F2 /* SummaryView.swift in Sources */,
 				1000000000000000000AE0B1 /* EndCard.swift in Sources */,
 				10000000000000000000000E /* DestinationPickerView.swift in Sources */,
+				141000000000000000000001 /* DestinationPickerState.swift in Sources */,
 				10000000000000000000000D /* NavigationOverlay.swift in Sources */,
 				100000000000000000000056 /* NavigationPanelLogic.swift in Sources */,
 				100000000000000000000093 /* HiddenMapLogic.swift in Sources */,
@@ -778,6 +793,7 @@
 				100000000000000000000A02 /* RouteRefreshTests.swift in Sources */,
 				100000000000000000000008 /* RoutePlannerTests.swift in Sources */,
 				1000000000000000000002A0 /* PlannerModelTests.swift in Sources */,
+				141000000000000000000003 /* DestinationPickerStateTests.swift in Sources */,
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
 				100000000000000000000090 /* UserCenterTests.swift in Sources */,

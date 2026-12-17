@@ -98,6 +98,7 @@ struct ContentView: View {
     }
 
     private var origin: Coordinate? { model.origin }
+    private var picker: DestinationPickerState { model.picker }
     private var isPickingDestination: Bool { model.page == .home && !navigation.isActive && model.plan == nil }
     private var summary: HistoryRecord? { endCard?.summary }
     private var mapOrigin: Coordinate? {
@@ -137,7 +138,8 @@ struct ContentView: View {
     private var modelAlertMessage: String? {
         switch model.page {
         case .calculating, .failed: nil
-        case .home, .settings: model.errorMessage
+        case .home: model.errorMessage ?? picker.errorMessage
+        case .settings: model.errorMessage
         }
     }
     private var hasError: Bool {
@@ -241,9 +243,9 @@ struct ContentView: View {
             didClaimInitialCamera = true
             centerTarget = origin
         }
-        .task(id: PinGeocodeKey(center: model.lastMapCenter, isMoving: model.isPinMoving,
-                                enabled: model.page == .home)) {
-            await model.updatePinName()
+        .task(id: PinGeocodeKey(center: picker.lastMapCenter, isMoving: picker.isPinMoving,
+                                enabled: picker.isActive)) {
+            await picker.updatePinName()
         }
         .onChange(of: model.page) { _, page in
             didClaimInitialCamera = true
@@ -252,9 +254,9 @@ struct ContentView: View {
                 sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
             }
         }
-        // 搜索词或手动起点变化时重新执行搜索。
-        .task(id: SearchKey(query: model.destinationQuery, manualOrigin: model.manualOrigin)) {
-            await model.search()
+        // 搜索词或起点变化时重新执行搜索。
+        .task(id: SearchKey(query: picker.destinationQuery, origin: origin, enabled: picker.isActive)) {
+            await picker.search(near: origin)
         }
         .onChange(of: navigation.isActive) { _, isActive in
             if isActive { navigationCamera = NavigationCameraMachine() }
@@ -381,7 +383,7 @@ struct ContentView: View {
     /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回落到选点档。
     private func closeSearch() {
         isDestinationFocused = false
-        model.exitSearch()
+        picker.exitSearch()
         if sheetDetent == .large { sheetDetent = fallbackDetent }
     }
 
@@ -392,11 +394,11 @@ struct ContentView: View {
             get: { sheetDetent },
             set: { detent in
                 let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent != .large
-                    && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: model.destinationQuery)
+                    && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: picker.destinationQuery)
                 sheetDetent = detent
                 if pulledDownFromSearch {
                     isDestinationFocused = false
-                    model.exitSearch()
+                    picker.exitSearch()
                 }
             }
         )
@@ -649,8 +651,8 @@ struct ContentView: View {
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
             onUserCameraGesture: { didClaimInitialCamera = true },
-            onCameraMove: { model.mapWillMove() },
-            onCameraIdle: { center in mapCenter = center; model.mapDidStop(at: center) },
+            onCameraMove: { picker.mapWillMove() },
+            onCameraIdle: { center in mapCenter = center; picker.mapDidStop(at: center) },
             onSelectRoute: selectRouteOnMap,
             onNavigationGesture: navigationGesture
         )
@@ -713,6 +715,7 @@ struct ContentView: View {
 
     private func clearErrors() {
         model.errorMessage = nil
+        picker.errorMessage = nil
         location.clearError()
         navigation.clearError()
     }
@@ -738,7 +741,7 @@ struct ContentView: View {
     private func choosePinDestination() {
         guard model.canChoosePin else {
             // 地图还在动或还没停稳：这次点击不算。
-            guard !model.isPinMoving, model.lastMapCenter != nil else { return }
+            guard picker.canAimAtDestination else { return }
             presentBlockedLocationOrAuthorize { awaitAuthorization(for: .pin) }
             return
         }
@@ -797,7 +800,7 @@ struct ContentView: View {
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
-        withAnimation(motion) { model.focus(place) }
+        withAnimation(motion) { picker.focus(place) }
     }
 
     /// 点一条最近使用：先把地图移到该地点，停一拍再进运动设置。两个动作都发生，地图先动。
@@ -812,7 +815,7 @@ struct ContentView: View {
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
-        withAnimation(motion) { model.focus(place) }
+        withAnimation(motion) { picker.focus(place) }
         // 镜头先动，进设置晚一拍，让人看清地点落在哪。
         recentChoiceTask?.cancel()
         recentChoiceTask = Task {
