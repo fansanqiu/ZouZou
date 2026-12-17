@@ -10,6 +10,7 @@
 		100000000000000000000130 /* PlannerMapViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000130 /* PlannerMapViewport.swift */; };
 		100000000000000000000132 /* PlannerMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000132 /* PlannerMapCamera.swift */; };
 		100000000000000000000133 /* PickerInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000133 /* PickerInput.swift */; };
+		BC02FA6942764867B905180F /* RouteMapDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A3C9D1D4144D509924654D /* RouteMapDrawing.swift */; };
 		100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000134 /* RouteMapViewCoordinator.swift */; };
 		100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000135 /* PickerGestureRecognizers.swift */; };
 		100000000000000000000136 /* PickerPinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000136 /* PickerPinView.swift */; };
@@ -68,6 +69,7 @@
 		100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000046; };
 		100000000000000000000A02 /* RouteRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000A02 /* RouteRefreshTests.swift */; };
 		100000000000000000000035 /* PlannerMapViewportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000035 /* PlannerMapViewportTests.swift */; };
+		6F2B1C1E8A924785B94976BD /* RouteMapDrawingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD6F892AB117457E9BE25EFA /* RouteMapDrawingTests.swift */; };
 		100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000072 /* VoiceAnnouncerTests.swift */; };
 		100000000000000000000071 /* VoiceVolumeControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000071 /* VoiceVolumeControl.swift */; };
 		100000000000000000000070 /* VoiceAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000070 /* VoiceAnnouncer.swift */; };
@@ -98,6 +100,7 @@
 		200000000000000000000130 /* PlannerMapViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapViewport.swift; sourceTree = "<group>"; };
 		200000000000000000000132 /* PlannerMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapCamera.swift; sourceTree = "<group>"; };
 		200000000000000000000133 /* PickerInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerInput.swift; sourceTree = "<group>"; };
+		F3A3C9D1D4144D509924654D /* RouteMapDrawing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapDrawing.swift; sourceTree = "<group>"; };
 		200000000000000000000134 /* RouteMapViewCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapViewCoordinator.swift; sourceTree = "<group>"; };
 		200000000000000000000135 /* PickerGestureRecognizers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerGestureRecognizers.swift; sourceTree = "<group>"; };
 		200000000000000000000136 /* PickerPinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerPinView.swift; sourceTree = "<group>"; };
@@ -153,6 +156,7 @@
 		200000000000000000000046 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		200000000000000000000A02 /* RouteRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRefreshTests.swift; sourceTree = "<group>"; };
 		200000000000000000000035 /* PlannerMapViewportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapViewportTests.swift; sourceTree = "<group>"; };
+		BD6F892AB117457E9BE25EFA /* RouteMapDrawingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapDrawingTests.swift; sourceTree = "<group>"; };
 		200000000000000000000072 /* VoiceAnnouncerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncerTests.swift; sourceTree = "<group>"; };
 		200000000000000000000071 /* VoiceVolumeControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceVolumeControl.swift; sourceTree = "<group>"; };
 		200000000000000000000070 /* VoiceAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncer.swift; sourceTree = "<group>"; };
@@ -417,6 +421,7 @@
 				200000000000000000000136 /* PickerPinView.swift */,
 				200000000000000000000132 /* PlannerMapCamera.swift */,
 				200000000000000000000130 /* PlannerMapViewport.swift */,
+				F3A3C9D1D4144D509924654D /* RouteMapDrawing.swift */,
 				200000000000000000000134 /* RouteMapViewCoordinator.swift */,
 			);
 			path = Live;
@@ -569,6 +574,7 @@
 			children = (
 				200000000000000000000047 /* PickerMapGestureTests.swift */,
 				200000000000000000000035 /* PlannerMapViewportTests.swift */,
+				BD6F892AB117457E9BE25EFA /* RouteMapDrawingTests.swift */,
 			);
 			path = Live;
 			sourceTree = "<group>";
@@ -746,6 +752,7 @@
 				100000000000000000000130 /* PlannerMapViewport.swift in Sources */,
 				100000000000000000000132 /* PlannerMapCamera.swift in Sources */,
 				100000000000000000000133 /* PickerInput.swift in Sources */,
+				BC02FA6942764867B905180F /* RouteMapDrawing.swift in Sources */,
 				100000000000000000000134 /* RouteMapViewCoordinator.swift in Sources */,
 				100000000000000000000135 /* PickerGestureRecognizers.swift in Sources */,
 				100000000000000000000136 /* PickerPinView.swift in Sources */,
@@ -774,6 +781,7 @@
 			files = (
 				100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */,
 				100000000000000000000035 /* PlannerMapViewportTests.swift in Sources */,
+				6F2B1C1E8A924785B94976BD /* RouteMapDrawingTests.swift in Sources */,
 				100000000000000000000047 /* PickerMapGestureTests.swift in Sources */,
 				100000000000000000000A02 /* RouteRefreshTests.swift in Sources */,
 				100000000000000000000008 /* RoutePlannerTests.swift in Sources */,

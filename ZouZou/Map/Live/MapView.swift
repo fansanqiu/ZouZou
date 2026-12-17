@@ -82,13 +82,4 @@ struct RouteMapView: UIViewRepresentable {
             onLayoutChange?()
         }
     }
-
-    final class RouteLine: MKPolyline {
-        var routeID: UUID?
-        var highlighted = false
-    }
-
-    final class Endpoint: MKPointAnnotation {}
-
-    final class DestinationPin: MKPointAnnotation {}
 }
