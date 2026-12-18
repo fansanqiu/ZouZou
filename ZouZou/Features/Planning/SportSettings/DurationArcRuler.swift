@@ -17,8 +17,8 @@ struct DurationArcRuler: View {
     private static let topInset: CGFloat = 22
     /// 越界时橡皮筋最多拉出的分钟数。
     private static let rubberLimit: Double = 10
-    /// 松手后的减速：与 UIScrollView 的 normal 一致，每毫秒保留 0.998。
-    private static let deceleration = 0.998
+    /// 松手后每毫秒保留的速度比例，让轻拨易于停在相邻几格。
+    private static let deceleration = 0.996
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var touching = false
@@ -119,13 +119,12 @@ struct DurationArcRuler: View {
                 }
                 guard let start = dragStart else { return }
                 if abs(value.translation.width) >= 1 { interacted = true }
-                // 向左拖，刻度左移，时长变大。
-                update(to: rubberBanded(start - value.translation.width / Self.spacing), haptics: true)
+                update(to: draggedValue(from: start, gesture: value), haptics: true)
             }
             .onEnded { value in
                 guard let start = dragStart else { return }
                 dragStart = nil
-                let current = rubberBanded(start - value.translation.width / Self.spacing)
+                let current = draggedValue(from: start, gesture: value)
                 update(to: current, haptics: true)
                 guard interacted else {
                     clear()
@@ -133,6 +132,21 @@ struct DurationArcRuler: View {
                 }
                 coast(from: current, velocity: -value.velocity.width / Self.spacing)
             }
+    }
+
+    private func draggedValue(from start: Double, gesture: DragGesture.Value) -> Double {
+        // 向左拖，刻度左移，时长变大。
+        let translation = gesture.translation.width
+        let raw = start - translation / Self.spacing
+        guard translation != 0, (lower...upper).contains(raw) else { return rubberBanded(raw) }
+        return Self.magnetizedValue(raw, velocity: gesture.velocity.width / Self.spacing)
+    }
+
+    /// 整分钟附近移动得慢，两格之间移动得快；快拖时逐渐恢复线性跟手。
+    static func magnetizedValue(_ minute: Double, velocity: Double) -> Double {
+        let strength = max(0, 1 - abs(velocity) / 12)
+        let offset = minute - minute.rounded()
+        return minute - sin(2 * .pi * offset) * 0.14 * strength
     }
 
     /// 越界部分按橡皮筋衰减，最多拉出 `rubberLimit` 分钟。
@@ -205,15 +219,15 @@ struct DurationArcRuler: View {
             commit()
             return
         }
-        tween(from: value, to: Double(target), preview: true, then: commit)
+        let duration = (lower...upper).contains(value) ? 0.16 : 0.25
+        tween(from: value, to: Double(target), duration: duration, preview: true, then: commit)
     }
 
-    /// 0.25 秒缓出过渡；期间不给触觉反馈。
-    private func tween(from start: Double, to end: Double, preview: Bool, then completion: @escaping () -> Void) {
+    /// 缓出过渡；期间不给触觉反馈。
+    private func tween(from start: Double, to end: Double, duration: Double = 0.25, preview: Bool, then completion: @escaping () -> Void) {
         stopMotion()
         live = start
         motion = Task { @MainActor in
-            let duration = 0.25
             let began = ContinuousClock.now
             while true {
                 try? await Task.sleep(for: .milliseconds(8))

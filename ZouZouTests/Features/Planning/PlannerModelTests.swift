@@ -359,6 +359,24 @@ struct PlannerModelTests {
         #expect(TargetDuration.label(minutes) == expected)
     }
 
+    @Test func durationArcRulerMagnetWeakensWithDragSpeed() {
+        let slow = DurationArcRuler.magnetizedValue(30.2, velocity: 0)
+        let medium = DurationArcRuler.magnetizedValue(30.2, velocity: 6)
+        #expect(30 < slow && slow < medium)
+        #expect(medium < 30.2)
+        #expect(DurationArcRuler.magnetizedValue(30.2, velocity: -20) == 30.2)
+        #expect(DurationArcRuler.magnetizedValue(30.8, velocity: 0) > 30.8)
+    }
+
+    @Test func durationArcRulerMagnetPreservesMinuteSelectionAcrossAnHour() {
+        let input = (0...100).map { 59.0 + Double($0) / 100 }
+        let shown = input.map { DurationArcRuler.magnetizedValue($0, velocity: 0) }
+        #expect(shown.first == 59.0)
+        #expect(shown.last == 60.0)
+        #expect(zip(shown, shown.dropFirst()).allSatisfy { $0.0 < $0.1 })
+        #expect(shown.map { $0.rounded() } == input.map { $0.rounded() })
+    }
+
     @Test func durationArcTickStylePeaksAtCenterAndHighlightsSelectedSide() {
         let centerRest = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 0, reduceMotion: false)
         let centerActive = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 1, reduceMotion: false)
