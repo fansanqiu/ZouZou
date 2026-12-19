@@ -17,4 +17,5 @@ struct PinGeocodeKey: Equatable {
     let center: Coordinate?
     let isMoving: Bool
     let enabled: Bool
+    let pointOfInterestRevision: Int
 }

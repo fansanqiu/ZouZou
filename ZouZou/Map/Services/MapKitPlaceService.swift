@@ -54,6 +54,27 @@ struct MapKitPlaceService: PlaceSearching {
         }
     }
 
+    static func place(name: String?, subtitle: String?, coordinate: Coordinate, category: MKPointOfInterestCategory?) -> Place? {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return Place(id: "\(name)-\(coordinate.latitude)-\(coordinate.longitude)", name: name,
+                     subtitle: subtitle ?? "", coordinate: coordinate, category: Self.category(for: category))
+    }
+
+    @MainActor
+    static func resolvePointOfInterest(_ feature: MKMapFeatureAnnotation, at coordinate: Coordinate) async throws -> Place? {
+        let request = MKMapItemRequest(mapFeatureAnnotation: feature)
+        let item = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await request.mapItem
+        } onCancel: {
+            Task { @MainActor in request.cancel() }
+        }
+        try Task.checkCancellation()
+        // Keep the coordinate from the tapped label, which is already under the pin.
+        return place(name: item.name, subtitle: item.address?.shortAddress, coordinate: coordinate,
+                     category: item.pointOfInterestCategory ?? feature.pointOfInterestCategory)
+    }
+
     @MainActor
     func namePin(at coordinate: Coordinate) async throws -> String {
         let point = MapKitCoordinates.toMap(coordinate)
@@ -102,17 +123,10 @@ struct MapKitPlaceService: PlaceSearching {
             throw AppError.mapServiceUnavailable
         }
         return response.mapItems.compactMap { item in
-            guard let name = item.name, !name.isEmpty else { return nil }
             let point = item.location.coordinate
             guard CLLocationCoordinate2DIsValid(point) else { return nil }
-            let coordinate = MapKitCoordinates.fromMap(point)
-            return Place(
-                id: "\(name)-\(coordinate.latitude)-\(coordinate.longitude)",
-                name: name,
-                subtitle: item.address?.shortAddress ?? "",
-                coordinate: coordinate,
-                category: category(for: item.pointOfInterestCategory)
-            )
+            return place(name: item.name, subtitle: item.address?.shortAddress,
+                         coordinate: MapKitCoordinates.fromMap(point), category: item.pointOfInterestCategory)
         }
     }
 }

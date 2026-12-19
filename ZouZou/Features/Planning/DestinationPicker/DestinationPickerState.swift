@@ -18,6 +18,7 @@ final class DestinationPickerState {
             guard oldValue != isActive, !isActive else { return }
             invalidateSearch()
             pinGeneration += 1
+            pointOfInterestLookup = nil
             isPinMoving = false
             didAlertAboutPinNameFailure = false
             errorMessage = nil
@@ -42,8 +43,11 @@ final class DestinationPickerState {
     private(set) var isPinMoving = false
     private(set) var pinAddress: PinAddress = .resolving
     private var pinName = Place.unnamedPinName
-    /// 大头针停在搜索结果上时保留具体地点，地图拖走后恢复普通大头针。
+    /// 大头针对准具体地点时保留该地点，地图拖走后恢复普通大头针。
     private var focusedPlace: Place?
+    typealias PointOfInterestLookup = @MainActor @Sendable () async throws -> Place?
+    @ObservationIgnored private var pointOfInterestLookup: PointOfInterestLookup?
+    private(set) var pointOfInterestRevision = 0
     /// 坐标往返换算有亚米级误差。
     private static let focusTolerance: Double = 5
     private var didAlertAboutPinNameFailure = false
@@ -116,13 +120,23 @@ final class DestinationPickerState {
 
     /// 点搜索结果后，由视图把地图移到该地点。
     func focus(_ place: Place) {
+        focusPin(at: place.coordinate, place: place, lookup: nil)
+    }
+
+    func focusUnnamedPointOfInterest(at coordinate: Coordinate, lookup: @escaping PointOfInterestLookup) {
+        focusPin(at: coordinate, place: nil, lookup: lookup)
+        pointOfInterestRevision += 1
+    }
+
+    private func focusPin(at coordinate: Coordinate, place: Place?, lookup: PointOfInterestLookup?) {
         guard isActive else { return }
         exitSearch()
         pinGeneration += 1
         focusedPlace = place
-        lastMapCenter = place.coordinate
-        pinName = place.name
-        pinAddress = .resolved(place.name)
+        pointOfInterestLookup = lookup
+        lastMapCenter = coordinate
+        pinName = place?.name ?? Place.unnamedPinName
+        pinAddress = place.map { .resolved($0.name) } ?? .resolving
         isPinMoving = false
     }
 
@@ -136,12 +150,14 @@ final class DestinationPickerState {
     func mapDidStop(at center: Coordinate) {
         guard isActive else { return }
         if isPinMoving || lastMapCenter != center { pinSearchBiasDidChange() }
-        if let focusedPlace, center.distance(to: focusedPlace.coordinate) < Self.focusTolerance {
+        let focusedCoordinate = focusedPlace?.coordinate ?? (pointOfInterestLookup == nil ? nil : lastMapCenter)
+        if let focusedCoordinate, center.distance(to: focusedCoordinate) < Self.focusTolerance {
             lastMapCenter = center
             isPinMoving = false
             return
         }
         focusedPlace = nil
+        pointOfInterestLookup = nil
         if lastMapCenter != center {
             pinGeneration += 1
             pinName = Place.unnamedPinName
@@ -160,17 +176,19 @@ final class DestinationPickerState {
         do {
             try await Task.sleep(for: pinNameDelay)
             guard isCurrent() else { return }
-            let service = placeSearch
-            let timeout = pinNameTimeout
-            let name = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await service.namePin(at: center) }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw PinNameTimeout()
+            if let lookup = pointOfInterestLookup {
+                let place = try? await withPinNameTimeout { try await lookup() }
+                guard isCurrent() else { return }
+                pointOfInterestLookup = nil
+                if let place {
+                    focusedPlace = place
+                    pinName = place.name
+                    pinAddress = .resolved(place.name)
+                    return
                 }
-                defer { group.cancelAll() }
-                return try await group.next() ?? Place.unnamedPinName
             }
+            let service = placeSearch
+            let name = try await withPinNameTimeout { try await service.namePin(at: center) }
             guard isCurrent() else { return }
             if name == Place.unnamedPinName {
                 pinAddress = .failed(center)
@@ -185,6 +203,20 @@ final class DestinationPickerState {
             guard !didAlertAboutPinNameFailure else { return }
             didAlertAboutPinNameFailure = true
             errorMessage = "暂时无法获取这个位置的名称，可以直接从这里出发。"
+        }
+    }
+
+    private func withPinNameTimeout<Value: Sendable>(_ operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        let timeout = pinNameTimeout
+        return try await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask(operation: operation)
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw PinNameTimeout()
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw CancellationError() }
+            return value
         }
     }
 }

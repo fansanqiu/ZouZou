@@ -46,6 +46,8 @@ extension RouteMapView {
             if map.showsCompass != next.followsUser { map.showsCompass = next.followsUser }
             if next.followsUser { plannerCompass?.isHidden = true }
             if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
+            let selectableFeatures: MKMapFeatureOptions = next.onSelectPointOfInterest == nil ? [] : .pointsOfInterest
+            if map.selectableMapFeatures != selectableFeatures { map.selectableMapFeatures = selectableFeatures }
             picker.updatePin(next, wasVisible: previous?.showsCenterPin == true)
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             picker.setGesturesEnabled(next.showsCenterPin && !next.followsUser, on: map)
@@ -247,6 +249,13 @@ extension RouteMapView {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             picker.regionDidChange(on: mapView)
+        }
+
+        func mapView(_ mapView: MKMapView, didSelect annotation: any MKAnnotation) {
+            guard let feature = annotation as? MKMapFeatureAnnotation, feature.featureType == .pointOfInterest,
+                  let select = input?.onSelectPointOfInterest else { return }
+            mapView.deselectAnnotation(feature, animated: false)
+            select(feature)
         }
 
         func mapView(_ mapView: MKMapView, didChange mode: MKUserTrackingMode, animated: Bool) {
