@@ -81,6 +81,7 @@ struct DestinationPickerView: View {
             } else if let showAccount {
                 Button(action: showAccount) {
                     SettingsGlyph(size: 44)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("设置")

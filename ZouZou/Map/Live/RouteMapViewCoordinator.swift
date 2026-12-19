@@ -105,12 +105,8 @@ extension RouteMapView {
             } else if let geometry = drawing.geometry {
                 let key = PlannerMapPreviewFitKey(viewport: viewport, page: input.plannerPage, geometry: geometry)
                 guard previewFitKey != key else { return }
-                let enteredPage = previewFitKey?.page != key.page
                 previewFitKey = key
-                let padding = viewport.previewPadding(
-                    sheetHeight: input.plannerSheetHeight,
-                    transitionDetentFraction: enteredPage ? input.plannerTransitionDetentFraction : nil
-                )
+                let padding = viewport.previewPadding(sheetHeight: plannerOcclusion(input, viewport: viewport))
                 fitCamera(padding: padding, on: map)
             }
         }

@@ -1,15 +1,12 @@
 import SwiftUI
 import WebKit
 
-/// 设置页：固定四行——历史、用户条款、隐私政策、关于。
-/// 入口：首页面板的设置图标。不碰选点页和地图。
-struct UserCenterSheet: View {
-    /// 设置页只有这一档，全机型同一个数（v2 §2.2）。530 是按最短的屏量的：
-    /// 375×667 上「关于」下沿 646.0，离屏幕底 21.0，四行全在一屏里、不用上拉；
-    /// 528 实测只剩 19.0，差一点没过「≥20」那条；500 会把「关于」切掉一截。
-    /// 不按屏高比例换算，免得成两套版面。
-    static let detentHeight: CGFloat = 530
+enum SettingsSheetLayout {
+    static let height: CGFloat = 530
+}
 
+/// 设置页：固定四行——历史、用户条款、隐私政策、关于。
+struct UserCenterSheet: View {
     var body: some View {
         NavigationStack {
             UserCenterView()
@@ -19,6 +16,12 @@ struct UserCenterSheet: View {
 }
 
 extension View {
+    func settingsSheetPresentation() -> some View {
+        presentationDetents([.height(SettingsSheetLayout.height)])
+            .presentationDragIndicator(.visible)
+            .presentationBackgroundInteraction(.disabled)
+    }
+
     /// 二、三级页统一的关闭方式：下拉关闭，左上角只有一个系统关闭按钮，没有返回。
     /// 挂在 sheet 内 NavigationStack 的根页上。
     func secondaryPage(_ page: SecondaryPage) -> some View {

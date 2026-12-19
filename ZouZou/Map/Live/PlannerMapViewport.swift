@@ -46,15 +46,11 @@ struct PlannerMapViewport: Equatable {
         return CGRect(x: safeBounds.maxX - gap - size, y: y, width: size, height: size)
     }
 
-    /// Use the target detent on page entry (the sheet may still report its old height),
-    /// then sample live occlusion for later intentional fits.
-    func previewPadding(sheetHeight: CGFloat, transitionDetentFraction: CGFloat? = nil) -> UIEdgeInsets {
-        let usableHeight = max(0, bounds.height - safeArea.top - safeArea.bottom)
-        let occlusion = transitionDetentFraction.map { usableHeight * $0 + safeArea.bottom } ?? sheetHeight
+    func previewPadding(sheetHeight: CGFloat) -> UIEdgeInsets {
         // At a nearly full-height detent, leave MapKit some room to fit before the sheet is lowered again.
         let maxOcclusion = max(0, bounds.height - safeArea.top - 150)
         return UIEdgeInsets(top: safeArea.top + 30, left: max(32, safeArea.left),
-                            bottom: max(safeArea.bottom, min(occlusion, maxOcclusion)) + 30,
+                            bottom: max(safeArea.bottom, min(sheetHeight, maxOcclusion)) + 30,
                             right: max(32, safeArea.right))
     }
 }

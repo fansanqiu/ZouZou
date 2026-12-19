@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// 选点与绕圈共用的运动设置；「好」由调用方决定去路线页还是直接导航。
+/// 选点与绕圈共用的运动设置。
 /// 版面与「设置」sheet 一致：不铺底色，露出 sheet 自带的玻璃；左上角只有关闭。
 struct SportSettingsView: View {
     let model: PlannerModel
-    let isWideLayout: Bool
     let close: () -> Void
     /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
     let confirm: (CGRect?) -> Void

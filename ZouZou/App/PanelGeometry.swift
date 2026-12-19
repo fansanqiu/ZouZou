@@ -10,7 +10,7 @@ import UIKit
 final class PanelGeometry {
     // MARK: - 量进来的原始值
 
-    /// 选点 / 运动设置面板的布局高（不含底部 Home 指示条）。
+    /// 选点面板的布局高（不含底部 Home 指示条）。
     var sheetHeight: CGFloat = 0
     /// 地图视图的布局高。
     var mapHeight: CGFloat = 0
