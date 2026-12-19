@@ -32,16 +32,10 @@ struct PlannerMapViewportTests {
 
     @Test func previewPaddingUsesSheetHeightWithoutChangingControlMargins() {
         #expect(compact.previewPadding(sheetHeight: 200).bottom == 230)
-        #expect(compact.previewPadding(sheetHeight: 550).bottom == 580)
+        let settingsOcclusion = SettingsSheetLayout.height + compact.safeArea.bottom
+        #expect(compact.previewPadding(sheetHeight: settingsOcclusion).bottom == 594)
         #expect(compact.previewPadding(sheetHeight: 750).bottom == 620)
         #expect(compact.controlMargins == UIEdgeInsets(top: 68, left: 8, bottom: 42, right: 8))
-    }
-
-    @Test func previewPageEntryUsesTargetDetentInsteadOfStaleSheetHeight() {
-        let settingsPadding = compact.previewPadding(sheetHeight: 200, transitionDetentFraction: 0.70)
-        let routePadding = compact.previewPadding(sheetHeight: 550, transitionDetentFraction: 0.5)
-        #expect(abs(settingsPadding.bottom - 558.2) < 0.01)
-        #expect(routePadding.bottom == 417)
     }
 
     @Test func widePickerUsesCenterOfItsOwnSafeMapBounds() {

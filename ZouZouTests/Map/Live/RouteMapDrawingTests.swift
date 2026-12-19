@@ -47,7 +47,7 @@ struct RouteMapDrawingTests {
                 centerTarget: picking ? destination : nil, followsUser: navigating,
                 navigationCamera: .overview, navigationOverviewBox: nil,
                 plannerPage: pin ? .settings : .home, isWideLayout: false,
-                plannerSheetHeight: 0, plannerMapInteractive: !navigating, plannerTransitionDetentFraction: nil,
+                plannerSheetHeight: 0, plannerMapInteractive: !navigating,
                 navigationObscuredTop: 0, navigationObscuredBottom: 0, reduceMotion: true,
                 onUserCameraGesture: {}, onCameraMove: {}, onCameraIdle: { _ in },
                 onSelectRoute: { _ in }, onNavigationGesture: { _ in }

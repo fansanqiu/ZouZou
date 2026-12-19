@@ -26,7 +26,6 @@ struct RouteMapView: UIViewRepresentable {
     let isWideLayout: Bool
     let plannerSheetHeight: CGFloat
     let plannerMapInteractive: Bool
-    let plannerTransitionDetentFraction: CGFloat?
     let navigationObscuredTop: CGFloat
     let navigationObscuredBottom: CGFloat
     let reduceMotion: Bool

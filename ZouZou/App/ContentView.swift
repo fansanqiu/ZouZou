@@ -6,12 +6,8 @@ import CoreLocation
 struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
     private static let peekDetent = PresentationDetent.height(200)
-    /// 运动设置的常规面板高度。
-    private static let settingsDetentFraction: CGFloat = 0.70
-    private static let settingsDetent = PresentationDetent.fraction(settingsDetentFraction)
-    /// 三球最终需求（1817）：首页面板保留 3 档——200pt、0.7、全屏，只移除 medium。
-    /// 全屏正常可停靠，搜索态自动全屏、小屏兜底等行为照旧。
-    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, settingsDetent, .large]
+    private static let homeExpandedDetent = PresentationDetent.fraction(0.70)
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, homeExpandedDetent, .large]
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -32,9 +28,7 @@ struct ContentView: View {
     @State private var recenterError: String?
     @State private var recenterPlacement = RecenterButtonPlacement()
     @State private var isWideLayout = false
-    /// 设置页：面板在 sheet 里时从面板弹，否则从根视图弹。
     @State private var showingUserCenter = false
-    @State private var showingUserCenterFromSheet = false
     @FocusState private var isDestinationFocused: Bool
     /// 从哪条路线出发；结束时用它的终点名判断是否绕圈。
     @State private var activeContext: NavigationContext?
@@ -47,11 +41,6 @@ struct ContentView: View {
     /// 隐藏地图到点提醒：通知排定 / 取消。
     @State private var reminder: HiddenMapReminderCoordinator
 
-    /// 全屏自动回落的档位：设置页回 0.70，选点页回 200 露出搜索（Colo 1813 规格点 3）。
-    private var fallbackDetent: PresentationDetent {
-        model.page == .settings ? Self.settingsDetent : Self.peekDetent
-    }
-
     @State private var sheetDetent: PresentationDetent = Self.peekDetent
     /// 面板、地图和屏幕的几何：量到的数写进这里，高度与边距也从这里读。
     @State private var geometry = PanelGeometry()
@@ -60,8 +49,6 @@ struct ContentView: View {
     @State private var navigationCamera = NavigationCameraMachine()
     /// 每次在导航地图上松手递增：重新开始数 8 秒。
     @State private var navigationGestureEnds = 0
-    /// 小屏放不下运动设置：面板改用 .large。
-    @State private var settingsNeedsLargeDetent = false
     /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
     /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
     @State private var choiceAwaitingAuthorization: AwaitingChoice?
@@ -123,18 +110,23 @@ struct ContentView: View {
     }
     /// 过场正开场、还没盖住屏幕：面板与候选路线都保持原样，「开始」之后不跳一下（#72）。
     private var isStartTransitionOpening: Bool { startTransition != nil && !startTransitionCovered }
+    private var isSportSettingsPresented: Bool {
+        !navigation.isActive && !startTransitionCovered && (model.page == .settings || isStartTransitionOpening)
+    }
     private var isPlannerSheetPresented: Bool {
-        !isWideLayout && !navigation.isActive && summary == nil
-            && !startTransitionCovered && (!isCalculating || isStartTransitionOpening)
+        !isWideLayout && showsPlanner
+    }
+    private var showsPlanner: Bool {
+        !navigation.isActive && summary == nil && !startTransitionCovered
+            && (isPickingDestination || isSportSettingsPresented)
     }
     /// 规划地图此刻可交互：不在导航或小结里，且 App 在前台。
     private var plannerMapInteractive: Bool {
         !navigation.isActive && summary == nil && scenePhase == .active
+            && !isSportSettingsPresented && !showingUserCenter
     }
     private var canRecenter: Bool {
-        isPickingDestination && summary == nil && startTransition == nil
-            && (isWideLayout || sheetDetent != .large)
-            && !showingUserCenter && !showingUserCenterFromSheet
+        isPickingDestination && plannerMapInteractive && (isWideLayout || sheetDetent != .large)
     }
     private var recenterLocationBlock: PlannerLocationError? {
         let error = PlannerLocationError(blocked: location.state)
@@ -174,12 +166,7 @@ struct ContentView: View {
     private var chrome: some View {
         sensoryContent
         .liquidGlassSweepRoot(sweepCoordinator)
-        .sheet(isPresented: $showingUserCenter) {
-            UserCenterSheet()
-                .presentationDetents([.height(UserCenterSheet.detentHeight)])
-                .presentationDragIndicator(.visible)
-                // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
-        }
+        .sheet(item: settingsPresentation(inWideLayout: true), content: settingsSheet)
         .overlay {
             if let endCard {
                 SummaryView(session: endCard, done: { finishSummary() })
@@ -189,7 +176,8 @@ struct ContentView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: endCard?.variant == .unsuccessful ? 0.2 : 0.3), value: summary)
         // While the planner sheet is up, the sheet hosts this alert instead.
-        .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && hasError, message: errorText, dismiss: clearErrors,
+        .modifier(ErrorAlert(isPresented: !isPlannerSheetPresented && !isSportSettingsPresented && hasError,
+                             message: errorText, dismiss: clearErrors,
                              plannerError: isPlannerSheetPresented ? nil : locationBlockedError,
                              dismissPlannerError: { locationBlockedError = nil },
                              settings: openAppSettings))
@@ -276,9 +264,6 @@ struct ContentView: View {
         .onChange(of: model.page) { _, page in
             didClaimInitialCamera = true
             if page == .home { location.refreshLocationServicesEnabled() }
-            if page == .settings {
-                sheetDetent = settingsNeedsLargeDetent ? .large : Self.settingsDetent
-            }
         }
         // 每次搜索使用当时的位置。无可用起点时，改用停稳的大头针。
         .task(id: model.searchKey) {
@@ -318,10 +303,7 @@ struct ContentView: View {
         navigationPanelPresentation
             .sheet(isPresented: Binding(
                 get: { isPlannerSheetPresented },
-                set: { presented in
-                    // 真正关闭运动设置才返回选点；切换面板高度保留所选终点。
-                    if !presented, model.page == .settings { model.closeRoutePage() }
-                }
+                set: { _ in }
             )) {
                 plannerSheet
             }
@@ -333,10 +315,9 @@ struct ContentView: View {
             navigationPanelPresentation
                 .frame(minWidth: 360, maxWidth: .infinity)
 
-            if !navigation.isActive, summary == nil, !startTransitionCovered, (!isCalculating || isStartTransitionOpening) {
-                // 侧栏有自己的导航栈，首页与运动设置依次切换。
+            if showsPlanner {
                 NavigationStack {
-                    panel
+                    homePanel
                         .navigationBarTitleDisplayMode(.inline)
                 }
                 .frame(minWidth: 360, maxWidth: 480)
@@ -346,45 +327,67 @@ struct ContentView: View {
         .animation(motion, value: navigation.isActive)
     }
 
-    /// 首页、运动设置或算路卡片；在 sheet 与宽屏侧栏中共用。
-    @ViewBuilder
-    private var panel: some View {
-        if isStartTransitionOpening {
-            // 聚拢期间（含算路提前完成返回 .home 或失败回弹的 0.22s 内）：面板保持运动设置原样，不闪回首页或算路卡片。
-            settingsPanel
-        } else {
-            switch model.page {
-            case .settings:
-                settingsPanel
-            case .home:
-                DestinationPickerView(
-                    model: model,
-                    isDestinationFocused: $isDestinationFocused,
-                    isWideLayout: isWideLayout,
-                    choose: chooseDestination,
-                    choosePin: choosePinDestination,
-                    chooseRecent: chooseDestinationRecent,
-                    focus: focusSearchResult,
-                    showAccount: showUserCenter,
-                    closeSearch: closeSearch
-                )
-                .toolbar(.hidden, for: .navigationBar)
-            case .calculating, .failed:
-                calculatingCard
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    private var homePanel: some View {
+        DestinationPickerView(
+            model: model,
+            isDestinationFocused: $isDestinationFocused,
+            isWideLayout: isWideLayout,
+            choose: chooseDestination,
+            choosePin: choosePinDestination,
+            chooseRecent: chooseDestinationRecent,
+            focus: focusSearchResult,
+            showAccount: showUserCenter,
+            closeSearch: closeSearch
+        )
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private enum SettingsPage: String, Identifiable {
+        case general, sport
+
+        var id: Self { self }
+    }
+
+    // Present from the home sheet on iPhone and from the root when home is a sidebar.
+    private func settingsPresentation(inWideLayout: Bool) -> Binding<SettingsPage?> {
+        Binding(
+            get: {
+                guard isWideLayout == inWideLayout else { return nil }
+                if isSportSettingsPresented { return .sport }
+                return showingUserCenter ? .general : nil
+            },
+            set: { page in
+                guard page == nil, isWideLayout == inWideLayout else { return }
+                if showingUserCenter {
+                    showingUserCenter = false
+                } else if model.page == .settings, !isSettingsStartSweepActive {
+                    closeSportSettings()
+                }
             }
+        )
+    }
+
+    @ViewBuilder
+    private func settingsSheet(_ page: SettingsPage) -> some View {
+        switch page {
+        case .general: UserCenterSheet().settingsSheetPresentation()
+        case .sport: sportSettingsSheet
         }
     }
 
-    private var settingsPanel: some View {
+    private var sportSettingsSheet: some View {
         SportSettingsView(
             model: model,
-            isWideLayout: isWideLayout,
-            close: closeRoutePage,
+            close: closeSportSettings,
             confirm: confirmSettings,
             sweepCoordinator: sweepCoordinator
         )
-        .toolbar(.hidden, for: .navigationBar)
+        .settingsSheetPresentation()
+        .interactiveDismissDisabled(isSettingsStartSweepActive)
+        .modifier(ErrorAlert(isPresented: isSportSettingsPresented && model.page == .settings && hasError,
+                             message: errorText, dismiss: clearErrors,
+                             plannerError: locationBlockedError, dismissPlannerError: { locationBlockedError = nil },
+                             settings: openAppSettings))
     }
 
     private var calculatingCard: some View {
@@ -399,26 +402,25 @@ struct ContentView: View {
 
     /// 首页 44pt 设置图标：打开设置页。
     private func showUserCenter() {
-        if isPlannerSheetPresented {
-            showingUserCenterFromSheet = true
-        } else {
-            showingUserCenter = true
-        }
+        recentChoiceTask?.cancel()
+        showingUserCenter = true
     }
 
     /// 搜索态右上关闭：退出搜索、收起键盘，面板从全高回落到选点档。
     private func closeSearch() {
         isDestinationFocused = false
         picker.exitSearch()
-        if sheetDetent == .large { sheetDetent = fallbackDetent }
+        if sheetDetent == .large { sheetDetent = Self.peekDetent }
     }
 
     /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
     /// 代码里直接改 `sheetDetent`（如选中地点后回到中等高度）不经过这里，不会误退出。
     private var plannerDetentSelection: Binding<PresentationDetent> {
         Binding(
-            get: { sheetDetent },
+            // Keep the map visible underneath the modal and restore the user's home detent on close.
+            get: { isSportSettingsPresented ? Self.peekDetent : sheetDetent },
             set: { detent in
+                guard !isSportSettingsPresented else { return }
                 let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent != .large
                     && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: picker.destinationQuery)
                 sheetDetent = detent
@@ -431,7 +433,7 @@ struct ContentView: View {
     }
 
     private var plannerSheet: some View {
-        panel
+        homePanel
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { geometry.sheetHeight = $0 }
             .background {
                 if isPickingDestination {
@@ -440,29 +442,15 @@ struct ContentView: View {
                 }
             }
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
-            .presentationBackgroundInteraction(.enabled(upThrough: Self.settingsDetent))
+            .presentationBackgroundInteraction(.enabled(upThrough: Self.homeExpandedDetent))
             // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
-            // Hint toward the outcome: reveal the map when there is something new on it.
-            .onChange(of: model.plan?.recommendedRouteID) { _, id in
-                if id != nil, sheetDetent == .large { sheetDetent = fallbackDetent }
-            }
             .onChange(of: isDestinationFocused) { _, focused in
                 if focused { sheetDetent = .large }
             }
-            // 运动设置下拉到 200 露出搜索：返回地图，与左上角返回相同。
-            .onChange(of: sheetDetent) { _, detent in
-                if model.page == .settings, detent == Self.peekDetent { closeRoutePage() }
-            }
-            // 面板本身已经是一层 sheet：设置页必须从面板里弹，不能从外层再弹一层。
-            .sheet(isPresented: $showingUserCenterFromSheet) {
-                UserCenterSheet()
-                    .presentationDetents([.height(UserCenterSheet.detentHeight)])
-                    .presentationDragIndicator(.visible)
-                    // iOS 26 部分高度 sheet 默认 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
-            }
-            .modifier(ErrorAlert(isPresented: hasError, message: errorText, dismiss: clearErrors,
+            .sheet(item: settingsPresentation(inWideLayout: false), content: settingsSheet)
+            .modifier(ErrorAlert(isPresented: !isSportSettingsPresented && hasError, message: errorText, dismiss: clearErrors,
                                  plannerError: locationBlockedError, dismissPlannerError: { locationBlockedError = nil },
                                  settings: openAppSettings))
     }
@@ -493,14 +481,9 @@ struct ContentView: View {
 
     // MARK: - Map
 
-    /// Intentional page transitions choose a detent before its live geometry arrives.
-    private var plannerTransitionDetentFraction: CGFloat? {
-        guard isPlannerSheetPresented else { return nil }
-        switch model.page {
-        case .home: return nil
-        case .settings: return settingsNeedsLargeDetent ? 1 : Self.settingsDetentFraction
-        case .calculating, .failed: return nil
-        }
+    private var plannerSheetHeight: CGFloat {
+        if isSportSettingsPresented { return SettingsSheetLayout.height }
+        return isPlannerSheetPresented ? geometry.sheetHeight : 0
     }
 
     private var mapLayer: some View {
@@ -558,7 +541,7 @@ struct ContentView: View {
         }
         .overlay(alignment: .top) {
             // 算路卡片：过场 2.5 秒兜底之后（或没有过场时）浮在地图上方，算好直接进导航，8 秒算不出就原地变成失败。
-            if isCalculating && !isWideLayout && startTransition == nil {
+            if isCalculating && startTransition == nil {
                 calculatingCard
                     .padding(.top, geometry.topSafeInset)
                     .transition(slide(from: .top))
@@ -575,7 +558,7 @@ struct ContentView: View {
             if isPickingDestination, summary == nil, startTransition == nil {
                 RecenterButtonLayer(
                     placement: recenterPlacement, isWideLayout: isWideLayout,
-                    isAvailable: plannerMapInteractive && !showingUserCenter && !showingUserCenterFromSheet,
+                    isAvailable: plannerMapInteractive,
                     isDimmed: recenterLocationBlock != nil,
                     action: tapRecenter
                 )
@@ -584,13 +567,6 @@ struct ContentView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             geometry.mapTopGlobal = frame.minY
             geometry.mapHeight = frame.height
-            // 小屏（如 iPhone SE）0.70 屏放不下运动设置：改用 .large。
-            // 用窗口高度判断，别用地图高度——搜索时键盘会把地图高度压到 700 以下，
-            // 误判成小屏、设置页被迫全屏（搜索选点回归的根因）。窗口高度不受键盘影响。
-            let windowHeight =
-                (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.height
-                ?? frame.height
-            settingsNeedsLargeDetent = windowHeight > 0 && windowHeight < 700
         }
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
@@ -615,9 +591,8 @@ struct ContentView: View {
                                                 current: navigation.currentLocation)
             },
             plannerPage: model.page, isWideLayout: isWideLayout,
-            plannerSheetHeight: isPlannerSheetPresented ? geometry.sheetHeight : 0,
+            plannerSheetHeight: plannerSheetHeight,
             plannerMapInteractive: plannerMapInteractive,
-            plannerTransitionDetentFraction: plannerTransitionDetentFraction,
             navigationObscuredTop: navigation.isActive ? geometry.navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
@@ -825,7 +800,7 @@ struct ContentView: View {
         isWaitingForRecenter = false
         pickerFocusAnnouncement = nil
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = fallbackDetent }
+        if sheetDetent == .large { sheetDetent = Self.peekDetent }
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
@@ -842,7 +817,6 @@ struct ContentView: View {
         isWaitingForRecenter = false
         pickerFocusAnnouncement = nil
         isDestinationFocused = false
-        if sheetDetent == .large { sheetDetent = fallbackDetent }
         didClaimInitialCamera = true
         centerTarget = place.coordinate
         pickerFocusRequest += 1
@@ -862,7 +836,7 @@ struct ContentView: View {
     }
 
     /// 运动设置里点返回：回到首页，已选地点和时长保留。地图停在刚才的地点。
-    private func closeRoutePage() {
+    private func closeSportSettings() {
         if let place = model.selectedPlace?.coordinate { centerTarget = place }
         withAnimation(motion) { model.backToHome() }
     }
@@ -942,9 +916,7 @@ struct ContentView: View {
                 geometry.navigationPanelTopWindow = nil
                 geometry.navigationPanelSettled = isWideLayout
             }
-            if !isWideLayout {
-                sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
-            }
+            sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
             withoutStartAnimation {
                 if let route = model.selectedRoute {
                     depart(on: route)
