@@ -180,6 +180,42 @@ struct DestinationPickerStateTests {
         #expect(model.pinPlace.name == "人民路 1 号")
     }
 
+    @Test(arguments: [false, true])
+    func unnamedPointOfInterestUsesThePlaceOrFallsBackToThePin(resolvesPlace: Bool) async {
+        let model = makeModel(search: StubPinSearch(.success("人民路 1 号")))
+        let place = destination
+        model.picker.focusUnnamedPointOfInterest(at: place.coordinate) { resolvesPlace ? place : nil }
+        model.picker.mapWillMove()
+        model.picker.mapDidStop(at: place.coordinate)
+        #expect(model.picker.pinAddress == .resolving)
+
+        await model.picker.updatePinName()
+
+        #expect(model.page == .home)
+        #expect(model.pinPlace.coordinate == place.coordinate)
+        #expect(model.pinPlace.isPin == !resolvesPlace)
+        #expect(model.picker.pinAddress == .resolved(resolvesPlace ? place.name : "人民路 1 号"))
+    }
+
+    @Test func movingAwayWhileResolvingPointOfInterestDiscardsItsName() async throws {
+        let model = makeModel(search: StubPinSearch(.success("新路")))
+        let request = PendingPlaceRequest<Coordinate, Place?>()
+        let place = destination
+        model.picker.focusUnnamedPointOfInterest(at: place.coordinate) { await request.perform(place.coordinate) }
+
+        try await withPendingRequest(request, returning: place) {
+            await model.picker.updatePinName()
+        } whilePending: { coordinate in
+            try #require(coordinate == place.coordinate)
+            model.picker.mapWillMove()
+            model.picker.mapDidStop(at: origin)
+            await model.picker.updatePinName()
+        }
+
+        #expect(model.pinPlace.coordinate == origin)
+        #expect(model.picker.pinAddress == .resolved("新路"))
+    }
+
     @Test func pinAddressFallsBackToCoordinateWhenGeocodingFails() async {
         let model = makeModel(search: StubPinSearch(.failure(StubError())))
         let center = Coordinate(latitude: 31.2304, longitude: 121.4737)

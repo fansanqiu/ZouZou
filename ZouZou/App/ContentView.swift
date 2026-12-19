@@ -270,7 +270,7 @@ struct ContentView: View {
             centerTarget = origin
         }
         .task(id: PinGeocodeKey(center: picker.lastMapCenter, isMoving: picker.isPinMoving,
-                                enabled: picker.isActive)) {
+                                enabled: picker.isActive, pointOfInterestRevision: picker.pointOfInterestRevision)) {
             await picker.updatePinName()
         }
         .onChange(of: model.page) { _, page in
@@ -599,6 +599,8 @@ struct ContentView: View {
     }
 
     private var mapView: some View {
+        let selectPointOfInterest: (@MainActor (MKMapFeatureAnnotation) -> Void)? =
+            canRecenter && plannerMapInteractive ? focusPointOfInterest : nil
         return RouteMapView(
             routes: mapRoutes, selectedRouteID: mapSelectedRouteID,
             origin: mapOrigin, destination: mapDestination,
@@ -627,6 +629,7 @@ struct ContentView: View {
             },
             onCameraMove: { picker.mapWillMove() },
             onCameraIdle: { center in mapCenter = center; picker.mapDidStop(at: center) },
+            onSelectPointOfInterest: selectPointOfInterest,
             onSelectRoute: selectRouteOnMap,
             onNavigationGesture: navigationGesture
         )
@@ -822,14 +825,36 @@ struct ContentView: View {
     /// 点搜索结果：收起键盘、面板回到 200 露出搜索，大头针移到该地点；不进运动设置。
     private func focusSearchResult(_ place: Place) {
         guard model.page == .home else { return }
+        movePicker(to: place.coordinate)
+        withAnimation(motion) { picker.focus(place) }
+    }
+
+    private func focusPointOfInterest(_ feature: MKMapFeatureAnnotation) {
+        guard canRecenter, plannerMapInteractive, CLLocationCoordinate2DIsValid(feature.coordinate) else { return }
+        clearAwaitingAuthorization()
+        recentChoiceTask?.cancel()
+        let coordinate = MapKitCoordinates.fromMap(feature.coordinate)
+        movePicker(to: coordinate)
+        if let place = MapKitPlaceService.place(
+            name: feature.title ?? nil, subtitle: feature.subtitle ?? nil,
+            coordinate: coordinate, category: feature.pointOfInterestCategory
+        ) {
+            withAnimation(motion) { picker.focus(place) }
+        } else {
+            picker.focusUnnamedPointOfInterest(at: coordinate) {
+                try await MapKitPlaceService.resolvePointOfInterest(feature, at: coordinate)
+            }
+        }
+    }
+
+    private func movePicker(to coordinate: Coordinate) {
         isWaitingForRecenter = false
         pickerFocusAnnouncement = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = fallbackDetent }
         didClaimInitialCamera = true
-        centerTarget = place.coordinate
+        centerTarget = coordinate
         pickerFocusRequest += 1
-        withAnimation(motion) { picker.focus(place) }
     }
 
     /// 点一条最近使用：先把地图移到该地点，停一拍再进运动设置。两个动作都发生，地图先动。

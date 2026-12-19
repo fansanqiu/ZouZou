@@ -521,24 +521,20 @@ final class PickerMapCamera: NSObject {
         userClaimedPickerCamera = true
         let animated = input?.reduceMotion == false
         let coordinate = MapKitCoordinates.toMap(target)
-        if let recenterAnnouncement {
-            guard let anchor = pickerAnchor(), !anyPickerGestureActive else { return }
-            pendingRecenter = (coordinate, recenterAnnouncement)
-            let point = map.convert(coordinate, toPointTo: map)
-            if hypot(point.x - anchor.x, point.y - anchor.y) < 0.5 {
-                reportIdle(on: map)
-                return
-            }
-            guard let camera = PlannerMapCamera.pinnedCamera(on: map, pin: coordinate, at: anchor,
-                                                            distance: nil, heading: nil) else {
-                pendingRecenter = nil
-                reportIdle(on: map)
-                return
-            }
-            map.setCamera(camera, animated: animated)
-        } else {
-            align(coordinate, toPinOn: map, animated: animated)
+        guard let anchor = pickerAnchor(), !anyPickerGestureActive else { return }
+        if let recenterAnnouncement { pendingRecenter = (coordinate, recenterAnnouncement) }
+        let point = map.convert(coordinate, toPointTo: map)
+        if hypot(point.x - anchor.x, point.y - anchor.y) < 0.5 {
+            reportIdle(on: map)
+            return
         }
+        guard let camera = PlannerMapCamera.pinnedCamera(on: map, pin: coordinate, at: anchor,
+                                                        distance: nil, heading: nil) else {
+            pendingRecenter = nil
+            reportIdle(on: map)
+            return
+        }
+        map.setCamera(camera, animated: animated)
         // Animated moves report idle from regionDidChange.
         if !animated { reportIdle(on: map) }
     }

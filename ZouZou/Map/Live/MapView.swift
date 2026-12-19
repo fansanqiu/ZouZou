@@ -33,6 +33,7 @@ struct RouteMapView: UIViewRepresentable {
     let onUserCameraGesture: () -> Void
     let onCameraMove: () -> Void
     let onCameraIdle: (Coordinate) -> Void
+    var onSelectPointOfInterest: (@MainActor (MKMapFeatureAnnotation) -> Void)?
     let onSelectRoute: (UUID) -> Void
     let onNavigationGesture: (NavigationGesture) -> Void
 
