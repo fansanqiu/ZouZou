@@ -16,7 +16,7 @@ struct ErrorAlert: ViewModifier {
             get: { plannerError != nil || isPresented }, set: { if !$0 { close() } }
         )) {
             if let notice {
-                Button("在设置中打开", action: settings)
+                Button(LocationNotice.settingsButtonTitle, action: settings)
                 Button(notice.cancelLabel, role: .cancel, action: close)
             } else {
                 Button("好", action: dismiss)

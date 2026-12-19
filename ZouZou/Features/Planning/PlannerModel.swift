@@ -10,7 +10,7 @@ enum PlannerPage: Equatable {
     case failed
 }
 
-/// 首页定位入口与「定位未开启」弹窗的唯一文案来源：入口标签、弹窗标题、描述、取消按钮和设置去向都从这里来。
+/// 首页地图上方定位入口与「定位服务已关闭」弹窗的唯一文案来源：入口标签、弹窗标题、描述、取消按钮和设置去向都从这里来。
 struct LocationNotice: Equatable, Sendable {
     var entryLabel: String
     var title: String
@@ -19,51 +19,35 @@ struct LocationNotice: Equatable, Sendable {
     var settingsDestination: SettingsDestination
 
     enum SettingsDestination: Equatable, Sendable {
-        /// 走走的系统设置页；系统定位总开关没有公开深链，真正路径写在 `detail` 里。
+        /// 走走的系统设置页；系统定位总开关没有公开深链。
         case app
     }
 }
 
 private extension LocationNotice {
-    static let denied = LocationNotice(
-        entryLabel: "未开启定位",
-        title: "未开启定位",
-        detail: "仍可把地图上的点设为起点继续规划；实时导航需要定位。",
-        cancelLabel: "这次先不开启",
-        settingsDestination: .app
-    )
-
-    static let servicesOff = LocationNotice(
+    static let unavailable = LocationNotice(
         entryLabel: "定位服务已关闭",
-        title: "定位服务已关闭",
-        detail: "在「设置 › 隐私与安全性 › 定位服务」打开它。仍可把地图上的点设为起点继续规划；实时导航需要定位。",
-        cancelLabel: "先不开定位服务",
-        settingsDestination: .app
-    )
-
-    static let approximate = LocationNotice(
-        entryLabel: "只开启了大致位置",
-        title: "只开启了大致位置",
-        detail: "在「设置 › 隐私与安全性 › 定位服务 › 走走」打开「精确位置」。仍可把地图上的点设为起点继续规划；实时导航需要精确位置。",
-        cancelLabel: "先不开精确位置",
+        title: "使用当前应用需打开定位服务。",
+        detail: "打开定位服务后，你将获得导航、行程规划",
+        cancelLabel: "保持定位关闭",
         settingsDestination: .app
     )
 }
 
 extension LocationNotice {
-    /// 定位状态对应的提示：首页入口与点“去这里”被挡住时都从这里取。
-    /// 未决定和精确位置不提示。
+    static let settingsButtonTitle = "在“设置”中打开"
+
+    /// 定位状态对应的提示：地图上方定位入口、点“回到原点”和点“去这里”被挡住时都从这里取。
+    /// 未决定和精确位置不提示；拒绝、受限、服务关闭和大致位置统一用同一份文案。
     static func forState(_ state: LocationState) -> LocationNotice? {
         switch state {
         case .notDetermined, .precise: nil
-        case .denied, .restricted: .denied
-        case .servicesOff: .servicesOff
-        case .approximate: .approximate
+        case .denied, .restricted, .servicesOff, .approximate: .unavailable
         }
     }
 }
 
-/// 点“去这里”被定位挡住的原因。三种权限问题换成「定位未开启」的统一提示，其余是通用错误。
+/// 点“去这里”或“回到原点”被定位挡住的原因。权限异常统一换成「定位服务已关闭」弹窗提示，其余是通用错误。
 enum PlannerLocationError: Equatable {
     case denied, preciseRequired, servicesOff
 
@@ -77,13 +61,9 @@ enum PlannerLocationError: Equatable {
         }
     }
 
-    /// 每一种都换成「定位未开启」这类统一提示，没有「重试／取消」那一档。
+    /// 每一种都换成统一的「定位服务已关闭」弹窗提示，没有「重试／取消」那一档。
     var notice: LocationNotice {
-        switch self {
-        case .denied: LocationNotice.denied
-        case .servicesOff: LocationNotice.servicesOff
-        case .preciseRequired: LocationNotice.approximate
-        }
+        .unavailable
     }
 }
 
@@ -325,18 +305,18 @@ final class PlannerModel {
     /// 刻度尺显示的时长：记住的时长低于最短时间时显示最短时间，但不改写记住的时长。
     var settingsDuration: Int { max(rememberedDuration, settingsMinimum) }
 
-    /// 刻度尺能否拖动：等最短时间时不能；最短时间已到 12 小时也不能。
+    /// 刻度尺能否拖动：等最短时间时不能；最短时间已到 8 小时也不能。
     var canAdjustDuration: Bool {
         settingsFloor != .loading && settingsMinimum < TargetDuration.maximum
     }
 
-    /// 刻度尺下方的小字：只在等最短时间或超出 12 小时时出现，正常状态不占一行。
+    /// 刻度尺下方的小字：只在等最短时间或超出 8 小时时出现，正常状态不占一行。
     var durationRangeText: String? {
         switch settingsFloor {
         case .loading:
             return "正在算最短时间…"
         case .ready(let minutes) where minutes > TargetDuration.maximum:
-            return "直达也要 \(TargetDuration.label(minutes))，已超过 12 小时"
+            return "直达也要 \(TargetDuration.label(minutes))，已超过 8 小时"
         default:
             return nil
         }
@@ -550,10 +530,9 @@ final class PlannerModel {
         return selectedPlace != nil
     }
 
-    /// 运动设置标题下的小字：只在等位置或绕圈时出现，正常选点不重复终点名和距离。
+    /// 运动设置标题下的小字：只在等位置时出现，正常选点和绕圈均不显示。
     var settingsSubtitle: String? {
         if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
-        if isLoop { return "家门口绕圈" }
         return nil
     }
 

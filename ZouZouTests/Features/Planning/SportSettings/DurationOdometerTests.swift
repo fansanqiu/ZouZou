@@ -72,5 +72,20 @@ struct DurationOdometerTests {
         let tenHoursSize = tenHoursHost.sizeThatFits(in: CGSize(width: 400, height: 120))
         #expect(tenHoursSize.width > baseline.width)
         #expect(abs(tenHoursSize.height - baseline.height) < 0.01)
+
+        // 满 10 小时展开十位后：高度应与单列等宽数字一致（无基线错位撑高），且宽度恰好增加一个完整数字列宽，即使外层带缩放修饰符也不压缩个位。
+        let singleDigitSize = UIHostingController(rootView: Text("8").font(font))
+            .sizeThatFits(in: CGSize(width: 400, height: 120))
+        #expect(abs(tenHoursSize.height - singleDigitSize.height) < 0.5)
+        #expect(abs((tenHoursSize.width - baseline.width) - singleDigitSize.width) < 0.5)
+
+        let scaledTenHoursHost = UIHostingController(
+            rootView: DurationOdometerView(targetMinutes: 629, numberFont: font)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        )
+        let scaledTenHoursSize = scaledTenHoursHost.sizeThatFits(in: CGSize(width: 400, height: 120))
+        #expect(abs(scaledTenHoursSize.width - tenHoursSize.width) < 0.01)
+        #expect(abs(scaledTenHoursSize.height - tenHoursSize.height) < 0.01)
     }
 }

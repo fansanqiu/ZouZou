@@ -1,10 +1,10 @@
 import Foundation
 
-/// 期望总耗时：刻度尺按 1 分钟一格拖动，10 分钟到 12 小时。
+/// 期望总耗时：刻度尺按 1 分钟一格拖动，10 分钟到 8 小时。
 enum TargetDuration {
     static let initial = 30
     static let minimum = 10
-    static let maximum = 720
+    static let maximum = 480
 
     static func sanitized(_ minutes: Int) -> Int {
         min(maximum, max(minimum, minutes))

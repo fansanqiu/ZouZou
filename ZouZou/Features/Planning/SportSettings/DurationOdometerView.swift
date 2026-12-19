@@ -138,6 +138,8 @@ struct DurationOdometerView: View {
         Text(text)
             .font(.title3.weight(.semibold))
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private func resetSpeeds() {
@@ -181,8 +183,9 @@ struct DurationOdometerView: View {
             smoothedMinutes = targetMinutes
             velocity = 0
             if minuteOnesSpeed < 0.2 { minuteOnesSpeed = 0 }
-            if lagged.isSettled(nextOdometer) { lagged.snap(to: nextOdometer) }
-            if minuteOnesSpeed == 0 && lagged.isSettled(nextOdometer) {
+            let finalOdometer = DurationOdometer(minutes: targetMinutes)
+            if lagged.isSettled(finalOdometer) { lagged.snap(to: finalOdometer) }
+            if minuteOnesSpeed == 0 && lagged.isSettled(finalOdometer) {
                 lastTick = nil
             }
         } else {
@@ -229,8 +232,11 @@ private struct LaggedColumns {
             }
             positions[i] = x
             velocities[i] = v
-            let raw = abs(x - before) / dt * Self.speedBoost
-            speeds[i] += (raw - speeds[i]) * blend
+            // 接近目标整格时提前收掉拖影速度，避免高位数字已经落稳后拖影/模糊才延迟消失。
+            let landingEnvelope = min(1.0, max(0.0, (abs(goals[i] - x) - 0.04) / 0.22))
+            let raw = abs(x - before) / dt * Self.speedBoost * landingEnvelope
+            let speedBlend = raw < speeds[i] ? (1.0 - exp(-dt / 0.018)) : blend
+            speeds[i] += (raw - speeds[i]) * speedBlend
         }
         hourTens = positions[0]; hourOnes = positions[1]; minuteTens = positions[2]
         hourTensSpeed = speeds[0]; hourOnesSpeed = speeds[1]; minuteTensSpeed = speeds[2]
@@ -240,6 +246,7 @@ private struct LaggedColumns {
         abs(hourTens - target.hourTens) < 0.004 && abs(hourOnes - target.hourOnes) < 0.004
             && abs(minuteTens - target.minuteTens) < 0.004
             && velocities.allSatisfy { abs($0) < 0.02 }
+            && hourTensSpeed < 0.2 && hourOnesSpeed < 0.2 && minuteTensSpeed < 0.2
     }
 
     mutating func snap(to target: DurationOdometer) {
@@ -283,6 +290,7 @@ private struct OdometerDigitWheel: View {
         // 以隐藏的等宽数字 "8" 锁定单列宽度与基线，任意数字滚动都不改变外框尺寸。
         Text("8")
             .font(font)
+            .fixedSize()
             .hidden()
             .accessibilityHidden(true)
             .overlay {
@@ -291,11 +299,10 @@ private struct OdometerDigitWheel: View {
                     let step = size.height * 0.68
                     let bleed: CGFloat = 8
                     let base = Int(position.rounded())
-                    // 滚动时上下各叠两层同字副本做纵向拖影；静止时只留清晰的一层。
-                    let layers: [Int] = trail < 0.3 ? [0] : [-2, -1, 0, 1, 2]
                     let progress = min(1, trail / 10)
+                    // 保持 5 层节点常驻（静止时副本格透明度为 0），避免结构增删引发上下边缘瞬闪。
                     ZStack {
-                        ForEach(layers, id: \.self) { layer in
+                        ForEach([-2, -1, 0, 1, 2], id: \.self) { layer in
                             digitColumn(step: step, base: base)
                                 .offset(y: CGFloat(layer) * trail * 0.8)
                                 .opacity(Self.layerOpacity(layer, progress: progress))
@@ -327,26 +334,26 @@ private struct OdometerDigitWheel: View {
             ForEach((base - 1)...(base + 1), id: \.self) { index in
                 let delta = Double(index) - position
                 let digit = DurationOdometer.digit(for: index, radix: radix)
-                if abs(delta) < 0.995 && !(hidesZero && digit == 0) {
-                    let normalized = min(1.0, abs(delta) / 0.995)
-                    Text("\(digit)")
-                        .font(font)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .scaleEffect(x: 1.0 - 0.08 * normalized * normalized, y: max(0.52, cos(normalized * 1.02)))
-                        .opacity(1 - pow(normalized, 2.0))
-                        .offset(y: CGFloat(delta) * step)
-                }
+                let visible = abs(delta) < 0.995 && !(hidesZero && digit == 0)
+                let normalized = min(1.0, abs(delta) / 0.995)
+                Text("\(digit)")
+                    .font(font)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .scaleEffect(x: 1.0 - 0.08 * normalized * normalized, y: max(0.52, cos(normalized * 1.02)))
+                    .opacity(visible ? (1 - pow(normalized, 2.0)) : 0)
+                    .offset(y: CGFloat(delta) * step)
             }
         }
     }
 
-    /// 越滚越淡：核心格从 1 降到 0.28，副本格保持低透明度，整列读作一条灰带。
+    /// 越滚越淡：核心格从 1 降到 0.28，副本格随拖影进度从 0 平滑淡入淡出，停滚时不突兀消失。
     private static func layerOpacity(_ layer: Int, progress: Double) -> Double {
+        let sideFade = min(1, max(0, progress) / 0.18)
         switch abs(layer) {
         case 0: return 1 - 0.72 * progress
-        case 1: return 0.30 * (0.6 + 0.4 * progress)
-        default: return 0.14 * (0.6 + 0.4 * progress)
+        case 1: return 0.30 * (0.6 + 0.4 * progress) * sideFade
+        default: return 0.14 * (0.6 + 0.4 * progress) * sideFade
         }
     }
 }
@@ -368,5 +375,19 @@ private struct CollapsibleDigitSlotLayout: Layout {
             anchor: .topLeading,
             proposal: ProposedViewSize(full)
         )
+    }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? {
+        guard let subview = subviews.first else { return nil }
+        let full = subview.sizeThatFits(.unspecified)
+        let dimensions = subview.dimensions(in: ProposedViewSize(full))
+        guard let value = dimensions[explicit: guide] else { return nil }
+        return bounds.minY + value
     }
 }

@@ -21,7 +21,6 @@ struct DestinationPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.openURL) private var openURL
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
@@ -44,8 +43,6 @@ struct DestinationPickerView: View {
         }
         .animation(motion, value: picker.searchResults.map(\.id))
         .animation(motion, value: model.homeRecents.map(\.id))
-        // 定位入口出现与消失：开启「减弱动效」时不做动画。
-        .animation(reduceMotion ? nil : Animation.default, value: model.locationNotice)
         .animation(reduceMotion ? nil : Animation.default, value: model.isLocatingCurrentLocation)
     }
 
@@ -125,9 +122,7 @@ struct DestinationPickerView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let notice = model.locationNotice {
-            locationEntry(notice)
-        } else if model.isLocatingCurrentLocation {
+        if model.isLocatingCurrentLocation {
             Text("正在找你的位置…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -145,41 +140,6 @@ struct DestinationPickerView: View {
     /// 搜索词非空时显示搜索结果。
     private var isSearchActive: Bool {
         picker.hasSearchQuery
-    }
-
-    /// 搜索框下方的玻璃胶囊：说明缺哪一种定位条件，点它打开走走的系统设置页。
-    private func locationEntry(_ notice: LocationNotice) -> some View {
-        Button {
-            openSettings(notice.settingsDestination)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "location.slash")
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                Text(notice.entryLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .modifier(GlassCapsuleSurface(reduceTransparency: reduceTransparency))
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // 读屏一次念完状态和它带来的后果。
-        .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
-        .accessibilityHint("打开走走的系统设置")
-    }
-
-    /// 设置去向：走走的系统设置页；系统定位总开关没有公开深链。
-    private func openSettings(_ destination: LocationNotice.SettingsDestination) {
-        switch destination {
-        case .app:
-            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-            openURL(url)
-        }
     }
 
     /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名。
@@ -424,12 +384,15 @@ enum PickerLayout {
 
 /// 搜索框和定位入口共用的玻璃胶囊底：`.regular in: .capsule`；
 /// 开启「减弱透明度」时退回实底胶囊，保住对比度。
-private struct GlassCapsuleSurface: ViewModifier {
+struct GlassCapsuleSurface: ViewModifier {
     let reduceTransparency: Bool
+    var isInteractive: Bool = false
 
     func body(content: Content) -> some View {
         if reduceTransparency {
             content.background(Color(.tertiarySystemFill), in: .capsule)
+        } else if isInteractive {
+            content.glassEffect(.regular.interactive(), in: .capsule)
         } else {
             content.glassEffect(.regular, in: .capsule)
         }

@@ -5,27 +5,11 @@ import Testing
 @testable import ZouZou
 
 /// 期望文案直接照产品规格写死，不从实现的常量抄。
-private let deniedLocationNotice = LocationNotice(
-    entryLabel: "未开启定位",
-    title: "未开启定位",
-    detail: "仍可把地图上的点设为起点继续规划；实时导航需要定位。",
-    cancelLabel: "这次先不开启",
-    settingsDestination: .app
-)
-
-private let servicesOffLocationNotice = LocationNotice(
+private let unavailableLocationNotice = LocationNotice(
     entryLabel: "定位服务已关闭",
-    title: "定位服务已关闭",
-    detail: "在「设置 › 隐私与安全性 › 定位服务」打开它。仍可把地图上的点设为起点继续规划；实时导航需要定位。",
-    cancelLabel: "先不开定位服务",
-    settingsDestination: .app
-)
-
-private let approximateLocationNotice = LocationNotice(
-    entryLabel: "只开启了大致位置",
-    title: "只开启了大致位置",
-    detail: "在「设置 › 隐私与安全性 › 定位服务 › 走走」打开「精确位置」。仍可把地图上的点设为起点继续规划；实时导航需要精确位置。",
-    cancelLabel: "先不开精确位置",
+    title: "使用当前应用需打开定位服务。",
+    detail: "打开定位服务后，你将获得导航、行程规划",
+    cancelLabel: "保持定位关闭",
     settingsDestination: .app
 )
 
@@ -212,10 +196,10 @@ struct PlannerModelTests {
 
     @Test(arguments: [
         (LocationState.notDetermined, nil as String?),
-        (.denied, "未开启定位"),
-        (.restricted, "未开启定位"),
+        (.denied, "定位服务已关闭"),
+        (.restricted, "定位服务已关闭"),
         (.servicesOff, "定位服务已关闭"),
-        (.approximate(Coordinate(latitude: 0, longitude: 0)), "只开启了大致位置"),
+        (.approximate(Coordinate(latitude: 0, longitude: 0)), "定位服务已关闭"),
     ])
     func cannotPlanWithoutPreciseLocation(state: LocationState, entryLabel: String?) async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
@@ -329,7 +313,7 @@ struct PlannerModelTests {
         #expect(makeBareModel(preferences: preferences).durationMinutes == 37)
     }
 
-    @Test(arguments: [(721, 720), (241, 241), (105, 105), (5, 10), (72, 72), (73, 73)])
+    @Test(arguments: [(481, 480), (241, 241), (105, 105), (5, 10), (72, 72), (73, 73)])
     func rememberedDurationIsClampedWithoutRounding(stored: Int, expected: Int) {
         let preferences = isolatedPreferences()
         preferences.set(stored, forKey: "duration")
@@ -339,10 +323,10 @@ struct PlannerModelTests {
     @Test func durationOutsideRangeCannotBeChosen() {
         let model = makeBareModel(preferences: isolatedPreferences())
         model.chooseDuration(9)
-        model.chooseDuration(721)
+        model.chooseDuration(481)
         #expect(model.durationMinutes == 30)
-        model.chooseDuration(720)
-        #expect(model.durationMinutes == 720)
+        model.chooseDuration(480)
+        #expect(model.durationMinutes == 480)
     }
 
     @Test(arguments: [(0, 10), (360, 10), (1_390, 24), (1_440, 24), (1_836, 31), (48_000, 800)] as [(Double, Int)])
@@ -354,7 +338,7 @@ struct PlannerModelTests {
         #expect(TargetDuration.floor(directSeconds: 1_440.000_000_1) == 24)
     }
 
-    @Test(arguments: [(45, "45 分钟"), (60, "1 小时"), (95, "1 小时 35 分"), (120, "2 小时"), (720, "12 小时")] as [(Int, String)])
+    @Test(arguments: [(45, "45 分钟"), (60, "1 小时"), (95, "1 小时 35 分"), (120, "2 小时"), (480, "8 小时"), (720, "12 小时")] as [(Int, String)])
     func durationLabelSwitchesToHoursFromSixtyMinutes(minutes: Int, expected: String) {
         #expect(TargetDuration.label(minutes) == expected)
     }
@@ -390,6 +374,25 @@ struct PlannerModelTests {
         #expect(near.outerLift > farUnselected.outerLift)
         // 同级刻度下，指针左侧（已选区间）比右侧（未选区间）更清晰明亮。
         #expect(farSelected.opacity > farUnselected.opacity)
+
+        // 所有层级刻度沿同一条内弧齐平，长短差异全部向外侧延伸。
+        let major = DurationArcTickStyle.resolve(minute: 30, delta: -10, waveEnergy: 0, reduceMotion: false)
+        let middle = DurationArcTickStyle.resolve(minute: 35, delta: -10, waveEnergy: 0, reduceMotion: false)
+        let minor = DurationArcTickStyle.resolve(minute: 32, delta: -10, waveEnergy: 0, reduceMotion: false)
+        #expect(major.innerDepth == middle.innerDepth)
+        #expect(middle.innerDepth == minor.innerDepth)
+        #expect(minor.innerDepth == centerActive.innerDepth)
+        #expect(major.outerLift > middle.outerLift)
+        #expect(middle.outerLift > minor.outerLift)
+    }
+
+    @Test(arguments: [
+        (10, "10"), (20, "20"), (50, "50"), (60, "1h"),
+        (70, "10"), (80, "20"), (110, "50"), (120, "2h"),
+        (470, "50"), (480, "8h"),
+    ] as [(Int, String)])
+    func durationArcTickLabelCyclesMinutesAndShowsHours(minute: Int, expected: String) {
+        #expect(DurationArcTickStyle.label(for: minute) == expected)
     }
 
     @Test func changingDurationClearsBatch() async {
@@ -628,7 +631,7 @@ struct PlannerModelTests {
             preferences: isolatedPreferences(),
             locationState: .denied
         )
-        #expect(model.locationNotice?.entryLabel == "未开启定位")
+        #expect(model.locationNotice?.entryLabel == "定位服务已关闭")
         model.picker.mapWillMove()
         #expect(model.picker.isPinMoving)
         model.picker.mapDidStop(at: center)
@@ -888,22 +891,22 @@ struct PlannerModelTests {
         #expect(model.canAdjustDuration)
     }
 
-    @Test func shortestTimeOverTwelveHoursLocksRuler() async {
-        // 跑步 6 分/公里：直达 130 公里 = 780 分钟。
-        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 130_000)))
+    @Test func shortestTimeOverEightHoursLocksRuler() async {
+        // 跑步 6 分/公里：直达 90 公里 = 540 分钟。
+        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 90_000)))
         let model = makeSettingsModel(routes: routes)
         await model.floorTask?.value
-        #expect(model.settingsDuration == 780)
+        #expect(model.settingsDuration == 540)
         #expect(!model.canAdjustDuration)
         #expect(model.canConfirmSettings)
-        #expect(model.durationRangeText == "直达也要 13 小时，已超过 12 小时")
+        #expect(model.durationRangeText == "直达也要 9 小时，已超过 8 小时")
     }
 
     @Test func loopUsesTenMinuteFloorWithoutRequest() {
         let routes = StubRouteProvider(direct: .failure(StubError()))
         let model = makeSettingsModel(routes: routes, place: Place.pin(at: Coordinate(latitude: 0.001, longitude: 0)))
         #expect(model.settingsFloor == .ready(10))
-        #expect(model.settingsSubtitle == "家门口绕圈")
+        #expect(model.settingsSubtitle == nil)
         #expect(model.canConfirmSettings)
         #expect(routes.directRequestCount == 0)
     }
@@ -1206,16 +1209,17 @@ struct PlannerModelTests {
 
     @Test(arguments: [
         (LocationState.notDetermined, nil as LocationNotice?),
-        (.denied, deniedLocationNotice),
-        (.restricted, deniedLocationNotice),
-        (.servicesOff, servicesOffLocationNotice),
-        (.approximate(nil), approximateLocationNotice),
+        (.denied, unavailableLocationNotice),
+        (.restricted, unavailableLocationNotice),
+        (.servicesOff, unavailableLocationNotice),
+        (.approximate(nil), unavailableLocationNotice),
         (.precise(nil), nil),
         (.precise(Coordinate(latitude: 31.2, longitude: 121.6)), nil),
     ])
     func locationNoticeComesOnlyFromLocationState(state: LocationState, expected: LocationNotice?) {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())), locationState: state)
         #expect(model.locationNotice == expected)
+        #expect(LocationNotice.settingsButtonTitle == "在“设置”中打开")
     }
 
     @Test func locatingCurrentLocationIsPlainTextAndOffersNoEntry() {
@@ -1247,9 +1251,9 @@ struct PlannerModelTests {
     // MARK: - 统一的定位未开启提示
 
     @Test(arguments: [
-        (PlannerLocationError.denied, deniedLocationNotice),
-        (.servicesOff, servicesOffLocationNotice),
-        (.preciseRequired, approximateLocationNotice),
+        (PlannerLocationError.denied, unavailableLocationNotice),
+        (.servicesOff, unavailableLocationNotice),
+        (.preciseRequired, unavailableLocationNotice),
     ])
     func locationBlockedFailuresOnlyTurnPermissionProblemsIntoTheLocationNotice(
         error: PlannerLocationError, expected: LocationNotice
