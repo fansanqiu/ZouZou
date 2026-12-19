@@ -130,7 +130,7 @@ struct SportSettingsView: View {
             DurationArcRuler(
                 minutes: model.settingsDuration,
                 minimum: model.settingsMinimum,
-                // 最短时间超过 12 小时时刻度尺锁定在最短时间上，刻度仍要画到那里。
+                // 最短时间超过 8 小时时刻度尺锁定在最短时间上，刻度仍要画到那里。
                 maximum: max(TargetDuration.maximum, model.settingsMinimum),
                 isEnabled: model.canAdjustDuration,
                 onPreview: { liveMinutes = $0 },
@@ -161,8 +161,6 @@ struct SportSettingsView: View {
         let accessible = typeSize.isAccessibilitySize
         let numberFont = (accessible ? Font.largeTitle.bold() : .system(size: 52, weight: .bold)).monospacedDigit()
         return DurationOdometerView(targetMinutes: targetMinutes, numberFont: numberFont)
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
             .frame(minHeight: 62)
             .accessibilityHidden(true)
     }

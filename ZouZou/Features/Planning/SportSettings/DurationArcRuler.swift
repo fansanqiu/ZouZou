@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 弧形时长刻度尺：指针固定在顶部中央，左右拖动让刻度在指针下转动；松手带惯性并吸附到整分钟。
-/// 每 1 分钟一格，每 5 分钟中长刻度，每 10 分钟长刻度并标数字，整点标「1 小时」等。
+/// 每 1 分钟一格，每 5 分钟中长刻度，每 10 分钟长刻度并标数字：每小时内循环标 10–50，整点标 1h、2h 等。
 struct DurationArcRuler: View {
     let minutes: Int
     let minimum: Int
@@ -67,10 +67,13 @@ struct DurationArcRuler: View {
                         startPoint: .leading, endPoint: .trailing
                     )
                 }
+                // 指针内端与刻度内弧齐平，仅向外侧高出刻度，按住/滑动时也只向外伸长。
+                let pointerHeight = 32 + CGFloat(activeWave) * 2
+                let pointerBottom = Self.topInset + CGFloat(DurationArcTickStyle.innerArcDepth) + 0.9
                 Capsule()
                     .fill(Color.accentColor)
-                    .frame(width: 3.5, height: 35 + CGFloat(activeWave) * 2)
-                    .padding(.top, 2.5)
+                    .frame(width: 3.5, height: pointerHeight)
+                    .padding(.top, pointerBottom - pointerHeight)
                     .allowsHitTesting(false)
             }
             .onChange(of: timeline.date) { _, now in
@@ -305,9 +308,12 @@ struct DurationArcRuler: View {
 
 /// 单根刻度在距离中心指针 `delta` 分钟处的几何与明暗形态：靠近指针呈高斯波峰向外隆起，已选侧（左）比未选侧（右）更亮。
 struct DurationArcTickStyle: Equatable {
-    /// 刻度外端相对基准弧半径向外隆起的高度（pt）。
+    /// 所有刻度共享的内弧深度（相对基准弧向内偏移，pt）：整条刻度尺沿内端齐平。
+    static let innerArcDepth: Double = 14.0
+
+    /// 刻度外端相对基准弧半径向外延伸的高度（pt）。
     let outerLift: Double
-    /// 刻度内端相对基准弧半径向内延伸的长度（pt）。
+    /// 刻度内端相对基准弧半径向内延伸的深度（pt）；所有层级统一为 `innerArcDepth`。
     let innerDepth: Double
     /// 刻度线宽（pt）。
     let lineWidth: Double
@@ -315,6 +321,14 @@ struct DurationArcTickStyle: Equatable {
     let opacity: Double
     /// 整十刻度数字标签基于 `.label` 的不透明度（0...1）。
     let labelOpacity: Double
+
+    /// 整十刻度的显示文案：整点标 `1h`、`2h`…，其余按当前小时内分钟数循环标 `10`–`50`。
+    static func label(for minute: Int) -> String {
+        if minute > 0, minute.isMultiple(of: 60) {
+            return "\(minute / 60)h"
+        }
+        return "\(minute % 60)"
+    }
 
     static func resolve(minute: Int, delta: Double, waveEnergy: Double, reduceMotion: Bool) -> DurationArcTickStyle {
         let isMajor = minute.isMultiple(of: 10)
@@ -325,11 +339,10 @@ struct DurationArcTickStyle: Equatable {
         let bell = exp(-0.5 * (delta * delta) / (sigma * sigma))
         let peakLift = reduceMotion ? 8.0 : (8.5 + 4.5 * clampedEnergy)
 
-        let baseOuter = isMajor ? 2.2 : (isMiddle ? 1.1 : 0.0)
-        let outerLift = baseOuter * (1.0 - 0.55 * bell) + bell * peakLift
-
-        let baseInner = isMajor ? 12.5 : (isMiddle ? 9.5 : 7.0)
-        let innerDepth = baseInner + bell * 1.5
+        // 内端统一落在同一条内弧（innerArcDepth）上，1/5/10 分钟层级与中心波峰全部向外侧生长。
+        let baseLength = isMajor ? 15.5 : (isMiddle ? 11.0 : 7.0)
+        let outerLift = (baseLength - innerArcDepth) + bell * peakLift
+        let innerDepth = innerArcDepth
 
         let baseWidth = isMajor ? 1.9 : (isMiddle ? 1.45 : 1.05)
         let lineWidth = baseWidth + bell * 0.35
@@ -396,7 +409,7 @@ private struct ArcTicksCanvas: View {
                 )
 
                 if minute.isMultiple(of: 10) {
-                    let label = minute.isMultiple(of: 60) ? "\(minute / 60) 小时" : "\(minute)"
+                    let label = DurationArcTickStyle.label(for: minute)
                     let text = context.resolve(
                         Text(label)
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())

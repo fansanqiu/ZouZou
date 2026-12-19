@@ -82,6 +82,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init() {
         // 定位和地图读同一个 LocationService：这里建一次，两边共用。
@@ -138,6 +139,9 @@ struct ContentView: View {
     private var recenterLocationBlock: PlannerLocationError? {
         let error = PlannerLocationError(blocked: location.state)
         return error == .preciseRequired ? nil : error
+    }
+    private var showsLocationNoticeButton: Bool {
+        canRecenter && model.locationNotice != nil
     }
 
     /// 算路中或失败：内容显示在地图上的卡片里，不弹面板。
@@ -560,6 +564,13 @@ struct ContentView: View {
                     .transition(slide(from: .top))
             }
         }
+        .overlay(alignment: .top) {
+            if showsLocationNoticeButton, let notice = model.locationNotice {
+                locationNoticeButton(notice)
+                    .padding(.top, isWideLayout ? 12 : geometry.topSafeInset + 8)
+                    .transition(slide(from: .top))
+            }
+        }
         .overlay {
             if isPickingDestination, summary == nil, startTransition == nil {
                 RecenterButtonLayer(
@@ -584,6 +595,7 @@ struct ContentView: View {
         .coordinateSpace(.named(Self.mapSpace))
         .animation(motion, value: navigation.isActive)
         .animation(motion, value: model.page)
+        .animation(reduceMotion ? nil : motion, value: showsLocationNoticeButton)
     }
 
     private var mapView: some View {
@@ -658,6 +670,32 @@ struct ContentView: View {
             includesTurnCard: navigationMapMode != .hidesMap,
             navigationActive: navigation.isActive
         )
+    }
+
+    /// 地图正上方居中的玻璃胶囊：定位异常时显示「定位服务已关闭 >」，点击触发统一弹窗。
+    private func locationNoticeButton(_ notice: LocationNotice) -> some View {
+        Button {
+            if let error = PlannerLocationError(blocked: model.locationState) {
+                locationBlockedError = error
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(notice.entryLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .modifier(GlassCapsuleSurface(reduceTransparency: reduceTransparency, isInteractive: true))
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
+        .accessibilityHint("查看开启定位服务的说明")
     }
 
     private func openAppSettings() {
