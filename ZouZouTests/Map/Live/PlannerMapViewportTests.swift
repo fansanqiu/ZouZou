@@ -1,5 +1,7 @@
-import SwiftUI
+import CoreLocation
 import Foundation
+import MapKit
+import SwiftUI
 import Testing
 import UIKit
 @testable import ZouZou

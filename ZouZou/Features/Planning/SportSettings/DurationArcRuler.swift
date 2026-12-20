@@ -1,6 +1,8 @@
+import Foundation
 import SwiftUI
+import UIKit
 
-/// 弧形时长刻度尺：指针固定在顶部中央，左右拖动让刻度在指针下转动；松手带惯性并吸附到整分钟。
+/// 水平透镜时长刻度尺：指针固定在中央，左右拖动让刻度在指针下转动；松手带惯性并吸附到整分钟。
 /// 每 1 分钟一格，每 5 分钟中长刻度，每 10 分钟长刻度并标数字：每小时内循环标 10–50，整点标 1h、2h 等。
 struct DurationArcRuler: View {
     let minutes: Int
@@ -10,27 +12,21 @@ struct DurationArcRuler: View {
     let onPreview: (Double?) -> Void
     let onCommit: (Int) -> Void
 
-    static let height: CGFloat = 112
-    /// 每分钟沿弧的间距（pt）。
-    private static let spacing: Double = 9
-    /// 基准弧顶点距容器顶部的内边距（留出波峰向外隆起与指针露出的空间）。
-    private static let topInset: CGFloat = 22
+    /// 在 192pt 基础上，上下各减少 16pt（共减少 32pt）。
+    static let height: CGFloat = 160
+    /// 拖动映射间距（pt/分），匹配中心透镜放大后的视觉步幅以保持跟手。
+    private static let spacing: Double = 11.5
     /// 越界时橡皮筋最多拉出的分钟数。
     private static let rubberLimit: Double = 10
     /// 松手后每毫秒保留的速度比例，让轻拨易于停在相邻几格。
     private static let deceleration = 0.996
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var touching = false
     /// 拖动、惯性或过渡动画期间的实时值；为 nil 时跟随 `minutes`。
     @State private var live: Double?
     @State private var dragStart: Double?
     /// 这次触摸真的改动了时长（拖动过，或按停了惯性）：只有这时才记住新值。
     @State private var interacted = false
-    @State private var isCoasting = false
-    @State private var waveEnergy: Double = 0
-    @State private var waveVelocity: Double = 0
-    @State private var waveLastTick: Date?
     @State private var motion: Task<Void, Never>?
     @State private var minorTickCount = 0
     @State private var majorTickCount = 0
@@ -41,60 +37,41 @@ struct DurationArcRuler: View {
     private var shown: Double { live ?? Double(minutes) }
     private var lower: Double { Double(minimum) }
     private var upper: Double { Double(max(minimum, maximum)) }
-    private var targetWaveEnergy: Double {
-        (!reduceMotion && (touching || dragStart != nil || isCoasting)) ? 1 : 0
-    }
-    private var isWaveSettled: Bool {
-        abs(waveEnergy - targetWaveEnergy) < 0.004 && abs(waveVelocity) < 0.02
-    }
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion || isWaveSettled)) { timeline in
-            let activeWave = reduceMotion ? 0 : waveEnergy
-            ZStack(alignment: .top) {
-                ArcTicksCanvas(
-                    value: shown,
-                    minimum: minimum,
-                    upper: upper,
-                    topInset: Double(Self.topInset),
-                    spacing: Self.spacing,
-                    waveEnergy: activeWave,
-                    reduceMotion: reduceMotion
+        ZStack(alignment: .top) {
+            LinearLensTicksCanvas(
+                value: shown,
+                minimum: minimum,
+                upper: upper
+            )
+            .mask {
+                LinearGradient(
+                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16),
+                            .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
+                    startPoint: .leading, endPoint: .trailing
                 )
-                .mask {
-                    LinearGradient(
-                        stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
-                                .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
-                        startPoint: .leading, endPoint: .trailing
-                    )
-                }
-                // 指针内端与刻度内弧齐平，仅向外侧高出刻度，按住/滑动时也只向外伸长。
-                let pointerHeight = 32 + CGFloat(activeWave) * 2
-                let pointerBottom = Self.topInset + CGFloat(DurationArcTickStyle.innerArcDepth) + 0.9
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 3.5, height: pointerHeight)
-                    .padding(.top, pointerBottom - pointerHeight)
-                    .allowsHitTesting(false)
             }
-            .onChange(of: timeline.date) { _, now in
-                stepWave(at: now)
-            }
+            // 深色高对比中性指针，上下两端均略微超出相邻刻度与基线。
+            Capsule()
+                .fill(Color(uiColor: .label))
+                .frame(width: 3, height: 44)
+                .padding(.top, 51)
+                .allowsHitTesting(false)
         }
-        // 临时调试背景：便于查看横向滚轮可交互区域
-        .background(Color.red.opacity(0.25))
-        .contentShape(Rectangle())
-        .highPriorityGesture(drag, including: isEnabled ? .all : .none)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.75), trigger: minorTickCount)
+        .overlay {
+            // 使用 UIKit 独占拖动手势，阻止外层 Sheet 下拉回弹与 ScrollView 纵向抢占，避免横向拖拽时窗口大小抖动。
+            RulerDragSurface(
+                isEnabled: isEnabled,
+                onTouchDown: handleTouchDown,
+                onDragChanged: handleDragChanged,
+                onDragEnded: handleDragEnded,
+                onDragCancelled: handleDragCancelled
+            )
+        }
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.45), trigger: minorTickCount)
         .sensoryFeedback(.impact(weight: .medium, intensity: 1.0), trigger: majorTickCount)
         .sensoryFeedback(.impact(weight: .heavy), trigger: edgeCount)
-        .onChange(of: touching) { _, isTouching in
-            // GestureState 在拖动被系统手势或视图变化取消时也会复位：就地吸附。
-            if !isTouching, dragStart != nil {
-                dragStart = nil
-                settle(at: shown)
-            }
-        }
         .onChange(of: minutes) { old, new in
             if new == committed {
                 committed = nil
@@ -114,39 +91,54 @@ struct DurationArcRuler: View {
 
     // MARK: - 拖动
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($touching) { _, state, _ in state = true }
-            .onChanged { value in
-                if dragStart == nil {
-                    // 按下即停住惯性；按停本身也算改动。
-                    interacted = motion != nil
-                    stopMotion()
-                    dragStart = shown
-                }
-                guard let start = dragStart else { return }
-                if abs(value.translation.width) >= 1 { interacted = true }
-                update(to: draggedValue(from: start, gesture: value), haptics: true)
-            }
-            .onEnded { value in
-                guard let start = dragStart else { return }
-                dragStart = nil
-                let current = draggedValue(from: start, gesture: value)
-                update(to: current, haptics: true)
-                guard interacted else {
-                    clear()
-                    return
-                }
-                coast(from: current, velocity: -value.velocity.width / Self.spacing)
-            }
+    private func handleTouchDown() {
+        guard isEnabled else { return }
+        if dragStart == nil {
+            // 按下即停住惯性；按停本身也算改动。
+            interacted = motion != nil
+            stopMotion()
+            dragStart = shown
+        }
     }
 
-    private func draggedValue(from start: Double, gesture: DragGesture.Value) -> Double {
+    private func handleDragChanged(translationX: CGFloat, velocityX: CGFloat) {
+        if dragStart == nil {
+            interacted = motion != nil
+            stopMotion()
+            dragStart = shown
+        }
+        guard let start = dragStart else { return }
+        if abs(translationX) >= 1 { interacted = true }
+        update(to: draggedValue(from: start, translationX: translationX, velocityX: velocityX), haptics: true)
+    }
+
+    private func handleDragEnded(translationX: CGFloat, velocityX: CGFloat) {
+        guard let start = dragStart else { return }
+        dragStart = nil
+        let current = draggedValue(from: start, translationX: translationX, velocityX: velocityX)
+        update(to: current, haptics: true)
+        guard interacted else {
+            clear()
+            return
+        }
+        coast(from: current, velocity: -velocityX / Self.spacing)
+    }
+
+    private func handleDragCancelled() {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        if interacted {
+            settle(at: shown)
+        } else {
+            clear()
+        }
+    }
+
+    private func draggedValue(from start: Double, translationX: CGFloat, velocityX: CGFloat) -> Double {
         // 向左拖，刻度左移，时长变大。
-        let translation = gesture.translation.width
-        let raw = start - translation / Self.spacing
-        guard translation != 0, (lower...upper).contains(raw) else { return rubberBanded(raw) }
-        return Self.magnetizedValue(raw, velocity: gesture.velocity.width / Self.spacing)
+        let raw = start - translationX / Self.spacing
+        guard translationX != 0, (lower...upper).contains(raw) else { return rubberBanded(raw) }
+        return Self.magnetizedValue(raw, velocity: velocityX / Self.spacing)
     }
 
     /// 整分钟附近移动得慢，两格之间移动得快；快拖时逐渐恢复线性跟手。
@@ -198,7 +190,6 @@ struct DurationArcRuler: View {
             settle(at: start)
             return
         }
-        isCoasting = true
         motion = Task { @MainActor in
             var value = start
             var speed = velocity
@@ -219,7 +210,6 @@ struct DurationArcRuler: View {
                 }
                 update(to: value, haptics: true)
             }
-            isCoasting = false
             motion = nil
             settle(at: value)
         }
@@ -267,7 +257,6 @@ struct DurationArcRuler: View {
     private func stopMotion() {
         motion?.cancel()
         motion = nil
-        isCoasting = false
     }
 
     private func clear() {
@@ -293,48 +282,15 @@ struct DurationArcRuler: View {
         onCommit(next)
         clear()
     }
-
-    private func stepWave(at now: Date) {
-        let target = targetWaveEnergy
-        let rawDt = waveLastTick.map { now.timeIntervalSince($0) } ?? (1.0 / 60.0)
-        let dt = min(max(rawDt, 1.0 / 240.0), 1.0 / 25.0)
-        waveLastTick = now
-
-        let omega = 24.0
-        let damping = 0.82
-        var x = waveEnergy
-        var v = waveVelocity
-        let accel = omega * omega * (target - x) - 2.0 * damping * omega * v
-        v += accel * dt
-        x += v * dt
-
-        if abs(x - target) < 0.004 && abs(v) < 0.02 {
-            waveEnergy = target
-            waveVelocity = 0
-            waveLastTick = nil
-        } else {
-            waveEnergy = min(1.2, max(0, x))
-            waveVelocity = v
-        }
-    }
 }
 
-// MARK: - 弧形刻度波峰解算与绘制
+// MARK: - 水平直线 + 中心透镜式间距拉伸 + 对称降噪
 
-/// 单根刻度在距离中心指针 `delta` 分钟处的几何与明暗形态：靠近指针呈高斯波峰向外隆起，已选侧（左）比未选侧（右）更亮。
-struct DurationArcTickStyle: Equatable {
-    /// 所有刻度共享的内弧深度（相对基准弧向内偏移，pt）：整条刻度尺沿内端齐平。
-    static let innerArcDepth: Double = 14.0
-
-    /// 刻度外端相对基准弧半径向外延伸的高度（pt）。
-    let outerLift: Double
-    /// 刻度内端相对基准弧半径向内延伸的深度（pt）；所有层级统一为 `innerArcDepth`。
-    let innerDepth: Double
-    /// 刻度线宽（pt）。
+/// 单根刻度视觉解算：左右完全对称，远离中心极轻极淡，靠近中心呈锐利聚焦山峰。
+struct DurationLinearTickStyle: Equatable {
+    let height: Double
     let lineWidth: Double
-    /// 刻度基于 `.label` 的不透明度（0...1）。
     let opacity: Double
-    /// 整十刻度数字标签基于 `.label` 的不透明度（0...1）。
     let labelOpacity: Double
 
     /// 整十刻度的显示文案：整点标 `1h`、`2h`…，其余按当前小时内分钟数循环标 `10`–`50`。
@@ -345,36 +301,31 @@ struct DurationArcTickStyle: Equatable {
         return "\(minute % 60)"
     }
 
-    static func resolve(minute: Int, delta: Double, waveEnergy: Double, reduceMotion: Bool) -> DurationArcTickStyle {
+    static func resolve(minute: Int, delta: Double) -> DurationLinearTickStyle {
         let isMajor = minute.isMultiple(of: 10)
         let isMiddle = !isMajor && minute.isMultiple(of: 5)
 
-        let clampedEnergy = reduceMotion ? 0 : min(1, max(0, waveEnergy))
-        let sigma = 3.8 + 0.7 * clampedEnergy
+        // 收束的中心聚焦钟形曲线（仅指针旁 2–4 格明显隆起，静止与拖动形态一致）。
+        let sigma = 2.4
         let bell = exp(-0.5 * (delta * delta) / (sigma * sigma))
-        let peakLift = reduceMotion ? 8.0 : (8.5 + 4.5 * clampedEnergy)
 
-        // 内端统一落在同一条内弧（innerArcDepth）上，1/5/10 分钟层级与中心波峰全部向外侧生长。
-        let baseLength = isMajor ? 15.5 : (isMiddle ? 11.0 : 7.0)
-        let outerLift = (baseLength - innerArcDepth) + bell * peakLift
-        let innerDepth = innerArcDepth
+        let baseHeight = isMajor ? 22.0 : (isMiddle ? 13.5 : 8.5)
+        let heightBoost = isMajor ? 18.0 : (isMiddle ? 21.0 : 23.0)
+        let height = baseHeight + bell * heightBoost
 
-        let baseWidth = isMajor ? 1.9 : (isMiddle ? 1.45 : 1.05)
-        let lineWidth = baseWidth + bell * 0.35
+        let baseWidth = isMajor ? 1.8 : (isMiddle ? 1.35 : 1.15)
+        let lineWidth = baseWidth + bell * 0.65
 
-        // 指针左侧（delta < 0，已选区间）整体提亮，跨指针 [-0.5, 0.5] 平滑过渡，中心波峰处额外高光。
-        let selectedSide = min(1.0, max(0.0, 0.5 - delta))
-        let unselectedAlpha = isMajor ? 0.44 : (isMiddle ? 0.28 : 0.17)
-        let selectedAlpha = isMajor ? 0.74 : (isMiddle ? 0.54 : 0.38)
-        let baseAlpha = unselectedAlpha + (selectedAlpha - unselectedAlpha) * selectedSide
-        let crestBoost = bell * (0.36 + 0.12 * clampedEnergy)
-        let opacity = min(0.96, baseAlpha + crestBoost)
+        let baseAlpha = isMajor ? 0.36 : (isMiddle ? 0.22 : 0.13)
+        let alphaBoost = isMajor ? 0.56 : 0.64
+        let opacity = min(0.92, baseAlpha + bell * alphaBoost)
 
-        let labelOpacity = min(0.95, 0.44 + 0.22 * selectedSide + bell * 0.30)
+        // 下方标签对准中心时高亮深黑，移开后迅速退成浅灰。
+        let labelBell = exp(-0.5 * (delta * delta) / (3.2 * 3.2))
+        let labelOpacity = 0.22 + 0.74 * labelBell
 
-        return DurationArcTickStyle(
-            outerLift: outerLift,
-            innerDepth: innerDepth,
+        return DurationLinearTickStyle(
+            height: height,
             lineWidth: lineWidth,
             opacity: opacity,
             labelOpacity: labelOpacity
@@ -382,22 +333,26 @@ struct DurationArcTickStyle: Equatable {
     }
 }
 
-private struct ArcTicksCanvas: View {
+private struct LinearLensTicksCanvas: View {
     let value: Double
     let minimum: Int
     let upper: Double
-    let topInset: Double
-    let spacing: Double
-    let waveEnergy: Double
-    let reduceMotion: Bool
+
+    /// 所有刻度共享的水平底线 Y 坐标（随热区顶部减少 16pt 上移；指针底部略微向下探出 3pt 至 y = 95）。
+    private static let baselineY: Double = 92
+    /// 下方水平正立标签的中心 Y 坐标。
+    private static let labelY: Double = 112
+    /// 远离中心时的紧凑基础间距（pt/分）。
+    private static let baseSpacing: Double = 7.5
+    /// 中心透镜处额外撑开的局部间距增量（中心处总间距约 16pt/分）。
+    private static let lensBoost: Double = 8.5
+    /// 透镜水平影响半径（分钟）。
+    private static let lensSigma: Double = 2.6
 
     var body: some View {
         Canvas { context, size in
-            let radius = max(Double(size.width) * 1.15, 360)
-            let center = CGPoint(x: Double(size.width) / 2, y: topInset + radius)
-            let anglePerMinute = spacing / radius
-            let halfAngle = asin(min(1, (Double(size.width) / 2 + 24) / radius))
-            let halfSpan = halfAngle / anglePerMinute
+            let centerX = Double(size.width) / 2
+            let halfSpan = (Double(size.width) / 2 + 28) / Self.baseSpacing
             let first = max(minimum, Int((value - halfSpan).rounded(.down)))
             let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
             guard first <= last else { return }
@@ -405,18 +360,13 @@ private struct ArcTicksCanvas: View {
             let ink = Color(uiColor: .label)
             for minute in first...last {
                 let delta = Double(minute) - value
-                let angle = delta * anglePerMinute
-                let style = DurationArcTickStyle.resolve(
-                    minute: minute,
-                    delta: delta,
-                    waveEnergy: waveEnergy,
-                    reduceMotion: reduceMotion
-                )
-                let outer = Self.point(center: center, radius: radius + style.outerLift, angle: angle)
-                let inner = Self.point(center: center, radius: radius - style.innerDepth, angle: angle)
+                let x = centerX + Self.xOffset(for: delta)
+                guard x >= -24, x <= Double(size.width) + 24 else { continue }
+
+                let style = DurationLinearTickStyle.resolve(minute: minute, delta: delta)
                 var tick = Path()
-                tick.move(to: outer)
-                tick.addLine(to: inner)
+                tick.move(to: CGPoint(x: x, y: Self.baselineY))
+                tick.addLine(to: CGPoint(x: x, y: Self.baselineY - style.height))
                 context.stroke(
                     tick,
                     with: .color(ink.opacity(style.opacity)),
@@ -424,25 +374,149 @@ private struct ArcTicksCanvas: View {
                 )
 
                 if minute.isMultiple(of: 10) {
-                    let label = DurationArcTickStyle.label(for: minute)
+                    let label = DurationLinearTickStyle.label(for: minute)
                     let text = context.resolve(
                         Text(label)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(ink.opacity(style.labelOpacity))
                     )
-                    let anchor = Self.point(center: center, radius: radius - 28, angle: angle)
-                    context.drawLayer { layer in
-                        layer.translateBy(x: anchor.x, y: anchor.y)
-                        layer.rotate(by: .radians(angle))
-                        layer.draw(text, at: .zero)
-                    }
+                    context.draw(text, at: CGPoint(x: x, y: Self.labelY))
                 }
             }
         }
         .accessibilityHidden(true)
     }
 
-    private static func point(center: CGPoint, radius: Double, angle: Double) -> CGPoint {
-        CGPoint(x: center.x + radius * sin(angle), y: center.y - radius * cos(angle))
+    /// 中心高斯透镜积分：严格单调平滑，中心附近间距放大、两侧自然收紧。
+    private static func xOffset(for delta: Double) -> Double {
+        baseSpacing * delta
+            + lensBoost * lensSigma * sqrt(.pi / 2.0) * erf(delta / (lensSigma * sqrt(2.0)))
+    }
+}
+
+// MARK: - UIKit 独占拖动热区（阻止 Sheet 下拉回弹与窗口抖动）
+
+private struct RulerDragSurface: UIViewRepresentable {
+    let isEnabled: Bool
+    let onTouchDown: () -> Void
+    let onDragChanged: (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void
+    let onDragEnded: (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void
+    let onDragCancelled: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onTouchDown: onTouchDown,
+            onDragChanged: onDragChanged,
+            onDragEnded: onDragEnded,
+            onDragCancelled: onDragCancelled
+        )
+    }
+
+    func makeUIView(context: Context) -> RulerDragUIView {
+        let view = RulerDragUIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = false
+        view.isUserInteractionEnabled = isEnabled
+        view.coordinator = context.coordinator
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: RulerDragUIView, context: Context) {
+        uiView.isUserInteractionEnabled = isEnabled
+        context.coordinator.onTouchDown = onTouchDown
+        context.coordinator.onDragChanged = onDragChanged
+        context.coordinator.onDragEnded = onDragEnded
+        context.coordinator.onDragCancelled = onDragCancelled
+        context.coordinator.pan.isEnabled = isEnabled
+    }
+
+    final class RulerDragUIView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            coordinator?.onTouchDown()
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesEnded(touches, with: event)
+            if let state = coordinator?.pan.state, state == .possible || state == .failed {
+                coordinator?.onDragCancelled()
+            }
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesCancelled(touches, with: event)
+            if let state = coordinator?.pan.state, state == .possible || state == .failed {
+                coordinator?.onDragCancelled()
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onTouchDown: () -> Void
+        var onDragChanged: (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void
+        var onDragEnded: (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void
+        var onDragCancelled: () -> Void
+        lazy var pan: UIPanGestureRecognizer = {
+            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            recognizer.maximumNumberOfTouches = 1
+            recognizer.cancelsTouchesInView = true
+            recognizer.delegate = self
+            return recognizer
+        }()
+
+        init(
+            onTouchDown: @escaping () -> Void,
+            onDragChanged: @escaping (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void,
+            onDragEnded: @escaping (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void,
+            onDragCancelled: @escaping () -> Void
+        ) {
+            self.onTouchDown = onTouchDown
+            self.onDragChanged = onDragChanged
+            self.onDragEnded = onDragEnded
+            self.onDragCancelled = onDragCancelled
+        }
+
+        func attach(to view: UIView) {
+            view.addGestureRecognizer(pan)
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            let translationX = recognizer.translation(in: recognizer.view).x
+            let velocityX = recognizer.velocity(in: recognizer.view).x
+            switch recognizer.state {
+            case .began, .changed:
+                onDragChanged(translationX, velocityX)
+            case .ended:
+                onDragEnded(translationX, velocityX)
+            case .cancelled, .failed:
+                onDragCancelled()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let ownView = gestureRecognizer.view,
+                  let otherView = otherGestureRecognizer.view,
+                  !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer) else {
+                return false
+            }
+            // 在滚轮热区内，让所有挂在祖先视图上的手势（Sheet 拖拽回弹、ScrollView 纵向滚动）等待本手势失败后再响应。
+            return ownView.isDescendant(of: otherView) && ownView !== otherView
+        }
     }
 }

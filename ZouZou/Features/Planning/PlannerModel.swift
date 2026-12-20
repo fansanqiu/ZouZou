@@ -271,7 +271,9 @@ final class PlannerModel {
     /// 点「开始」时起点偏移不超过这个距离（米）才复用设置页取得的直达路线，保证路线起点就在脚下。
     nonisolated static let basisReuseDistance: Double = 30
 
-    private(set) var settingsFloor: SettingsFloor = .unavailable
+    /// 按运动方式分别缓存的最短时间，进入运动设置页时一次性并发算完，页内切换直接命中。
+    private var settingsFloors: [Activity: SettingsFloor] = [:]
+    var settingsFloor: SettingsFloor { settingsFloors[activity] ?? .unavailable }
 
     /// 设置页取得的规划依据及其输入。
     struct PrefetchedBasis {
@@ -287,7 +289,7 @@ final class PlannerModel {
         }
     }
 
-    @ObservationIgnored private var prefetchedBasis: PrefetchedBasis?
+    @ObservationIgnored private var prefetchedBases: [Activity: PrefetchedBasis] = [:]
     /// 点「开始」时交给下一次规划的依据，用完即清。
     @ObservationIgnored private var reusableBasis: PrefetchedBasis?
     /// 当前（或最近一次）最短时间请求；测试可等待它完成。
@@ -305,55 +307,89 @@ final class PlannerModel {
     /// 刻度尺显示的时长：记住的时长低于最短时间时显示最短时间，但不改写记住的时长。
     var settingsDuration: Int { max(rememberedDuration, settingsMinimum) }
 
-    /// 刻度尺能否拖动：等最短时间时不能；最短时间已到 8 小时也不能。
+    /// 刻度尺能否拖动：等最短时间时不能；最短时间已到 4 小时也不能。
     var canAdjustDuration: Bool {
         settingsFloor != .loading && settingsMinimum < TargetDuration.maximum
     }
 
-    /// 刻度尺下方的小字：只在等最短时间或超出 8 小时时出现，正常状态不占一行。
+    /// 刻度尺下方的小字：只在等最短时间或超出 4 小时时出现，正常状态不占一行。
     var durationRangeText: String? {
         switch settingsFloor {
         case .loading:
             return "正在算最短时间…"
         case .ready(let minutes) where minutes > TargetDuration.maximum:
-            return "直达也要 \(TargetDuration.label(minutes))，已超过 8 小时"
+            return "直达也要 \(TargetDuration.label(minutes))，已超过 4 小时"
         default:
             return nil
         }
     }
 
-    /// 请求最短时间。`keepingCurrent` 为 true 时（定位偏移后重算）保留当前下限，刻度尺仍可拖。
+    /// 一次性并发请求全部 3 种运动方式的最短时间。`keepingCurrent` 为 true 时（定位偏移后重算）保留当前下限，刻度尺仍可拖。
     private func refreshSettingsFloor(keepingCurrent: Bool) {
         floorTask?.cancel()
         floorGeneration += 1
-        prefetchedBasis = nil
+        prefetchedBases = [:]
         guard page == .settings, !isAwaitingOrigin, let origin, let place = selectedPlace else {
             floorOrigin = nil
-            settingsFloor = page == .settings ? .loading : .unavailable
+            settingsFloors = page == .settings
+                ? Dictionary(uniqueKeysWithValues: Activity.allCases.map { ($0, .loading) })
+                : [:]
             return
         }
         floorOrigin = origin
         if isLoop {
-            settingsFloor = .ready(RoutePlanner.loopMinimumMinutes)
+            settingsFloors = Dictionary(
+                uniqueKeysWithValues: Activity.allCases.map { ($0, .ready(RoutePlanner.loopMinimumMinutes)) }
+            )
             return
         }
-        if !keepingCurrent || settingsFloor == .loading { settingsFloor = .loading }
+        if !keepingCurrent {
+            settingsFloors = Dictionary(uniqueKeysWithValues: Activity.allCases.map { ($0, .loading) })
+        } else {
+            for kind in Activity.allCases where settingsFloors[kind] == nil {
+                settingsFloors[kind] = .loading
+            }
+        }
         let generation = floorGeneration
-        let request = request(from: origin, to: place, changingBatch: false)
-        let activity = activity
-        let pace = pace
         let planner = planner
+        let currentActivity = activity
+        let currentPace = pace
+        let jobs: [(Activity, Pace, RoutePlanRequest)] = Activity.allCases.map { kind in
+            let kindPace = kind == currentActivity ? currentPace : Pace.initial(for: kind)
+            let req = request(from: origin, to: place, activity: kind, pace: kindPace, changingBatch: false)
+            return (kind, kindPace, req)
+        }
         floorTask = Task {
-            do {
-                let basis = try await planner.basis(for: request)
-                guard generation == floorGeneration else { return }
-                prefetchedBasis = PrefetchedBasis(origin: origin, destination: place.coordinate,
-                                                  activity: activity, pace: pace, basis: basis)
-                settingsFloor = .ready(basis.durationFloorMinutes)
-            } catch {
-                guard generation == floorGeneration, !Task.isCancelled else { return }
-                // 偏移后重算失败时保留旧的下限；首次失败退回 10 分钟。
-                if settingsFloor == .loading { settingsFloor = .unavailable }
+            await withTaskGroup(of: (Activity, Pace, Result<RoutePlanner.Basis, Error>).self) { group in
+                for (kind, kindPace, req) in jobs {
+                    group.addTask {
+                        do {
+                            return (kind, kindPace, .success(try await planner.basis(for: req)))
+                        } catch {
+                            return (kind, kindPace, .failure(error))
+                        }
+                    }
+                }
+                for await (kind, kindPace, outcome) in group {
+                    guard generation == floorGeneration else { continue }
+                    switch outcome {
+                    case .success(let basis):
+                        prefetchedBases[kind] = PrefetchedBasis(
+                            origin: origin,
+                            destination: place.coordinate,
+                            activity: kind,
+                            pace: kindPace,
+                            basis: basis
+                        )
+                        settingsFloors[kind] = .ready(basis.durationFloorMinutes)
+                    case .failure:
+                        guard !Task.isCancelled else { continue }
+                        // 偏移后重算失败时保留旧的下限；首次失败退回 10 分钟。
+                        if settingsFloors[kind] == .loading {
+                            settingsFloors[kind] = .unavailable
+                        }
+                    }
+                }
             }
         }
     }
@@ -362,9 +398,9 @@ final class PlannerModel {
     private func stopSettingsFloor() {
         floorTask?.cancel()
         floorGeneration += 1
-        prefetchedBasis = nil
+        prefetchedBases = [:]
         floorOrigin = nil
-        settingsFloor = .unavailable
+        settingsFloors = [:]
     }
 
     /// 设置页上定位变了：位置刚到就请求；偏移超过 200 米才重算。
@@ -380,10 +416,10 @@ final class PlannerModel {
     }
 
     private func matchingPrefetchedBasis() -> PrefetchedBasis? {
-        guard let prefetchedBasis, let origin, let place = selectedPlace,
-              prefetchedBasis.matches(origin: origin, destination: place.coordinate, activity: activity, pace: pace)
+        guard let basis = prefetchedBases[activity], let origin, let place = selectedPlace,
+              basis.matches(origin: origin, destination: place.coordinate, activity: activity, pace: pace)
         else { return nil }
-        return prefetchedBasis
+        return basis
     }
 
     /// 终点离起点的直线距离（米）；没有起点或终点时为 nil。
@@ -431,7 +467,10 @@ final class PlannerModel {
         pace = Pace.initial(for: value)
         store.save(activity: value)
         parametersChanged()
-        if page == .settings { refreshSettingsFloor(keepingCurrent: false) }
+        // 进入设置页时已并发预取全部 3 种运动方式的最短时间，页内切换直接命中，不再重新触发「正在算最短时间…」。
+        if page == .settings, settingsFloors[value] == nil {
+            refreshSettingsFloor(keepingCurrent: false)
+        }
     }
 
     /// 选配速：只接受三档预设，其它值取最近的预设。
@@ -701,11 +740,21 @@ final class PlannerModel {
 
     /// 按当前输入组成规划请求；换一批时避开最近十条路线的签名。
     private func request(from origin: Coordinate, to place: Place, changingBatch: Bool) -> RoutePlanRequest {
+        request(from: origin, to: place, activity: activity, pace: pace, changingBatch: changingBatch)
+    }
+
+    private func request(
+        from origin: Coordinate,
+        to place: Place,
+        activity kind: Activity,
+        pace speed: Pace,
+        changingBatch: Bool
+    ) -> RoutePlanRequest {
         RoutePlanRequest(
             origin: origin,
             destination: place.coordinate,
-            activity: activity,
-            pace: pace,
+            activity: kind,
+            pace: speed,
             targetDuration: TimeInterval(durationMinutes * 60),
             excludingSignatures: changingBatch ? Set(recentRouteSignatures) : [],
             forcesPointToPoint: !isLoop

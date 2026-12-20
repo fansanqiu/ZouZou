@@ -20,6 +20,10 @@ final class PickerMapCamera: NSObject {
     private var idleTask: Task<Void, Never>?
     private var needsInitialCamera = true
     private var needsPickerCenter = false
+    /// While animating back from Sport Settings to Home, keep the map-anchored destination pin visible
+    /// so it glides smoothly back to `pickerAnchor` alongside the camera, then hand off to `pin`.
+    private(set) var returnPinCoordinate: Coordinate?
+    var onReturnPinCleared: (() -> Void)?
 
     // The picker drives its own camera while the pin is shown: MapKit's pinch, rotate and scroll are off,
     // so one writer keeps the pin's coordinate under the pin.
@@ -78,14 +82,20 @@ final class PickerMapCamera: NSObject {
         map.addSubview(pin)
     }
 
-    func updatePin(_ next: RouteMapView, wasVisible: Bool) {
+    func updatePin(_ next: RouteMapView, wasVisible: Bool, previousDestinationPin: Coordinate? = nil) {
         let enteredPicker = next.showsCenterPin && !wasVisible
         let exitedPicker = !next.showsCenterPin && wasVisible
         if enteredPicker {
             needsPickerCenter = true
             userClaimedPickerCamera = false
+            if !needsInitialCamera, !next.reduceMotion, let target = previousDestinationPin {
+                returnPinCoordinate = target
+            } else {
+                returnPinCoordinate = nil
+            }
         }
         if exitedPicker {
+            returnPinCoordinate = nil
             appliedCenter = nil
             pendingRecenter = nil
             pickerCoordinate = nil
@@ -94,8 +104,9 @@ final class PickerMapCamera: NSObject {
             setPinLifted(false, animated: false)
             idleTask?.cancel()
         }
-        pin.isHidden = !next.showsCenterPin
-        shadow.isHidden = !next.showsCenterPin
+        let showsFixedPin = next.showsCenterPin && returnPinCoordinate == nil
+        pin.isHidden = !showsFixedPin
+        shadow.isHidden = !showsFixedPin
         let pinLabel = next.centerPinAccessibilityName
             .flatMap { $0.isEmpty || $0 == Place.unnamedPinName ? nil : "地图，针在\($0)" } ?? "地图"
         if pin.accessibilityLabel != pinLabel { pin.accessibilityLabel = pinLabel }
@@ -128,6 +139,7 @@ final class PickerMapCamera: NSObject {
 
     func claimForUserGesture() {
         guard let input, !input.followsUser else { return }
+        finishReturnTransition()
         pendingRecenter = nil
         userClaimedPickerCamera = true
         input.onUserCameraGesture()
@@ -177,6 +189,7 @@ final class PickerMapCamera: NSObject {
     /// A new touch stops a running zoom animation or pan inertia where the camera is.
     func interruptMotionForNewTouch(on gesture: UIGestureRecognizer) {
         guard pickerRecognizers.contains(where: { $0 === gesture }), let map = installedMap else { return }
+        finishReturnTransition()
         interruptMotion(on: map)
     }
 
@@ -498,6 +511,7 @@ final class PickerMapCamera: NSObject {
         appliedCenter = target
         let initial = needsInitialCamera
         needsInitialCamera = false
+        let animated = !initial && input?.reduceMotion == false
         // Fixed default region when the system location is unavailable; not a guessed prior location.
         let fallback = Coordinate(latitude: 31.2304, longitude: 121.4737)
         if initial || target != nil {
@@ -506,10 +520,59 @@ final class PickerMapCamera: NSObject {
             let safeHeight = map.bounds.height - viewport.safeArea.top - viewport.safeArea.bottom
             let width = span * max(1, map.bounds.width / max(1, safeHeight))
             let height = width * max(1, map.bounds.height) / max(1, map.bounds.width)
+            if animated, let camera = returnCamera(for: point, heightMeters: height, anchor: viewport.pickerAnchor, on: map) {
+                let currentPoint = map.convert(point, toPointTo: map)
+                let distanceDelta = abs(camera.centerCoordinateDistance - map.camera.centerCoordinateDistance)
+                let distanceTolerance = max(1, camera.centerCoordinateDistance * 0.005)
+                if hypot(currentPoint.x - viewport.pickerAnchor.x, currentPoint.y - viewport.pickerAnchor.y) > 0.5
+                    || distanceDelta > distanceTolerance {
+                    map.setCamera(camera, animated: true)
+                    // Animated moves align/hand off the pin and report idle from regionDidChange.
+                    return
+                }
+            }
             map.setRegion(MKCoordinateRegion(center: point, latitudinalMeters: height, longitudinalMeters: width), animated: false)
             align(point, toPinOn: map, animated: false)
         }
+        finishReturnTransition(on: map)
         reportIdle(on: map)
+    }
+
+    /// Computes the exact camera that places `point` directly under `anchor` at a vertical span of `heightMeters`,
+    /// using the map's own screen-coordinate conversion so heading, safe-area margins, and scale match `focusPicker`.
+    private func returnCamera(
+        for point: CLLocationCoordinate2D,
+        heightMeters: Double,
+        anchor: CGPoint,
+        on map: MKMapView
+    ) -> MKMapCamera? {
+        guard map.bounds.height > 0, heightMeters.isFinite, heightMeters > 0 else { return nil }
+        let top = map.convert(CGPoint(x: map.bounds.midX, y: map.bounds.minY), toCoordinateFrom: map)
+        let bottom = map.convert(CGPoint(x: map.bounds.midX, y: map.bounds.maxY), toCoordinateFrom: map)
+        guard CLLocationCoordinate2DIsValid(top), CLLocationCoordinate2DIsValid(bottom) else { return nil }
+        let currentHeightMeters = MKMapPoint(top).distance(to: MKMapPoint(bottom))
+        let currentDistance = map.camera.centerCoordinateDistance
+        guard currentHeightMeters.isFinite, currentHeightMeters > 0,
+              currentDistance.isFinite, currentDistance > 0 else { return nil }
+        let targetDistance = PlannerMapCamera.clampedPickerDistance(currentDistance * (heightMeters / currentHeightMeters))
+        return PlannerMapCamera.pinnedCamera(on: map, pin: point, at: anchor, distance: targetDistance, heading: nil)
+    }
+
+    private func finishReturnTransition(on map: MKMapView? = nil) {
+        guard let target = returnPinCoordinate else { return }
+        if let map, let anchor = pickerAnchor(), input?.showsCenterPin == true {
+            let coordinate = MapKitCoordinates.toMap(target)
+            let landed = map.convert(coordinate, toPointTo: map)
+            if hypot(landed.x - anchor.x, landed.y - anchor.y) > 0.5 {
+                align(coordinate, toPinOn: map, animated: false)
+            }
+        }
+        returnPinCoordinate = nil
+        if input?.showsCenterPin == true {
+            pin.isHidden = false
+            shadow.isHidden = false
+        }
+        onReturnPinCleared?()
     }
 
     /// An explicit focus wins over an earlier gesture and the launch center.
@@ -608,7 +671,9 @@ final class PickerMapCamera: NSObject {
             gestureMove = hasActiveCameraGesture(in: map)
             if gestureMove { feedback.prepare() }
         }
-        setPinLifted(true, animated: true)
+        if returnPinCoordinate == nil {
+            setPinLifted(true, animated: true)
+        }
         // UIKit can also call this synchronously while SwiftUI is updating the representable.
         let token = cameraRevision
         Task { @MainActor [weak self] in
@@ -620,6 +685,7 @@ final class PickerMapCamera: NSObject {
     func regionDidChange(on map: MKMapView) {
         guard input?.showsCenterPin == true else { return }
         guard !pickerSessionActive else { return }
+        finishReturnTransition(on: map)
         // Between the pan and the zoom the camera is not at rest: no address lookup, pin stays lifted.
         if gestureMove { feedback.impactOccurred() }
         moving = false

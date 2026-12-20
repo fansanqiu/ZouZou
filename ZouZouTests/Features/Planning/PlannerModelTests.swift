@@ -313,7 +313,7 @@ struct PlannerModelTests {
         #expect(makeBareModel(preferences: preferences).durationMinutes == 37)
     }
 
-    @Test(arguments: [(481, 480), (241, 241), (105, 105), (5, 10), (72, 72), (73, 73)])
+    @Test(arguments: [(241, 240), (180, 180), (105, 105), (5, 10), (72, 72), (73, 73)])
     func rememberedDurationIsClampedWithoutRounding(stored: Int, expected: Int) {
         let preferences = isolatedPreferences()
         preferences.set(stored, forKey: "duration")
@@ -323,10 +323,10 @@ struct PlannerModelTests {
     @Test func durationOutsideRangeCannotBeChosen() {
         let model = makeBareModel(preferences: isolatedPreferences())
         model.chooseDuration(9)
-        model.chooseDuration(481)
+        model.chooseDuration(241)
         #expect(model.durationMinutes == 30)
-        model.chooseDuration(480)
-        #expect(model.durationMinutes == 480)
+        model.chooseDuration(240)
+        #expect(model.durationMinutes == 240)
     }
 
     @Test(arguments: [(0, 10), (360, 10), (1_390, 24), (1_440, 24), (1_836, 31), (48_000, 800)] as [(Double, Int)])
@@ -361,29 +361,26 @@ struct PlannerModelTests {
         #expect(shown.map { $0.rounded() } == input.map { $0.rounded() })
     }
 
-    @Test func durationArcTickStylePeaksAtCenterAndHighlightsSelectedSide() {
-        let centerRest = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 0, reduceMotion: false)
-        let centerActive = DurationArcTickStyle.resolve(minute: 32, delta: 0, waveEnergy: 1, reduceMotion: false)
-        let near = DurationArcTickStyle.resolve(minute: 34, delta: 2, waveEnergy: 0, reduceMotion: false)
-        let farSelected = DurationArcTickStyle.resolve(minute: 18, delta: -14, waveEnergy: 0, reduceMotion: false)
-        let farUnselected = DurationArcTickStyle.resolve(minute: 46, delta: 14, waveEnergy: 0, reduceMotion: false)
+    @Test func durationLinearTickStylePeaksSymmetricallyAtCenter() {
+        let center = DurationLinearTickStyle.resolve(minute: 32, delta: 0)
+        let near = DurationLinearTickStyle.resolve(minute: 34, delta: 2)
+        let farLeft = DurationLinearTickStyle.resolve(minute: 18, delta: -14)
+        let farRight = DurationLinearTickStyle.resolve(minute: 46, delta: 14)
 
-        // 波峰在中心指针最高，按住/滑动时进一步隆起，向两侧平滑回落。
-        #expect(centerActive.outerLift > centerRest.outerLift)
-        #expect(centerRest.outerLift > near.outerLift)
-        #expect(near.outerLift > farUnselected.outerLift)
-        // 同级刻度下，指针左侧（已选区间）比右侧（未选区间）更清晰明亮。
-        #expect(farSelected.opacity > farUnselected.opacity)
+        // 中心聚焦最高最亮，向两侧严格对称回落。
+        #expect(center.height > near.height)
+        #expect(near.height > farRight.height)
+        #expect(farLeft == farRight)
+        #expect(center.labelOpacity > farRight.labelOpacity)
 
-        // 所有层级刻度沿同一条内弧齐平，长短差异全部向外侧延伸。
-        let major = DurationArcTickStyle.resolve(minute: 30, delta: -10, waveEnergy: 0, reduceMotion: false)
-        let middle = DurationArcTickStyle.resolve(minute: 35, delta: -10, waveEnergy: 0, reduceMotion: false)
-        let minor = DurationArcTickStyle.resolve(minute: 32, delta: -10, waveEnergy: 0, reduceMotion: false)
-        #expect(major.innerDepth == middle.innerDepth)
-        #expect(middle.innerDepth == minor.innerDepth)
-        #expect(minor.innerDepth == centerActive.innerDepth)
-        #expect(major.outerLift > middle.outerLift)
-        #expect(middle.outerLift > minor.outerLift)
+        // 远离中心时保持 10 分 > 5 分 > 1 分的层级高度与明暗对比。
+        let major = DurationLinearTickStyle.resolve(minute: 30, delta: -10)
+        let middle = DurationLinearTickStyle.resolve(minute: 35, delta: -10)
+        let minor = DurationLinearTickStyle.resolve(minute: 32, delta: -10)
+        #expect(major.height > middle.height)
+        #expect(middle.height > minor.height)
+        #expect(major.opacity > middle.opacity)
+        #expect(middle.opacity > minor.opacity)
     }
 
     @Test(arguments: [
@@ -391,8 +388,8 @@ struct PlannerModelTests {
         (70, "10"), (80, "20"), (110, "50"), (120, "2h"),
         (470, "50"), (480, "8h"),
     ] as [(Int, String)])
-    func durationArcTickLabelCyclesMinutesAndShowsHours(minute: Int, expected: String) {
-        #expect(DurationArcTickStyle.label(for: minute) == expected)
+    func durationLinearTickLabelCyclesMinutesAndShowsHours(minute: Int, expected: String) {
+        #expect(DurationLinearTickStyle.label(for: minute) == expected)
     }
 
     @Test func changingDurationClearsBatch() async {
@@ -899,7 +896,7 @@ struct PlannerModelTests {
         #expect(model.settingsDuration == 540)
         #expect(!model.canAdjustDuration)
         #expect(model.canConfirmSettings)
-        #expect(model.durationRangeText == "直达也要 9 小时，已超过 8 小时")
+        #expect(model.durationRangeText == "直达也要 9 小时，已超过 4 小时")
     }
 
     @Test func loopUsesTenMinuteFloorWithoutRequest() {
@@ -911,57 +908,61 @@ struct PlannerModelTests {
         #expect(routes.directRequestCount == 0)
     }
 
-    @Test func changingActivityRefetchesShortestTime() async {
-        // 直达 5 公里：跑步 30 分钟，骑行 12.5 → 13 分钟。
+    @Test func changingActivityUsesPrefetchedShortestTimeWithoutLoading() async {
+        // 直达 5 公里：跑步 30 分钟，骑行 12.5 → 13 分钟，散步 60 分钟；进入设置页时已一次性算完。
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeSettingsModel(routes: routes, durationMinutes: 10)
         await model.floorTask?.value
         #expect(model.settingsFloor == .ready(30))
+        #expect(routes.directRequestCount == Activity.allCases.count)
 
         model.chooseActivity(.cycling)
-        #expect(model.settingsFloor == .loading)
-        await model.floorTask?.value
         #expect(model.settingsFloor == .ready(13))
-        #expect(routes.directRequestCount == 2)
+        #expect(model.durationRangeText == nil)
+
+        model.chooseActivity(.walking)
+        #expect(model.settingsFloor == .ready(60))
+        #expect(model.durationRangeText == nil)
+        #expect(routes.directRequestCount == Activity.allCases.count)
     }
 
     @Test func startReusesPrefetchedDirectRoute() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeSettingsModel(routes: routes, durationMinutes: 20)
         await model.floorTask?.value
-        #expect(routes.directRequestCount == 1)
+        #expect(routes.directRequestCount == Activity.allCases.count)
 
         model.confirmSettings()
         #expect(model.durationMinutes == 31)
         await model.planning?.value
 
-        #expect(routes.directRequestCount == 1)
+        #expect(routes.directRequestCount == Activity.allCases.count)
         #expect(model.durationFloor == 31)
         #expect(model.plan != nil)
     }
 
-    @Test func startAfterActivityChangeDoesNotReuseStaleRoute() async {
+    @Test func startAfterActivityChangeReusesMatchingActivityBasis() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_000)))
         let model = makeSettingsModel(routes: routes, durationMinutes: 10)
         await model.floorTask?.value
-        // 切换后新请求还没回来就点开始（模型层允许）：规划自己重新请求。
+        // 切换为骑行后直接点开始：应使用骑行对应的预取结果（13 分钟），而非跑步的 30 分钟。
         model.chooseActivity(.cycling)
         model.confirmSettings()
         await model.planning?.value
-        // 复用旧结果会得到跑步的 30 分钟。
         #expect(model.durationFloor == 13)
+        #expect(routes.directRequestCount == Activity.allCases.count)
     }
 
     @Test func originDriftOverTwoHundredMetersRefetchesShortestTime() async {
         let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 5_100)))
         let model = makeSettingsModel(routes: routes, durationMinutes: 20)
         await model.floorTask?.value
-        #expect(routes.directRequestCount == 1)
+        #expect(routes.directRequestCount == Activity.allCases.count)
 
         // 约 111 米：不重算。
         model.locationState = .precise(Coordinate(latitude: 0.001, longitude: 0))
         await model.floorTask?.value
-        #expect(routes.directRequestCount == 1)
+        #expect(routes.directRequestCount == Activity.allCases.count)
 
         // 约 333 米：重算，期间保留旧下限、刻度尺仍可拖。
         routes.direct = .success(route(row: 0, meters: 6_000))
@@ -969,7 +970,7 @@ struct PlannerModelTests {
         #expect(model.settingsFloor == .ready(31))
         #expect(model.canAdjustDuration)
         await model.floorTask?.value
-        #expect(routes.directRequestCount == 2)
+        #expect(routes.directRequestCount == Activity.allCases.count * 2)
         #expect(model.settingsFloor == .ready(36))
     }
 

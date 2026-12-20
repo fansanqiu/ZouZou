@@ -5,6 +5,7 @@ extension RouteMapView {
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private var input: RouteMapView?
+        private weak var installedMap: LayoutMap?
         private var plannerViewport: PlannerMapViewport?
         private var previewFitKey: PlannerMapPreviewFitKey?
         private var navigationInsets: UIEdgeInsets?
@@ -12,13 +13,21 @@ extension RouteMapView {
         private var compassTapGesture: UITapGestureRecognizer?
         private let drawing = RouteMapDrawing()
         private let tracking = NavigationMapTracking()
-        private lazy var picker = PickerMapCamera(
-            input: { [weak self] in self?.input },
-            anchor: { [weak self] in self?.plannerViewport?.pickerAnchor }
-        )
+        private lazy var picker: PickerMapCamera = {
+            let camera = PickerMapCamera(
+                input: { [weak self] in self?.input },
+                anchor: { [weak self] in self?.plannerViewport?.pickerAnchor }
+            )
+            camera.onReturnPinCleared = { [weak self] in
+                guard let self, let map = self.installedMap, let input = self.input else { return }
+                self.drawing.updateDestinationPin(input.destinationPin, on: map)
+            }
+            return camera
+        }()
         private var layoutTask: Task<Void, Never>?
 
         func install(on map: LayoutMap) {
+            installedMap = map
             picker.installPin(on: map)
             let tap = UITapGestureRecognizer(target: self, action: #selector(routeTap(_:)))
             tap.delegate = self
@@ -48,12 +57,13 @@ extension RouteMapView {
             if map.showsUserLocation != next.showsUserLocation { map.showsUserLocation = next.showsUserLocation }
             let selectableFeatures: MKMapFeatureOptions = next.onSelectPointOfInterest == nil ? [] : .pointsOfInterest
             if map.selectableMapFeatures != selectableFeatures { map.selectableMapFeatures = selectableFeatures }
-            picker.updatePin(next, wasVisible: previous?.showsCenterPin == true)
+            picker.updatePin(next, wasVisible: previous?.showsCenterPin == true,
+                             previousDestinationPin: previous?.destinationPin)
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             picker.setGesturesEnabled(next.showsCenterPin && !next.followsUser, on: map)
             let geometryChanged = drawing.update(routes: next.routes, selectedRouteID: next.selectedRouteID,
                                                  origin: next.origin, destination: next.destination,
-                                                 destinationPin: next.destinationPin, on: map)
+                                                 destinationPin: next.destinationPin ?? picker.returnPinCoordinate, on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
