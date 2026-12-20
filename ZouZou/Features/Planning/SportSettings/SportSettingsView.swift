@@ -20,61 +20,33 @@ struct SportSettingsView: View {
     private var targetMinutes: Double { liveMinutes ?? Double(model.settingsDuration) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(spacing: 8) {
-                    sports
-                    durationControl
-                }
-                .padding(.horizontal, horizontalInset)
-                .padding(.top, 8)
+        ScrollView {
+            VStack(spacing: 8) {
+                sports
+                durationControl
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(.horizontal, horizontalInset)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .contentMargins(.top, 8, for: .scrollContent)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             confirmButton
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
-        .onAppear { appearedAt = .now }
-    }
-
-    /// 与「设置」sheet 一致：左上角只有关闭，标题居中，没有状态小字时不留空行。
-    private var header: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 0) {
+        .navigationTitle("运动设置")
+        .navigationSubtitle(model.settingsSubtitle ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
                 Button(role: .close) {
                     close()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
                 }
-                .buttonStyle(.plain)
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
                 .accessibilityLabel("关闭运动设置")
-                Text("运动设置")
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityAddTraits(.isHeader)
-                Color.clear.frame(width: 44, height: 44)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-            }
-            if let status = model.settingsSubtitle {
-                Text(status)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, horizontalInset)
-        .padding(.top, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
+        .onAppear { appearedAt = .now }
     }
 
     private var confirmButton: some View {

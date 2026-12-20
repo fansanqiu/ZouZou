@@ -376,12 +376,14 @@ struct ContentView: View {
     }
 
     private var sportSettingsSheet: some View {
-        SportSettingsView(
-            model: model,
-            close: closeSportSettings,
-            confirm: confirmSettings,
-            sweepCoordinator: sweepCoordinator
-        )
+        NavigationStack {
+            SportSettingsView(
+                model: model,
+                close: closeSportSettings,
+                confirm: confirmSettings,
+                sweepCoordinator: sweepCoordinator
+            )
+        }
         .settingsSheetPresentation()
         .interactiveDismissDisabled(isSettingsStartSweepActive)
         .modifier(ErrorAlert(isPresented: isSportSettingsPresented && model.page == .settings && hasError,
