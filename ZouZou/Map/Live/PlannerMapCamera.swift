@@ -1,5 +1,6 @@
 import CoreLocation
 import MapKit
+import UIKit
 
 enum PlannerMapCamera {
     /// Outer sanity range for the picker's own zoom, in meters. The real limits are MapKit's own (about 50 m in,

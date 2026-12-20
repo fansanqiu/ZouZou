@@ -49,7 +49,7 @@ final class RouteMapDrawing {
         return changed
     }
 
-    private func updateDestinationPin(_ coordinate: Coordinate?, on map: MKMapView) {
+    func updateDestinationPin(_ coordinate: Coordinate?, on map: MKMapView) {
         let point = coordinate.map(MapKitCoordinates.toMap)
         if let current = destinationPin {
             if let point, current.coordinate.latitude == point.latitude,

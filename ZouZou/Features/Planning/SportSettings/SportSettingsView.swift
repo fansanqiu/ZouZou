@@ -20,18 +20,20 @@ struct SportSettingsView: View {
     private var targetMinutes: Double { liveMinutes ?? Double(model.settingsDuration) }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                sports
-                durationControl
+        Group {
+            if typeSize.isAccessibilitySize {
+                ScrollView {
+                    settingsContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                settingsContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
-            .padding(.horizontal, horizontalInset)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .contentMargins(.top, 8, for: .scrollContent)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            confirmButton
-        }
+        // iOS 26 浮动玻璃弹窗底部已脱离屏幕边缘；忽略底部安全区并将内容底边锚定到弹窗底部，
+        // 确保「开始」按钮底边距与左右边距同样保持精确 20pt。
+        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("运动设置")
         .navigationSubtitle(model.settingsSubtitle ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -49,6 +51,22 @@ struct SportSettingsView: View {
         .onAppear { appearedAt = .now }
     }
 
+    private var settingsContent: some View {
+        // 使用固定纵向间距而非 GeometryReader + Spacer / safeAreaInset，
+        // 避免在固定高度 Sheet 上向上轻滑触发橡皮筋拉伸时，内部控件随容器高度变化发生相对抖动。
+        VStack(spacing: 0) {
+            sports
+                .padding(.top, 8)
+            durationControl
+                .padding(.top, 36)
+            confirmButton
+                // 与上方原绿色区域到红色区域的间距（24pt）保持一致
+                .padding(.top, 24)
+        }
+        .padding(.horizontal, horizontalInset)
+        .padding(.bottom, 20)
+    }
+
     private var confirmButton: some View {
         // 系统 primary 按钮：与其它页的主操作同一个样式，过场仍从这颗按钮起卷。
         Button(action: confirmDurationSettings) {
@@ -56,16 +74,13 @@ struct SportSettingsView: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.glassProminent)
         .controlSize(.large)
         .disabled(!model.canConfirmSettings)
         .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { confirmSource = $0 }
-        .padding(.horizontal, horizontalInset)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
         .accessibilityHint(confirmHint)
     }
 
@@ -97,11 +112,11 @@ struct SportSettingsView: View {
     private var durationControl: some View {
         VStack(spacing: 4) {
             durationReadout
-                .padding(.top, 8)
+                .padding(.bottom, 20)
             DurationArcRuler(
                 minutes: model.settingsDuration,
                 minimum: model.settingsMinimum,
-                // 最短时间超过 8 小时时刻度尺锁定在最短时间上，刻度仍要画到那里。
+                // 最短时间超过 4 小时时刻度尺锁定在最短时间上，刻度仍要画到那里。
                 maximum: max(TargetDuration.maximum, model.settingsMinimum),
                 isEnabled: model.canAdjustDuration,
                 onPreview: { liveMinutes = $0 },
@@ -130,7 +145,10 @@ struct SportSettingsView: View {
 
     private var durationReadout: some View {
         let accessible = typeSize.isAccessibilitySize
-        let numberFont = (accessible ? Font.largeTitle.bold() : .system(size: 52, weight: .bold)).monospacedDigit()
+        let numberFont = (accessible
+            ? Font.system(.largeTitle, design: .rounded, weight: .bold)
+            : .system(size: 52, weight: .bold, design: .rounded)
+        ).monospacedDigit()
         return DurationOdometerView(targetMinutes: targetMinutes, numberFont: numberFont)
             .frame(minHeight: 62)
             .accessibilityHidden(true)

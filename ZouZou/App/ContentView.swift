@@ -384,7 +384,9 @@ struct ContentView: View {
                 sweepCoordinator: sweepCoordinator
             )
         }
-        .settingsSheetPresentation()
+        .presentationDetents([.height(SettingsSheetLayout.sportSettingsHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.disabled)
         .interactiveDismissDisabled(isSettingsStartSweepActive)
         .modifier(ErrorAlert(isPresented: isSportSettingsPresented && model.page == .settings && hasError,
                              message: errorText, dismiss: clearErrors,
@@ -484,7 +486,7 @@ struct ContentView: View {
     // MARK: - Map
 
     private var plannerSheetHeight: CGFloat {
-        if isSportSettingsPresented { return SettingsSheetLayout.height }
+        if isSportSettingsPresented { return SettingsSheetLayout.sportSettingsHeight }
         return isPlannerSheetPresented ? geometry.sheetHeight : 0
     }
 

@@ -3,6 +3,7 @@ import WebKit
 
 enum SettingsSheetLayout {
     static let height: CGFloat = 530
+    static let sportSettingsHeight: CGFloat = 452
 }
 
 /// 设置页：固定四行——历史、用户条款、隐私政策、关于。
