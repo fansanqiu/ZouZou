@@ -32,7 +32,8 @@ struct DurationArcRuler: View {
     @State private var waveVelocity: Double = 0
     @State private var waveLastTick: Date?
     @State private var motion: Task<Void, Never>?
-    @State private var tickCount = 0
+    @State private var minorTickCount = 0
+    @State private var majorTickCount = 0
     @State private var edgeCount = 0
     /// 自己提交的值：模型随后更新 `minutes` 时不再做过渡动画。
     @State private var committed: Int?
@@ -80,9 +81,12 @@ struct DurationArcRuler: View {
                 stepWave(at: now)
             }
         }
+        // 临时调试背景：便于查看横向滚轮可交互区域
+        .background(Color.red.opacity(0.25))
         .contentShape(Rectangle())
         .highPriorityGesture(drag, including: isEnabled ? .all : .none)
-        .sensoryFeedback(.selection, trigger: tickCount)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.75), trigger: minorTickCount)
+        .sensoryFeedback(.impact(weight: .medium, intensity: 1.0), trigger: majorTickCount)
         .sensoryFeedback(.impact(weight: .heavy), trigger: edgeCount)
         .onChange(of: touching) { _, isTouching in
             // GestureState 在拖动被系统手势或视图变化取消时也会复位：就地吸附。
@@ -169,11 +173,22 @@ struct DurationArcRuler: View {
         if haptics {
             if inRange(previous), !inRange(value) {
                 edgeCount += 1
-            } else if inRange(value), Int(previous.rounded()) != Int(value.rounded()) {
-                tickCount += 1
+            } else if inRange(value) {
+                triggerTickFeedback(from: Int(previous.rounded()), to: Int(value.rounded()))
             }
         }
         onPreview(min(upper, max(lower, value)))
+    }
+
+    /// 区分 1 分钟与 10 分钟（整十）刻度的震动反馈；快速滑行单帧跨过多格时只要扫过整十也触发强震动。
+    private func triggerTickFeedback(from previous: Int, to current: Int) {
+        guard previous != current else { return }
+        let crossed = current > previous ? (previous + 1)...current : current...(previous - 1)
+        if crossed.contains(where: { $0.isMultiple(of: 10) }) {
+            majorTickCount += 1
+        } else {
+            minorTickCount += 1
+        }
     }
 
     /// 松手后的惯性：减速到停或碰到上下限，再吸附到整分钟。越界松手直接回弹。
@@ -273,7 +288,7 @@ struct DurationArcRuler: View {
         @unknown default: return
         }
         guard next != current else { return }
-        tickCount += 1
+        triggerTickFeedback(from: current, to: next)
         committed = next
         onCommit(next)
         clear()
@@ -412,7 +427,7 @@ private struct ArcTicksCanvas: View {
                     let label = DurationArcTickStyle.label(for: minute)
                     let text = context.resolve(
                         Text(label)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(ink.opacity(style.labelOpacity))
                     )
                     let anchor = Self.point(center: center, radius: radius - 28, angle: angle)

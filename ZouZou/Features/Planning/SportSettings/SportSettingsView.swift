@@ -97,7 +97,8 @@ struct SportSettingsView: View {
     private var durationControl: some View {
         VStack(spacing: 4) {
             durationReadout
-                .padding(.top, 8)
+                .padding(.top, 28)
+                .padding(.bottom, 20)
             DurationArcRuler(
                 minutes: model.settingsDuration,
                 minimum: model.settingsMinimum,
@@ -130,9 +131,14 @@ struct SportSettingsView: View {
 
     private var durationReadout: some View {
         let accessible = typeSize.isAccessibilitySize
-        let numberFont = (accessible ? Font.largeTitle.bold() : .system(size: 52, weight: .bold)).monospacedDigit()
+        let numberFont = (accessible
+            ? Font.system(.largeTitle, design: .rounded, weight: .bold)
+            : .system(size: 52, weight: .bold, design: .rounded)
+        ).monospacedDigit()
         return DurationOdometerView(targetMinutes: targetMinutes, numberFont: numberFont)
             .frame(minHeight: 62)
+            // 临时调试背景：便于查看时间显示区域范围
+            .background(Color.green.opacity(0.25))
             .accessibilityHidden(true)
     }
 }
