@@ -104,22 +104,15 @@ struct SummaryView: View {
 
     // MARK: - 按钮
 
-    @ViewBuilder
     private var buttons: some View {
-        switch variant {
-        case .success:
-            VStack(spacing: 10) {
-                Button(action: done) { Text(EndCardCopy.doneButton) }
-                    .buttonStyle(SecondaryEndCardButtonStyle())
-                    .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
-            }
-        case .unsuccessful:
-            VStack(spacing: 10) {
-                Button(action: done) { Text(EndCardCopy.doneButton) }
-                    .buttonStyle(SecondaryEndCardButtonStyle())
-                    .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
-            }
+        Button(action: done) {
+            Text(EndCardCopy.doneButton)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
         }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
     }
 
     // MARK: - 动作
@@ -194,19 +187,3 @@ struct SummaryView: View {
     }
 }
 
-/// 次要按钮：高 54 全宽，卡片底色，主色字；字号规则同主按钮。
-struct SecondaryEndCardButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(Color.accentColor)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .capsule)
-            .contentShape(.capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
-    }
-}

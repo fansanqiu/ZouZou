@@ -80,16 +80,12 @@ struct RecenterButton: View {
 
     var body: some View {
         Button(action: action) {
-            let icon = Image(systemName: "scope")
+            Image(systemName: "scope")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(isDimmed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 .frame(width: 44, height: 44)
+                .modifier(GlassCircleSurface(reduceTransparency: reduceTransparency))
                 .contentShape(.circle)
-            if reduceTransparency {
-                icon.background { Circle().fill(Color(uiColor: .systemBackground)) }
-            } else {
-                icon.glassEffect(.regular.interactive(), in: .circle)
-            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("回到原位")

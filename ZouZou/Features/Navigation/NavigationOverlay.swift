@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 导航浮层顶部的转向卡：一块黑底白字，大号距离加转向动作。
+/// 导航浮层顶部的转向卡：系统玻璃质感，大号距离加转向动作。
 /// 路名与「然后」的下一条指令不再显示——真走错时靠地图和下一次指令认。
 /// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 字号跟随系统放大，但有上限：走的时候最该看清的是「往哪拐、还有多远」。
     @ScaledMetric(relativeTo: .title) private var distanceSize: CGFloat = 30
     @ScaledMetric(relativeTo: .title2) private var actionSize: CGFloat = 18
@@ -21,28 +22,22 @@ struct NavigationCard: View {
 
     var body: some View {
         primaryRow
-        .foregroundStyle(.white)
-        .background(Self.primaryBackground)
-        .clipShape(shape)
-        .environment(\.colorScheme, .dark)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .animation(motion, value: navigation.distanceToNextStep)
-        .animation(motion, value: navigation.distanceFromRoute)
-        .animation(motion, value: navigation.currentInstruction)
+            .foregroundStyle(.primary)
+            .modifier(GlassCardSurface(shape: shape, reduceTransparency: reduceTransparency))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityText)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .animation(motion, value: navigation.distanceToNextStep)
+            .animation(motion, value: navigation.distanceFromRoute)
+            .animation(motion, value: navigation.currentInstruction)
     }
-
-    /// 近黑一块：浅色与深色下都是同一套黑卡。
-    static let primaryBackground = Color(white: 0.12)
 
     private var primaryRow: some View {
         HStack(alignment: .center, spacing: 14) {
             Group {
                 if navigation.state == .rerouting {
                     ProgressView()
-                        .tint(.white)
                         .controlSize(.large)
                         .accessibilityLabel("正在重算路线")
                 } else {
@@ -100,6 +95,20 @@ struct NavigationCard: View {
     }
 }
 
+/// 顶部转向卡的玻璃底：`.regular` 液态玻璃；开启「减弱透明度」时退回系统面板实底，保住对比度。
+private struct GlassCardSurface<S: Shape>: ViewModifier {
+    let shape: S
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color.panelBackground, in: shape)
+        } else {
+            content.glassEffect(.regular, in: shape)
+        }
+    }
+}
+
 /// 转向卡的读屏文本：只念距离和动作。屏幕上没有路名和「然后」，念白里也不能多出来。
 enum NavigationCardCopy {
     static func accessibilityText(distance: Double?, action: String) -> String {
@@ -107,18 +116,21 @@ enum NavigationCardCopy {
     }
 }
 
-/// 导航右侧三颗按钮共用的外框：44 见方、圆形、毛玻璃。
+/// 地图圆形浮层按钮共用的内图标尺寸与间距：外框与高度交由系统 `.glass` + `.controlSize(.large)` 决定。
 enum NavigationRoundButton {
     static let size: CGFloat = NavigationButtonColumnLayout.size
+    /// 图标内部固定方框，保证不同 SF Symbol 切换时系统圆形玻璃外径完全一致。
+    static let iconSize: CGFloat = 24
     /// 两颗按钮之间：竖排整列一个间距。
     static let spacing: CGFloat = NavigationButtonColumnLayout.spacing
 }
 
 extension View {
-    func navigationRoundButton() -> some View {
-        frame(width: NavigationRoundButton.size, height: NavigationRoundButton.size)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .contentShape(.circle)
+    /// 导航页圆形浮层按钮统一样式：与底部「结束」按钮同源的原生 `.glass` + `.controlSize(.large)`。
+    func mapGlassCircleButton() -> some View {
+        buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
     }
 }
 
@@ -131,11 +143,10 @@ struct NavigationLocateButton: View {
         Button(action: action) {
             Image(systemName: mode.locateSymbol)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color(uiColor: Theme.accent))
-                .contentTransition(.symbolEffect(.replace))
-                .navigationRoundButton()
+                .foregroundStyle(.white)
+                .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
-        .buttonStyle(.plain)
+        .mapGlassCircleButton()
         .accessibilityLabel("回到当前位置")
         .accessibilityValue(mode.locateValue)
     }
@@ -150,25 +161,27 @@ struct NavigationMapModeButton: View {
         Button(action: action) {
             Image(systemName: mode.symbolName)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color(uiColor: Theme.accent))
+                .foregroundStyle(.white)
                 .contentTransition(.symbolEffect(.replace))
-                .navigationRoundButton()
+                .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
-        .buttonStyle(.plain)
+        .mapGlassCircleButton()
         .accessibilityLabel("地图显示方式")
         .accessibilityValue(mode.title)
         .accessibilityHint("轻点切换")
     }
 }
 
-/// 导航底部面板：和首页同一个 sheet（收起 140、展开 250、系统把手）。
+/// 导航底部原生 sheet 内容：收起 92（长胶囊紧凑高度）、展开 216，使用系统把手。
 /// 三列读数常在；「换一条」和「结束」只在展开时出现。
 struct NavigationPanelContent: View {
     let navigation: NavigationController
     /// 点按结束：先记下小结，再停止导航。到达终点由外层自动进入小结。
     let finish: () -> Void
-    /// 收起 / 展开由 sheet 的档位决定，这里只决定多显示什么。
+    /// 收起 / 展开由外层 sheet 档位决定，用于控制按钮区的可点状态与无障碍可见性。
     let isExpanded: Bool
+    /// 跟手展开进度（0 = 收起，1 = 展开），逐帧驱动按钮区纯渐显。
+    var expandProgress: CGFloat? = nil
     /// 读数区自然高：量出来交给外层算档位（设计 §3.1 两档取较大者）。
     var onReadingsHeight: (CGFloat) -> Void = { _ in }
     /// 按钮区自然高：「换一条」+「结束」，展开时才有。
@@ -178,7 +191,6 @@ struct NavigationPanelContent: View {
     /// 通用液态聚拢与蓝色粒子波浪协调器：「换一条」保留原有毛玻璃外观并触发过场揭开新路线。
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
 
-    /// 底部内边距：sheet 已经让出 Home 指示条，这里再加 12。
     static let bottomInset: CGFloat = NavigationPanelLayout.bottomPadding
     static let topInset: CGFloat = NavigationPanelLayout.topPadding
     static let itemSpacing: CGFloat = NavigationPanelLayout.itemSpacing
@@ -191,23 +203,42 @@ struct NavigationPanelContent: View {
     private var usesRows: Bool { typeSize.isAccessibilitySize }
 
     private var showsRefresh: Bool {
-        NavigationPanelPolicy.showsRefresh(isExpanded: isExpanded, state: navigation.state)
+        NavigationPanelPolicy.showsRefresh(isExpanded: true, state: navigation.state)
+    }
+
+    private var actionsOpacity: CGFloat {
+        let progress = expandProgress ?? (isExpanded ? 1 : 0)
+        return NavigationPanelLayout.actionsOpacity(forProgress: progress)
+    }
+
+    /// 正常字号下常驻按钮容器，随面板底边自然掀出/遮住，避免松手才插入导致闪烁；
+    /// 仅在超大字号封顶滚动且完全收起时移除，避免挤压读数滚动区。
+    private var mountsActions: Bool {
+        readingsHeightLimit == nil || isExpanded || actionsOpacity > 0.001
     }
 
     var body: some View {
-        VStack(spacing: Self.itemSpacing) {
-            readings
+        // 用柔性容器承接 sheet 当前实际高度，再把内容顶对齐叠放上去：
+        // 避免常驻的 actions 把内容撑高到 206pt 超过 92pt 收起档，导致 UIHostingController 垂直居中把三列指标顶出上沿。
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                VStack(spacing: Self.itemSpacing) {
+                    readings
 
-            if isExpanded {
-                actions
+                    if mountsActions {
+                        actions
+                            .opacity(actionsOpacity)
+                            .allowsHitTesting(isExpanded)
+                            .accessibilityHidden(!isExpanded)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, Self.topInset)
+                .padding(.bottom, Self.bottomInset)
             }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, Self.topInset)
-        .padding(.bottom, Self.bottomInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // 与运动设置弹窗一致：忽略底部安全区，让「结束」按钮距浮动玻璃底边保持精确 20pt。
+            .ignoresSafeArea(.container, edges: .bottom)
     }
 
     /// 读数区：能滚就只滚这一块，「换一条」和「结束」钉在下面不动。
@@ -364,6 +395,7 @@ struct NavigationPanelContent: View {
                 accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
             )
         }
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     /// 展开后的一行：「换一条」；失败时下面一行小字（不弹 Alert）。
@@ -389,10 +421,11 @@ struct NavigationPanelContent: View {
                             }
                             Text("换一条")
                         }
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass)
+                    .controlSize(.large)
                     .disabled(navigation.isRefreshingRoute)
                     .accessibilityHint("换一条新路线，起点在 200 米内")
                 }
@@ -409,7 +442,7 @@ struct NavigationPanelContent: View {
 
     /// 数字在上、标签在下；超大字号时标签可换行，面板随内容长高。
     private func stat(value: String, title: String, accessibility: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .center, spacing: 2) {
             Text(value)
                 .font(.title.bold())
                 .monospacedDigit()
@@ -421,7 +454,7 @@ struct NavigationPanelContent: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility)
     }
@@ -458,11 +491,10 @@ private struct EndWorkoutButton: View {
         } label: {
             Text("结束")
                 .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color.danger, in: .capsule)
-                .contentShape(.capsule)
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glassProminent)
+        .tint(Color.danger)
+        .controlSize(.large)
     }
 }

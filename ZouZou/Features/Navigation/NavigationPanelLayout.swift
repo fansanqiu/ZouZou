@@ -1,20 +1,40 @@
 import CoreGraphics
 
-/// 导航底部面板的两个档位（设计 v4：收起 140、展开 250，用系统把手）。
-/// 超大字号下档位跟着内容长的那套在 3.1，另一次提交。
+/// 导航底部原生 `.sheet` 的两个档位：收起 92（长胶囊紧凑高度）、展开 216（露出「换一条」和「结束」）。
 ///
-/// 这两个数是交给系统的**内容高**：系统会再把底部 Home 指示条那条安全区（34）加进来，
-/// 所以屏幕上量到的是 174 / 284。规格里「含安全区」的那两个数就是 174 和 284，
-/// 需要屏幕上真高时用 `visibleHeight(_:bottomSafeArea:)`，别拿这两个常数当高度用。
+/// 交给系统的是内容高；`> 100pt` 的展开档系统会自动叠加底部安全区（34），
+/// 需要屏幕上可见高度时用 `visibleHeight(_:bottomSafeArea:)`。
 enum NavigationPanelLayout {
-    /// 收起档：只露三列读数。
-    static let collapsedHeight: CGFloat = 140
-    /// 展开档：多出「换一条」和「结束」。
-    static let expandedHeight: CGFloat = 250
+    /// 收起档：只露三列读数，控制在 100pt 以内保持紧凑长胶囊比例。
+    static let collapsedHeight: CGFloat = 92
+    /// 展开档目标可见总高（含底部 20pt 留白，与运动设置「开始」按钮底边距一致）：
+    /// 18（上边距）+ 54（读数）+ 12（间距）+ 44（换一条）+ 12（间距）+ 54（结束）+ 20（底边距）= 214。
+    static let expandedHeight: CGFloat = 214
 
     /// 屏幕上真正占的高度：系统给的 `.height` 档位不含底部安全区。
     static func visibleHeight(_ contentHeight: CGFloat, bottomSafeArea: CGFloat) -> CGFloat {
         contentHeight + bottomSafeArea
+    }
+
+    /// 根据面板顶边在窗口中的实时位置，计算展开进度（0 = 收起，1 = 展开）。
+    static func expandProgress(
+        panelTop: CGFloat,
+        collapsedTop: CGFloat,
+        expandedTop: CGFloat
+    ) -> CGFloat {
+        let span = collapsedTop - expandedTop
+        guard span > 1 else { return 0 }
+        let raw = (collapsedTop - panelTop) / span
+        return max(0, min(1, raw))
+    }
+
+    /// 展开按钮区的纯渐显透明度：底部留 12% 死区避免收起态露出按钮上沿，到 85% 进度时完全显现。
+    static func actionsOpacity(forProgress progress: CGFloat) -> CGFloat {
+        let start: CGFloat = 0.12
+        let end: CGFloat = 0.85
+        guard end > start else { return progress >= 1 ? 1 : 0 }
+        let normalized = (progress - start) / (end - start)
+        return max(0, min(1, normalized))
     }
 
     /// 面板在地图里挡住的高度，按档位算，不读面板此刻的位置。
@@ -36,9 +56,9 @@ enum NavigationPanelLayout {
 
     // MARK: - 超大字号那一套（设计 §3.1）
 
-    /// 内容内边距，与面板里的实际 padding 同一个数。
-    static let topPadding: CGFloat = 10
-    static let bottomPadding: CGFloat = 12
+    /// 内容内边距，与面板里的实际 padding 同一个数（18pt 兼顾顶部系统把手留白与 92pt 收起态垂直居中；20pt 底边距对齐运动设置「开始」按钮）。
+    static let topPadding: CGFloat = 18
+    static let bottomPadding: CGFloat = 20
     static let itemSpacing: CGFloat = 12
     /// 面板最高不超过屏高四成半。
     static let maxHeightFraction: CGFloat = 0.45
@@ -86,7 +106,12 @@ enum NavigationPanelLayout {
         let natural = naturalHeight(
             isExpanded: isExpanded, readingsHeight: readingsHeight, actionsHeight: actionsHeight
         )
-        let wanted = max(baseline, natural)
+        var wanted = max(baseline, natural)
+        if isExpanded {
+            // 展开档内容忽略底部安全区（与运动设置一致），而系统会在 > 100pt 档位自动叠加 bottomSafeArea，
+            // 先扣除 bottomSafeArea 保证展开后「结束」按钮距弹窗底边精确为 20pt。
+            wanted = max(collapsedHeight, wanted - bottomSafeArea)
+        }
         return min(
             wanted,
             maxHeight(screenHeight: screenHeight, bottomSafeArea: bottomSafeArea, cardBottom: cardBottom)

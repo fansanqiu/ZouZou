@@ -30,9 +30,10 @@ struct PlannerMapViewport: Equatable {
     }
 
     /// The compact button tracks the live sheet while there is room below the compass.
-    func recenterButtonFrame(sheetTop: CGFloat?) -> CGRect? {
+    func recenterButtonFrame(sheetTop: CGFloat?, buttonSize: CGSize = CGSize(width: 44, height: 44)) -> CGRect? {
         let safeBounds = bounds.inset(by: safeArea)
-        let size: CGFloat = 44
+        let width = buttonSize.width
+        let height = buttonSize.height
         let gap: CGFloat = 20
         let belowCompass = safeBounds.minY + Self.locationTop + Self.locationSize + 8
         let y: CGFloat
@@ -40,10 +41,10 @@ struct PlannerMapViewport: Equatable {
             y = belowCompass
         } else {
             guard let sheetTop, sheetTop.isFinite else { return nil }
-            y = sheetTop - gap - size
+            y = sheetTop - gap - height
         }
-        guard y >= belowCompass, y + size <= safeBounds.maxY else { return nil }
-        return CGRect(x: safeBounds.maxX - gap - size, y: y, width: size, height: size)
+        guard y >= belowCompass, y + height <= safeBounds.maxY else { return nil }
+        return CGRect(x: safeBounds.maxX - gap - width, y: y, width: width, height: height)
     }
 
     func previewPadding(sheetHeight: CGFloat) -> UIEdgeInsets {

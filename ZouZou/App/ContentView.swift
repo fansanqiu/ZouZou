@@ -44,9 +44,9 @@ struct ContentView: View {
     /// 面板、地图和屏幕的几何：量到的数写进这里，高度与边距也从这里读。
     @State private var geometry = PanelGeometry()
     @State private var navigationPanel = NavigationPanelPresentation()
-    /// 导航地图镜头：跟随 / 总览 / 手动；手动停手 8 秒回到跟随。
+    /// 导航地图镜头：跟随 / 总览 / 偏离默认视角；移动、旋转或缩放后 9 秒自动回正，点击立即回正。
     @State private var navigationCamera = NavigationCameraMachine()
-    /// 每次在导航地图上松手递增：重新开始数 8 秒。
+    /// 每次导航手势结束加一，驱动 9 秒自动回到默认视角的计时任务。
     @State private var navigationGestureEnds = 0
     /// 点「去这里」触发了系统定位授权：只记这一个动作，授权回来执行一次就清掉；拒绝或超时丢弃。
     /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
@@ -269,17 +269,19 @@ struct ContentView: View {
             await picker.search(near: origin)
         }
         .onChange(of: navigation.isActive) { _, isActive in
-            if isActive { navigationCamera = NavigationCameraMachine() }
+            if isActive {
+                navigationCamera = NavigationCameraMachine()
+                navigationGestureEnds = 0
+            }
             // 导航结束回到显示地图；隐藏地图只存在于导航中。
             if !isActive { navigationMapMode = .showsMap }
             syncHiddenMap()
         }
-        // 导航地图松手后数 5 秒；期间再碰地图会清掉松手时刻，到点也不回跟随。
-        .task(id: navigationGestureEnds) {
-            guard navigationGestureEnds > 0 else { return }
-            try? await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds))
-            guard !Task.isCancelled else { return }
-            navigationCamera.returnToFollowIfIdle(at: .now)
+        .task(id: navigation.isActive && navigationCamera.mode.isManual ? navigationGestureEnds : -1) {
+            guard navigation.isActive, navigationCamera.mode.isManual else { return }
+            do { try await Task.sleep(for: .seconds(NavigationCameraMachine.idleSeconds)) } catch { return }
+            guard navigation.isActive else { return }
+            navigationCamera.returnToDefaultIfIdle(at: .now)
         }
         // 切到隐藏地图：停止路线匹配与转向播报，只继续计时；切回恢复导航。
         .onChange(of: navigationMapMode) { _, _ in
@@ -472,7 +474,7 @@ struct ContentView: View {
         activeContext?.targetDurationSeconds ?? navigation.route?.durationSeconds ?? 0
     }
 
-    /// 导航中把面板当 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
+    /// 导航中把面板当系统原生 sheet 弹出来；结束导航就一起收掉，地图回到显示地图档。
     private var navigationPanelPresentation: some View {
         mapLayer
             .sheet(isPresented: Binding(get: { navigation.isActive }, set: { _ in })) {
@@ -520,19 +522,29 @@ struct ContentView: View {
                 if navigation.isActive, navigationMapMode != .hidesMap {
                     NavigationCard(navigation: navigation)
                         .onGeometryChange(for: CGFloat.self) {
-                            $0.frame(in: .named(Self.mapSpace)).maxY
+                            $0.frame(in: .global).maxY
                         } action: { geometry.navigationCardBottom = $0 }
                         .transition(slide(from: .top))
                 }
             }
         }
-        // 右侧三颗按钮：贴着底部面板上沿往上摞，面板拖动时整列跟着走（设计 v4）。
+        // 左侧音量与地图模式按钮：贴着底部面板上沿往上摞，面板拖动时整列跟着走。
+        // 用独立子视图订阅面板每帧顶边，避免拖动 sheet 时触发 ContentView 整树及 `.sheet` 逐帧重算。
+        .overlay(alignment: .bottomLeading) {
+            if navigation.isActive {
+                NavigationButtonColumnContainer(geometry: geometry, navigationActive: navigation.isActive, edge: .leading) {
+                    navigationButtonColumn
+                }
+                .transition(slide(from: .bottom))
+            }
+        }
+        // 右侧总览/导航切换按钮：贴着底部面板上沿，面板拖动时跟着走。
         .overlay(alignment: .bottomTrailing) {
             if navigation.isActive {
-                navigationButtonColumn
-                    .padding(.trailing, NavigationButtonColumnLayout.trailing)
-                    .padding(.bottom, navigationButtonColumnBottom)
-                    .transition(slide(from: .bottom))
+                NavigationButtonColumnContainer(geometry: geometry, navigationActive: navigation.isActive, edge: .trailing) {
+                    NavigationLocateButton(mode: navigationCamera.mode, action: { navigationCamera.tapLocate() })
+                }
+                .transition(slide(from: .bottom))
             }
         }
         .overlay(alignment: .top) {
@@ -605,7 +617,7 @@ struct ContentView: View {
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: plannerSheetHeight,
             plannerMapInteractive: plannerMapInteractive,
-            navigationObscuredTop: navigation.isActive ? geometry.navigationCardBottom : 0,
+            navigationObscuredTop: navigation.isActive && navigationMapMode != .hidesMap ? geometry.navigationCardBottom : 0,
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
             onUserCameraGesture: {
@@ -620,7 +632,7 @@ struct ContentView: View {
         )
     }
 
-    /// 导航中手指拖动或缩放地图：离开跟随；松手后开始数 8 秒。
+    /// 导航中移动、旋转或缩放地图：进入偏离默认视角状态，松手后重新倒数 9 秒自动回到原视角的默认视角。
     private func navigationGesture(_ phase: RouteMapView.NavigationGesture) {
         switch phase {
         case .began:
@@ -629,27 +641,35 @@ struct ContentView: View {
             navigationCamera.endGesture(at: .now)
             navigationGestureEnds += 1
         case .trackingLost:
-            // MapKit 自己停了跟随（没有经过手势）：按一次已松手的手动处理。
             guard navigationCamera.mode == .following else { return }
             navigationCamera.beginGesture()
-            navigationGesture(.ended)
+            navigationCamera.endGesture(at: .now)
+            navigationGestureEnds += 1
         }
     }
 
-    /// 导航右侧三颗按钮：从下往上「回到当前位置」「地图模式」「音量」，整列贴面板上沿。
+    /// 导航左侧两颗按钮：从下往上「地图模式」「音量」，整列贴面板上沿。
     private var navigationButtonColumn: some View {
         VStack(spacing: NavigationButtonColumnLayout.spacing) {
             VoiceVolumeControl(announcer: navigation.announcer)
             NavigationMapModeButton(mode: navigationMapMode) {
                 withAnimation(motion) { navigationMapMode = navigationMapMode.toggled }
             }
-            NavigationLocateButton(mode: navigationCamera.mode, action: { navigationCamera.tapLocate() })
         }
     }
 
-    /// 竖列底边距地图底的距离：最下一颗离面板上沿永远 20，面板一动就跟着走。
-    private var navigationButtonColumnBottom: CGFloat {
-        geometry.buttonColumnBottom(navigationActive: navigation.isActive)
+    /// 隔离每帧面板顶边变化对 `ContentView` 主体的刷新，只移动贴着面板上沿的按钮。
+    private struct NavigationButtonColumnContainer<Content: View>: View {
+        let geometry: PanelGeometry
+        let navigationActive: Bool
+        let edge: Edge.Set
+        @ViewBuilder let content: () -> Content
+
+        var body: some View {
+            content()
+                .padding(edge, NavigationButtonColumnLayout.trailing)
+                .padding(.bottom, geometry.buttonColumnBottom(navigationActive: navigationActive))
+        }
     }
 
     private var navigationObscuredBottom: CGFloat {
@@ -676,12 +696,10 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .modifier(GlassCapsuleSurface(reduceTransparency: reduceTransparency, isInteractive: true))
-            .contentShape(.capsule)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
         .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
         .accessibilityHint("查看开启定位服务的说明")
     }
@@ -710,6 +728,8 @@ struct ContentView: View {
         model.selectRoute(route)
         activeContext = context
         model.recordRecent(context.destination)
+        navigationCamera = NavigationCameraMachine()
+        navigationGestureEnds = 0
         navigationPanel.collapse()
         navigation.start(context: context, currentLocation: model.preciseOrigin)
     }
@@ -944,14 +964,24 @@ struct ContentView: View {
             }
         }
 
-        var mounted = false
+        // 先撤掉选点/运动设置两层 sheet 并等 UIKit 与 SwiftUI 完成退场，
+        // 避免与导航底部面板在同一个 rootVC 上同时切换导致面板延迟弹出。
         UIView.performWithoutAnimation {
             withoutStartAnimation {
                 startTransitionCovered = true
                 geometry.navigationPanelTopWindow = nil
+                geometry.navigationPanelTopGlobal = 0
+                geometry.readingsHeight = 0
                 geometry.navigationPanelSettled = isWideLayout
             }
-            sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
+        }
+        await sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
+        if !isWideLayout {
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+
+        var mounted = false
+        UIView.performWithoutAnimation {
             withoutStartAnimation {
                 if let route = model.selectedRoute {
                     depart(on: route)
@@ -964,7 +994,8 @@ struct ContentView: View {
 
         let deadline = Date.now.addingTimeInterval(StartTransition.navigationMountCapSeconds)
         while !Task.isCancelled, Date.now < deadline {
-            if isWideLayout || (geometry.navigationPanelSettled && geometry.readingsHeight > 0) {
+            let panelVisible = geometry.navigationPanelTopWindow != nil || geometry.navigationPanelTopGlobal > 0
+            if isWideLayout || (geometry.navigationPanelSettled && geometry.readingsHeight > 0 && panelVisible) {
                 break
             }
             try? await Task.sleep(for: .milliseconds(16))
