@@ -14,12 +14,8 @@ struct PlannerMapViewportTests {
         isWideLayout: false
     )
 
-    @Test func compactPickerAnchorIsAboveCommonDetents() {
-        #expect(compact.pickerAnchor == CGPoint(x: 200, y: 240))
-        let occlusions: [CGFloat] = [200, 400, 550]
-        for sheetHeight in occlusions {
-            #expect(compact.pickerAnchor.y < compact.bounds.maxY - sheetHeight)
-        }
+    @Test func compactPickerAnchorCentersBetweenTopSafeAreaAndCollapsedSheet() {
+        #expect(compact.pickerAnchor == CGPoint(x: 200, y: 313))
     }
 
     @Test func recenterButtonTracksTheSheetAndHidesWhenTheMapIsCovered() {

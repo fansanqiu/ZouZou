@@ -75,7 +75,7 @@ struct UserCenterView: View {
         .environment(\.defaultMinListRowHeight, 52)
         // 系统分组卡：左右 20、圆角与行内边距都取系统默认，不手写。
         .listStyle(.insetGrouped)
-        // 露出 sheet 的玻璃。
+        // 露出弹窗背景。
         .scrollContentBackground(.hidden)
         // 卡到列表比系统默认间距略大，让头部和卡各自独立。
         .listSectionSpacing(20)

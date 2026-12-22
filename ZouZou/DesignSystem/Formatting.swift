@@ -134,6 +134,12 @@ extension Color {
         Theme.accent.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.18 : 0.12)
     })
     static let originBlue = Color(uiColor: Theme.origin)
+    static let translucentSheetBackground = Color(uiColor: UIColor { traits in
+        let gray: CGFloat = 43.0 / 255.0
+        return traits.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.08)
+            : UIColor(red: gray, green: gray, blue: gray, alpha: 0.18)
+    })
     /// 面板底：实底而不是毛玻璃，避免背后的路网颜色透上来（浅色 96%，深色 94%）。
     static let panelBackground = Color(uiColor: UIColor { traits in
         UIColor.systemGroupedBackground
