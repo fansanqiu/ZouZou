@@ -59,12 +59,16 @@ final class PanelGeometry {
     /// 读数区能滚的高度：封顶之后剩下的那一截；没封顶就是 nil（不滚）。
     func readingsLimit(isExpanded: Bool, cardBottom: CGFloat?) -> CGFloat? {
         let detent = detentHeight(isExpanded: isExpanded, cardBottom: cardBottom)
+        // 展开档内容忽略了底部安全区，实际可用高度是 detent + bottomSafeInset。
+        let availableHeight = isExpanded
+            ? NavigationPanelLayout.visibleHeight(detent, bottomSafeArea: bottomSafeInset)
+            : detent
         let natural = NavigationPanelLayout.naturalHeight(
             isExpanded: isExpanded, readingsHeight: readingsHeight, actionsHeight: actionsHeight
         )
-        guard readingsHeight > 0, natural > detent + 0.5 else { return nil }
+        guard readingsHeight > 0, natural > availableHeight + 0.5 else { return nil }
         return NavigationPanelLayout.readingsScrollHeight(
-            detent: detent, isExpanded: isExpanded, actionsHeight: actionsHeight
+            detent: availableHeight, isExpanded: isExpanded, actionsHeight: actionsHeight
         )
     }
 

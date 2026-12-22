@@ -46,7 +46,7 @@ struct RouteMapView: UIViewRepresentable {
         let config = MKStandardMapConfiguration(elevationStyle: .flat)
         map.preferredConfiguration = config
         map.isPitchEnabled = false
-        map.showsCompass = true
+        map.showsCompass = false
         map.showsScale = true
         // 当前位置蓝点保持系统蓝；不复用 Theme.origin。
         map.tintColor = .systemBlue

@@ -70,7 +70,7 @@ struct StartTransitionTests {
         #expect(transition.phase(at: at(1.52)) == .awaitingNavigation)
         #expect(abs(transition.frame(at: at(1.52)).gather - StartTransition.strikeStrength) < 1e-6)
 
-        // 超过 navigationMountCapSeconds (0.15s) 后自动起波兜底，绝不拖出尾段停顿。
+        // 超过 navigationMountCapSeconds (0.5s) 后自动起波兜底，绝不无限卡住。
         let cappedStart = 1.5 + StartTransition.navigationMountCapSeconds
         #expect(transition.phase(at: at(cappedStart + 0.01)) == .runningWave)
     }

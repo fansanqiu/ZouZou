@@ -55,8 +55,8 @@ struct StartTransition: Equatable, Sendable {
     static let releaseSeconds: TimeInterval = 0.22
     /// 全宽胶囊按钮随全局聚拢场一同向中心内聚吸入的 `sinking` 混合系数（与径向指数场 `near` 叠加，保留凹透镜内吸弧度同时让两端明显向内收拢）。
     static let buttonSinkStrength: Double = 0.58
-    /// 底层导航无动画挂载后的最长等待上限，避免等待系统 sheet 动画造成「规划中」尾段停顿。
-    static let navigationMountCapSeconds: TimeInterval = 0.15
+    /// 底层导航无动画挂载后的最长等待上限，确保导航底部面板完整就位后再截屏起波，避免揭幕后短暂缺面板。
+    static let navigationMountCapSeconds: TimeInterval = 0.5
     /// 蓝色中心折射粒子波浪总时长（`WaveStyle('center')` = 3.93s）。
     static let waveDurationSeconds: TimeInterval = LiquidGlassWaveModel.Style().duration
     /// 减弱动态效果：只做 0.2 秒淡入淡出。

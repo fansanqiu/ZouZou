@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 final class RouteMapDrawing {
     private var lines: [RouteLine] = []
+    private var borderLines: [RouteBorderLine] = []
     private var endpoints: [Endpoint] = []
     private var destinationPin: DestinationPin?
     private var lastSelection: UUID?
@@ -24,16 +25,26 @@ final class RouteMapDrawing {
         guard changed || lastSelection != selectedRouteID else { return false }
         self.geometry = geometry
         lastSelection = selectedRouteID
+        map.removeOverlays(borderLines)
         map.removeOverlays(lines)
+        borderLines = []
+        var orderedOverlays: [MKOverlay] = []
         lines = (routes.filter { $0.id != selectedRouteID } + routes.filter { $0.id == selectedRouteID }).compactMap { route in
             let points = route.coordinates.map(MapKitCoordinates.toMap)
             guard points.count >= 2 else { return nil }
+            let highlighted = route.id == selectedRouteID || routes.count == 1
+            if highlighted {
+                let border = RouteBorderLine(coordinates: points, count: points.count)
+                borderLines.append(border)
+                orderedOverlays.append(border)
+            }
             let line = RouteLine(coordinates: points, count: points.count)
             line.routeID = route.id
-            line.highlighted = route.id == selectedRouteID || routes.count == 1
+            line.highlighted = highlighted
+            orderedOverlays.append(line)
             return line
         }
-        map.addOverlays(lines, level: .aboveRoads)
+        map.addOverlays(orderedOverlays, level: .aboveRoads)
         if changed {
             map.removeAnnotations(endpoints)
             endpoints = [destination].compactMap { coordinate in
@@ -116,16 +127,28 @@ final class RouteMapDrawing {
         view.layer.shadowOpacity = dot.destinationHasShadow ? Float(dot.shadowOpacity) : 0
         view.layer.shadowRadius = dot.shadowRadius
         view.layer.shadowOffset = CGSize(width: 0, height: dot.shadowOffsetY)
+        // 终点圆点置于当前位置蓝点之下，绕圈起点/终点重合时不遮挡蓝点。
+        view.zPriority = .min
         view.isAccessibilityElement = destinationPin == nil
         view.accessibilityLabel = endpoint.title
         return view
     }
 
     func renderer(for overlay: any MKOverlay) -> MKOverlayRenderer {
+        if let border = overlay as? RouteBorderLine {
+            let renderer = MKPolylineRenderer(polyline: border)
+            // 描边颜色 #349DFE
+            renderer.strokeColor = UIColor(red: 0x34 / 255.0, green: 0x9D / 255.0, blue: 0xFE / 255.0, alpha: 1.0)
+            // 12pt 主线 + 两侧各 1pt 描边
+            renderer.lineWidth = 14
+            renderer.lineCap = .round
+            renderer.lineJoin = .round
+            return renderer
+        }
         guard let line = overlay as? RouteLine else { return MKOverlayRenderer(overlay: overlay) }
         let renderer = MKPolylineRenderer(polyline: line)
         renderer.strokeColor = line.highlighted ? Theme.accent : Theme.alternateRoute.withAlphaComponent(0.85)
-        renderer.lineWidth = line.highlighted ? 7 : 5
+        renderer.lineWidth = line.highlighted ? 12 : 5
         renderer.lineCap = .round
         renderer.lineJoin = .round
         return renderer
@@ -135,6 +158,8 @@ final class RouteMapDrawing {
         var routeID: UUID?
         var highlighted = false
     }
+
+    private final class RouteBorderLine: MKPolyline {}
 
     private final class Endpoint: MKPointAnnotation {}
 

@@ -100,7 +100,7 @@ struct NavigationPanelTests {
         #expect(NavigationPanelMetrics.remainingMinutes(seconds: seconds) == 32)
     }
 
-    // MARK: - 定位按钮：跟随 / 总览
+    // MARK: - 定位按钮：跟随 / 总览 / 偏离默认视角
 
     @Test func locateButtonTogglesBetweenFollowAndOverview() {
         var camera = NavigationCameraMachine()
@@ -111,71 +111,48 @@ struct NavigationPanelTests {
         #expect(camera.mode == .following)
     }
 
-    @Test func draggingLeavesFollowAndReturnsAfterFiveIdleSeconds() {
+    @Test func gestureInFollowReturnsToFollowOnTapOrAfterNineSeconds() {
         var camera = NavigationCameraMachine()
-        let start = time(10, 0)
+        let t0 = time(16, 0)
         camera.beginGesture()
-        #expect(camera.mode == .manual)
-        camera.endGesture(at: start)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(4.9))
-        #expect(camera.mode == .manual)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(5))
+        #expect(camera.mode == .manual(returningTo: .following))
+        camera.endGesture(at: t0)
+        #expect(!camera.returnToDefaultIfIdle(at: t0.addingTimeInterval(8.9)))
+        #expect(camera.mode == .manual(returningTo: .following))
+        #expect(camera.returnToDefaultIfIdle(at: t0.addingTimeInterval(9)))
         #expect(camera.mode == .following)
-    }
 
-    @Test func touchingAgainRestartsTheFiveSecondWait() {
-        var camera = NavigationCameraMachine()
-        let start = time(10, 0)
         camera.beginGesture()
-        camera.endGesture(at: start)
-        camera.beginGesture()
-        // 手指还在地图上：到点也不回跟随。
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(9))
-        #expect(camera.mode == .manual)
-        camera.endGesture(at: start.addingTimeInterval(10))
-        // 从第二次松手重新数：14 秒（距第二次松手 4 秒）仍是手动。
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(14))
-        #expect(camera.mode == .manual)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(15))
-        #expect(camera.mode == .following)
-    }
-
-    @Test func idleCheckDoesNothingOutsideManualMode() {
-        var camera = NavigationCameraMachine()
-        let start = time(10, 0)
-        camera.returnToFollowIfIdle(at: start)
-        #expect(camera.mode == .following)
+        #expect(camera.mode == .manual(returningTo: .following))
         camera.tapLocate()
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(60))
+        #expect(camera.mode == .following)
+    }
+
+    @Test func gestureInOverviewReturnsToOverviewOnTapOrAfterNineSeconds() {
+        var camera = NavigationCameraMachine()
+        camera.tapLocate()
+        #expect(camera.mode == .overview)
+        let t0 = time(16, 0)
+        camera.beginGesture()
+        #expect(camera.mode == .manual(returningTo: .overview))
+        camera.endGesture(at: t0)
+        #expect(!camera.returnToDefaultIfIdle(at: t0.addingTimeInterval(8.9)))
+        #expect(camera.returnToDefaultIfIdle(at: t0.addingTimeInterval(9)))
+        #expect(camera.mode == .overview)
+
+        camera.beginGesture()
+        camera.tapLocate()
         #expect(camera.mode == .overview)
     }
 
-    @Test func draggingTheOverviewAlsoReturnsToFollowLater() {
-        var camera = NavigationCameraMachine()
-        let start = time(10, 0)
-        camera.tapLocate()
-        camera.beginGesture()
-        camera.endGesture(at: start)
-        camera.returnToFollowIfIdle(at: start.addingTimeInterval(5))
-        #expect(camera.mode == .following)
-    }
-
-    @Test func locateButtonAfterDraggingFollowsRightAway() {
-        var camera = NavigationCameraMachine()
-        camera.beginGesture()
-        camera.endGesture(at: time(10, 0))
-        camera.tapLocate()
-        #expect(camera.mode == .following)
-    }
-
-    @Test func followAndOverviewShowDifferentIcons() {
+    @Test func locateButtonIconsMatchThreeStates() {
         #expect(NavigationCameraMachine.Mode.following.locateSymbol
-                == "point.topleft.down.to.point.bottomright.curvepath")
-        #expect(NavigationCameraMachine.Mode.overview.locateSymbol == "location.north.fill")
-        #expect(NavigationCameraMachine.Mode.manual.locateSymbol == "location.north.fill")
-        #expect(NavigationCameraMachine.Mode.following.locateLabel == "全路段总览")
-        #expect(NavigationCameraMachine.Mode.overview.locateLabel == "回到跟随")
-        #expect(NavigationCameraMachine.Mode.manual.locateLabel == "回到跟随")
+                == "point.topleft.down.to.point.bottomright.filled.curvepath")
+        #expect(NavigationCameraMachine.Mode.overview.locateSymbol == "location.north.line.fill")
+        #expect(NavigationCameraMachine.Mode.manual(returningTo: .following).locateSymbol == "location.fill")
+        #expect(NavigationCameraMachine.Mode.manual(returningTo: .overview).locateSymbol == "location.fill")
+        #expect(NavigationFollowZoom.defaultVisibleWidth == 140)
+        #expect(NavigationCameraMachine.idleSeconds == 9)
     }
 
     // MARK: - 总览取景
@@ -241,36 +218,11 @@ struct NavigationPanelTests {
         }
     }
 
-    @Test func overviewPaddingClearsTheCardAndThePanel() {
+    @Test func overviewPaddingUsesUniformFortyPoints() {
         let padding = NavigationOverview.padding(obscuredTop: 180, obscuredBottom: 140)
-        #expect(padding == NavigationOverview.Padding(top: 210, leading: 32, bottom: 179, trailing: 32))
-    }
-
-    @Test func overviewBottomAlsoClearsTheDestinationDot() {
-        // 12-09 实测：东西向路线偷不到紧的时候，圆点底离面板顶 174；南北向长路线按高凑满时只剩 21。
-        // 底边距补上圆点半径，圆点底到面板顶才回到设计下限 30。
-        let padding = NavigationOverview.padding(obscuredTop: 0, obscuredBottom: 700)
-        #expect(padding.bottom - 700 - NavigationOverview.endDotRadius == NavigationOverview.margin)
-        #expect(NavigationOverview.endDotRadius == 9)
-        #expect(NavigationOverview.margin == 30)
-        // 绝对数也钉住：遮挡高度 + 39，不跟常量一起漂。
-        #expect(padding.bottom == 739)
-    }
-
-    @Test func northSouthRouteKeepsThirtyPointsUnderTheDestinationDot() {
-        // 合成一条纯南北向的长路线：纬度跨 0.20°、经度只跨 0.002°，
-        // 拟合时高度是紧的那个方向，终点贴到内边距下沿。
-        let start = Coordinate(latitude: 31.00, longitude: 121.470)
-        let end = Coordinate(latitude: 31.20, longitude: 121.472)
-        let box = NavigationOverview.remainingBox(route: [start, end], passedShapeIndex: 0, current: nil)!
-        let latSpan = box.maxLatitude - box.minLatitude
-        let lonSpan = box.maxLongitude - box.minLongitude
-        #expect(latSpan > lonSpan * 50)
-
-        // 高度方向贴边时，圆点底到面板顶就是设计下限 30，跟遮挡高度/瓦片无关。
-        for obscuredBottom in [700.0, 520.0, 300.0] {
-            #expect(NavigationOverview.destinationGap(obscuredBottom: obscuredBottom) == 30)
-        }
+        #expect(padding == NavigationOverview.Padding(top: 220, leading: 40, bottom: 180, trailing: 40))
+        #expect(NavigationOverview.margin == 40)
+        #expect(NavigationOverview.sideMargin == 40)
     }
 }
 
@@ -314,42 +266,42 @@ struct NavigationButtonColumnLayoutTests {
     }
 
     @Test func visibleHeightIsTheHeightOnScreen() {
-        // 交给系统的是内容高，屏幕上是它加底部安全区：140 → 174、250 → 284。
+        // 交给系统的是内容高，屏幕上是它加底部安全区：92 → 126、214 → 248。
         #expect(NavigationPanelLayout.visibleHeight(
             NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
-        ) == CGFloat(174))
+        ) == CGFloat(126))
         #expect(NavigationPanelLayout.visibleHeight(
             NavigationPanelLayout.expandedHeight, bottomSafeArea: bottomSafeArea
-        ) == CGFloat(284))
+        ) == CGFloat(248))
     }
 
     @Test func obscuredBottomIsTheVisibleDetentHeightAndNeverReadsTheMovingPanel() {
-        // 地图全屏贴到屏幕底（mapTop 0、地图高 874、屏高 874）：收起 174、展开 284，和面板在不在滑无关。
+        // 地图全屏贴到屏幕底（mapTop 0、地图高 874、屏高 874）：收起 126、展开 248，和面板在不在滑无关。
         func obscured(_ detent: CGFloat) -> CGFloat {
             NavigationPanelLayout.obscuredBottom(
                 detentHeight: detent, bottomSafeArea: bottomSafeArea,
                 screenHeight: 874, mapTop: 0, mapHeight: mapHeight
             )
         }
-        #expect(obscured(NavigationPanelLayout.collapsedHeight) == 174)
-        #expect(obscured(NavigationPanelLayout.expandedHeight) == 284)
+        #expect(obscured(NavigationPanelLayout.collapsedHeight) == 126)
+        #expect(obscured(NavigationPanelLayout.expandedHeight) == 248)
     }
 
     @Test func obscuredBottomAccountsForAMapThatStopsShortOfTheScreenBottom() {
-        // 地图底边比屏幕底高 20：面板只有 174 - 20 = 154 压在地图上。
+        // 地图底边比屏幕底高 20：面板只有 126 - 20 = 106 压在地图上。
         let value = NavigationPanelLayout.obscuredBottom(
-            detentHeight: 140, bottomSafeArea: bottomSafeArea,
+            detentHeight: NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea,
             screenHeight: 874, mapTop: 0, mapHeight: 854
         )
-        #expect(value == 154)
+        #expect(value == 106)
     }
 
     @Test func obscuredBottomFallsBackToTheVisibleHeightBeforeTheMapIsMeasured() {
         let value = NavigationPanelLayout.obscuredBottom(
-            detentHeight: 140, bottomSafeArea: bottomSafeArea,
+            detentHeight: NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea,
             screenHeight: 874, mapTop: 0, mapHeight: 0
         )
-        #expect(value == 174)
+        #expect(value == 126)
     }
 
     @Test func obscuredBottomIsClampedToTheMap() {
@@ -361,7 +313,7 @@ struct NavigationButtonColumnLayoutTests {
     }
 
     @Test func unknownPanelTopUsesTheVisibleCollapsedHeightWithSafeArea() {
-        // 兜底按屏幕上的收起高（174），不是内容高（140），否则第一帧低 34 点、闪一下被面板盖住的按钮。
+        // 兜底按屏幕上的收起高（126），不是内容高（92），第一帧不闪。
         let visible = NavigationPanelLayout.visibleHeight(
             NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
         )
@@ -393,8 +345,8 @@ struct NavigationButtonColumnLayoutTests {
 
 struct NavigationPanelDetentTests {
     @Test func expandedSelectionSurvivesChangingHeights() {
-        let initial = NavigationPanelDetents(collapsedHeight: 140, expandedHeight: 250)
-        let selection = initial.selection(for: .height(250), keeping: .collapsed)
+        let initial = NavigationPanelDetents(collapsedHeight: NavigationPanelLayout.collapsedHeight, expandedHeight: 216)
+        let selection = initial.selection(for: .height(216), keeping: .collapsed)
         #expect(selection == .expanded)
 
         // 两档封顶到相同高度时，系统只看到一个高度，原档位仍保留。
@@ -402,9 +354,9 @@ struct NavigationPanelDetentTests {
         let unchanged = capped.selection(for: .height(200), keeping: selection)
         #expect(unchanged == .expanded)
 
-        let measured = NavigationPanelDetents(collapsedHeight: 250, expandedHeight: 359)
+        let measured = NavigationPanelDetents(collapsedHeight: 216, expandedHeight: 359)
         #expect(measured.height(for: unchanged) == 359)
-        #expect(measured.selection(for: .height(250), keeping: unchanged) == .collapsed)
+        #expect(measured.selection(for: .height(216), keeping: unchanged) == .collapsed)
     }
 }
 
@@ -439,7 +391,7 @@ struct NavigationPanelGrowthTests {
         ) == NavigationPanelLayout.expandedHeight)
     }
 
-    /// 内容高过基准：档位跟着内容长。AX5 真机量到收起 219、展开 412 按 393 封顶。
+    /// 内容高过基准：档位跟着内容长。AX5 读数 196 时收起按内容长，展开按 393 封顶。
     @Test func contentWinsOverBaseline() {
         #expect(NavigationPanelLayout.detentHeight(
             isExpanded: false, readingsHeight: 196, actionsHeight: 0, screenHeight: 874
@@ -479,61 +431,50 @@ struct NavigationPanelGrowthTests {
                 == NavigationPanelLayout.collapsedHeight)
     }
 
+    /// 展开档在带 34pt 底部安全区的设备上扣除安全区，使「结束」按钮距浮动玻璃底边精确为 20pt（总可见高 214pt）。
+    @Test func expandedDetentSubtractsBottomSafeAreaToKeepTwentyPointBottomInset() {
+        let detent = NavigationPanelLayout.detentHeight(
+            isExpanded: true, readingsHeight: 54, actionsHeight: 110,
+            screenHeight: 874, bottomSafeArea: 34
+        )
+        #expect(detent == 180)
+        #expect(NavigationPanelLayout.visibleHeight(detent, bottomSafeArea: 34) == 214)
+    }
+
     /// 屏高还量不到（第一帧）就不封顶，按内容来。
     @Test func unknownScreenHeightDoesNotCap() {
         #expect(NavigationPanelLayout.detentHeight(
             isExpanded: true, readingsHeight: 196, actionsHeight: 182, screenHeight: 0
-        ) == 412)
+        ) == NavigationPanelLayout.topPadding + 196 + NavigationPanelLayout.bottomPadding
+            + NavigationPanelLayout.itemSpacing + 182)
     }
 
-    /// 封顶之后读数区滚多高：档位扣掉内边距和按钮区（393 档、182 按钮区 → 177）。
+    /// 跟手展开进度与按钮纯渐显透明度：收起与底部死区内完全透明，拖动中线性渐显，接近展开时完全清晰。
+    @Test func expandProgressAndActionsOpacityTrackPanelTop() {
+        #expect(NavigationPanelLayout.expandProgress(panelTop: 774, collapsedTop: 774, expandedTop: 624) == 0)
+        #expect(NavigationPanelLayout.expandProgress(panelTop: 699, collapsedTop: 774, expandedTop: 624) == 0.5)
+        #expect(NavigationPanelLayout.expandProgress(panelTop: 624, collapsedTop: 774, expandedTop: 624) == 1)
+        // 越界回弹时钳制在 0...1。
+        #expect(NavigationPanelLayout.expandProgress(panelTop: 800, collapsedTop: 774, expandedTop: 624) == 0)
+        #expect(NavigationPanelLayout.expandProgress(panelTop: 590, collapsedTop: 774, expandedTop: 624) == 1)
+
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0) == 0)
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.12) == 0)
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.485) > 0.49)
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.485) < 0.51)
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.85) == 1)
+        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 1) == 1)
+    }
+
+    /// 封顶之后读数区滚多高：档位扣掉内边距和按钮区。
     @Test func readingsScrollHeightLeavesRoomForTheActions() {
         #expect(NavigationPanelLayout.readingsScrollHeight(detent: 359, isExpanded: true, actionsHeight: 182)
                 == 359 - NavigationPanelLayout.topPadding - NavigationPanelLayout.bottomPadding
                     - NavigationPanelLayout.itemSpacing - 182)
-        #expect(NavigationPanelLayout.readingsScrollHeight(detent: 219, isExpanded: false, actionsHeight: 0) == 197)
+        #expect(NavigationPanelLayout.readingsScrollHeight(detent: 219, isExpanded: false, actionsHeight: 0)
+                == 219 - NavigationPanelLayout.topPadding - NavigationPanelLayout.bottomPadding)
         // 扣穿了就是 0，不给负高度。
         #expect(NavigationPanelLayout.readingsScrollHeight(detent: 120, isExpanded: true, actionsHeight: 182) == 0)
-    }
-}
-
-@Suite("跟随缩放区间")
-struct NavigationFollowZoomTests {
-    @Test("区间下限小于上限，且都是正数")
-    func rangeIsOrdered() {
-        #expect(NavigationFollowZoom.minDistance > 0)
-        #expect(NavigationFollowZoom.minDistance < NavigationFollowZoom.maxDistance)
-    }
-
-    @Test("原来想要的 400 米落在区间里，且在中间一档")
-    func targetIsInsideRange() {
-        let target = NavigationFollowZoom.targetDistance
-        #expect(NavigationFollowZoom.contains(distance: target))
-        #expect(abs(target - 1700) < 1)
-        // 距离两端都至少留 10% 的余地，不贴边。
-        let span = NavigationFollowZoom.maxDistance - NavigationFollowZoom.minDistance
-        #expect(target - NavigationFollowZoom.minDistance > span * 0.1)
-        #expect(NavigationFollowZoom.maxDistance - target > span * 0.1)
-    }
-
-    @Test("日志里苹果自己跟随的距离 1690 米在区间内，不会被夹动")
-    func nativeFollowDistanceIsKept() {
-        #expect(NavigationFollowZoom.contains(distance: 1690))
-    }
-
-    @Test("日志里 6635 米那个远距离在区间外，会被夹回来；总览那种 15000 米同理")
-    func farDistancesAreClamped() {
-        #expect(!NavigationFollowZoom.contains(distance: 6635))
-        #expect(!NavigationFollowZoom.contains(distance: 15049))
-    }
-
-    @Test("区间换成可见宽度：约 285–475 米，比原来 200–650 的容差窄但不更宽")
-    func visibleWidthRange() {
-        let range = NavigationFollowZoom.visibleWidthRange
-        #expect(range.lowerBound >= 200)
-        #expect(range.upperBound <= 650)
-        #expect(abs(range.lowerBound - 282) < 5)
-        #expect(abs(range.upperBound - 471) < 5)
     }
 }
 

@@ -124,10 +124,14 @@ final class StartTransitionSurfaceController {
     func captureRevealedWindow(matching initial: StartTransitionCapture) -> UIImage? {
         guard let (window, _, geometry) = currentSurface(),
               geometry == initial.geometry else { return nil }
-        return renderWindowImage(window: window, geometry: geometry)
+        return renderWindowImage(window: window, geometry: geometry, afterScreenUpdates: true)
     }
 
-    private func renderWindowImage(window: UIWindow, geometry: StartTransitionWindowGeometry) -> UIImage? {
+    private func renderWindowImage(
+        window: UIWindow,
+        geometry: StartTransitionWindowGeometry,
+        afterScreenUpdates: Bool = false
+    ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = geometry.scale
         format.opaque = true
@@ -136,7 +140,7 @@ final class StartTransitionSurfaceController {
             let bg = UIColor.systemBackground.resolvedColor(with: window.traitCollection)
             bg.setFill()
             ctx.fill(geometry.bounds)
-            complete = window.drawHierarchy(in: geometry.bounds, afterScreenUpdates: false)
+            complete = window.drawHierarchy(in: geometry.bounds, afterScreenUpdates: afterScreenUpdates)
         }
         return complete ? image : nil
     }
@@ -189,12 +193,18 @@ final class StartTransitionSurfaceController {
     }
 
     /// Immediately clears any presented planner sheet beneath the opaque `OverlayWindow`
-    /// so `navigationPanelSheet` can mount without waiting for a 0.35s dismiss animation.
-    func dismissPresentedSheetImmediatelyIfNeeded() {
+    /// and waits until UIKit finishes clearing `presentedViewController` so `navigationPanelSheet` can mount cleanly.
+    func dismissPresentedSheetImmediatelyIfNeeded() async {
         guard let window = windowAnchor?.window,
               let root = window.rootViewController,
               root.presentedViewController != nil else { return }
-        root.dismiss(animated: false)
+        if !(root.presentedViewController?.isBeingDismissed ?? false) {
+            root.dismiss(animated: false)
+        }
+        let deadline = Date.now.addingTimeInterval(0.15)
+        while root.presentedViewController != nil, !Task.isCancelled, Date.now < deadline {
+            try? await Task.sleep(for: .milliseconds(8))
+        }
     }
 
     func updateInteraction(_ interaction: StartTransitionOverlayInteraction) {

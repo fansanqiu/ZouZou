@@ -27,24 +27,22 @@ struct VoiceVolumeControl: View {
     }
 
     var body: some View {
-        ZStack {
-            Image(systemName: volume.symbolName)
-                .font(.system(size: 22))
-                .foregroundStyle(volume.isSpeechEnabled ? Color(uiColor: Theme.accent) : Color.secondary)
-                .id(volume)
-                .transition(iconTransition)
+        Button(action: cycle) {
+            ZStack {
+                Image(systemName: volume.symbolName)
+                    .font(.system(size: 22))
+                    .foregroundStyle(volume.isSpeechEnabled ? Color.white : Color.secondary)
+                    .id(volume)
+                    .transition(iconTransition)
+            }
+            .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
+            .animation(reduceMotion ? nil : .easeOut(duration: Self.iconSwapSeconds), value: volume)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: Self.iconSwapSeconds), value: volume)
-        // 外框与定位按钮同款：44 圆形毛玻璃（1.3 #66）。
-        .navigationRoundButton()
-        .onTapGesture { cycle() }
+        .mapGlassCircleButton()
         .sensoryFeedback(.selection, trigger: hapticCount)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(VoiceVolume.accessibilityControlLabel)
         .accessibilityValue(volume.buttonAccessibilityValue)
         .accessibilityHint(VoiceVolume.accessibilityControlHint)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { cycle() }
     }
 
     /// 点一下换档：念新档位（无档不出声），读屏念一次新档，震一下。界面上只有图标在变。
