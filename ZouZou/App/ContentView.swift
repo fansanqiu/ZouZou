@@ -5,9 +5,8 @@ import CoreLocation
 
 struct ContentView: View {
     /// 最低高度：选点页露出搜索框和最近使用。
-    private static let peekDetent = PresentationDetent.height(200)
-    private static let homeExpandedDetent = PresentationDetent.fraction(0.70)
-    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, homeExpandedDetent, .large]
+    private static let peekDetent = PresentationDetent.height(PlannerMapViewport.collapsedPickerSheetHeight)
+    private static let sheetDetents: Set<PresentationDetent> = [peekDetent, .large]
     nonisolated private static let mapSpace = "map"
     /// 点最近使用后，镜头先移到该地点再进运动设置的间隔。
     private static let recentChoiceLead: Duration = .milliseconds(350)
@@ -370,9 +369,17 @@ struct ContentView: View {
     @ViewBuilder
     private func settingsSheet(_ page: SettingsPage) -> some View {
         switch page {
-        case .general: UserCenterSheet().settingsSheetPresentation()
-        case .sport: sportSettingsSheet
+        case .general:
+            UserCenterSheet()
+                .settingsSheetPresentation()
+                .presentationBackground(sheetBackground)
+        case .sport:
+            sportSettingsSheet
         }
+    }
+
+    private var sheetBackground: Color {
+        reduceTransparency ? Color(uiColor: .systemBackground) : .translucentSheetBackground
     }
 
     private var sportSettingsSheet: some View {
@@ -417,15 +424,14 @@ struct ContentView: View {
         if sheetDetent == .large { sheetDetent = Self.peekDetent }
     }
 
-    /// 面板高度只由用户拖动写回这里：搜索态（全高）下拉到更低一档即退出搜索。
-    /// 代码里直接改 `sheetDetent`（如选中地点后回到中等高度）不经过这里，不会误退出。
+    /// 用户从搜索态下拉到收起档时退出搜索。选中地点时由代码直接设置 `sheetDetent`。
     private var plannerDetentSelection: Binding<PresentationDetent> {
         Binding(
             // Keep the map visible underneath the modal and restore the user's home detent on close.
             get: { isSportSettingsPresented ? Self.peekDetent : sheetDetent },
             set: { detent in
                 guard !isSportSettingsPresented else { return }
-                let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent != .large
+                let pulledDownFromSearch = model.page == .home && sheetDetent == .large && detent == Self.peekDetent
                     && PickerLayout.isInSearch(isFocused: isDestinationFocused, query: picker.destinationQuery)
                 sheetDetent = detent
                 if pulledDownFromSearch {
@@ -446,8 +452,8 @@ struct ContentView: View {
                 }
             }
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
-            .presentationBackgroundInteraction(.enabled(upThrough: Self.homeExpandedDetent))
-            // iOS 26 部分高度 sheet 默认就是 Liquid Glass，不再自定义背景顶掉它（Colo 规格二）。
+            .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
+            .presentationBackground(sheetBackground)
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             .onChange(of: isDestinationFocused) { _, focused in

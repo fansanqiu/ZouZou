@@ -1,11 +1,12 @@
 import UIKit
 
-/// The map and its hardware safe area define fixed controls; sheet occlusion only clips the visible viewport.
+/// The map and its hardware safe area define fixed controls and the visible picker viewport.
 struct PlannerMapViewport: Equatable {
     let bounds: CGRect
     let safeArea: UIEdgeInsets
     let isWideLayout: Bool
 
+    static let collapsedPickerSheetHeight: CGFloat = 200
     static let locationTop: CGFloat = 12
     static let locationTrailing: CGFloat = 16
     static let locationSize: CGFloat = 48
@@ -17,11 +18,10 @@ struct PlannerMapViewport: Equatable {
     }
 
     var pickerAnchor: CGPoint {
-        let safeBounds = bounds.inset(by: safeArea)
-        // On compact layouts the pin stays high enough to be usable at common detents.
-        let y = isWideLayout ? safeBounds.midY :
-            max(safeBounds.minY, min(bounds.minY + bounds.height * 0.30, safeBounds.maxY))
-        return CGPoint(x: safeBounds.midX, y: y)
+        // Keep the same anchor while search covers the map so opening search doesn't move the selected point.
+        let visible = visibleBounds(sheetHeight: Self.collapsedPickerSheetHeight + safeArea.bottom)
+        let anchorBounds = visible.isEmpty ? bounds.inset(by: safeArea) : visible
+        return CGPoint(x: anchorBounds.midX, y: anchorBounds.midY)
     }
 
     var controlMargins: UIEdgeInsets {
