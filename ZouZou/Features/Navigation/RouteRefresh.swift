@@ -199,7 +199,7 @@ extension NavigationController {
         isRefreshingRoute = false
         refreshOutcome = outcome
         refreshFeedbackID += 1
-        if let text = outcome.effects.spokenText { speak(text) }
+        if outcome.effects.spokenText != nil { speak(.refreshed) }
         return outcome
     }
 }

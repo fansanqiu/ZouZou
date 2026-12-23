@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 导航浮层顶部的转向卡：系统玻璃质感，大号距离加转向动作。
-/// 路名与「然后」的下一条指令不再显示——真走错时靠地图和下一次指令认。
+/// 能可靠拆分的中文指令沿用动作短句，其余显示完整指令。
 /// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
@@ -109,7 +109,7 @@ private struct GlassCardSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// 转向卡的读屏文本：只念距离和动作。屏幕上没有路名和「然后」，念白里也不能多出来。
+/// 转向卡的读屏文本：距离和屏幕上的指令文字。
 enum NavigationCardCopy {
     static func accessibilityText(distance: Double?, action: String) -> String {
         [distance.map(Formatting.distance), action].compactMap { $0 }.joined(separator: "，")

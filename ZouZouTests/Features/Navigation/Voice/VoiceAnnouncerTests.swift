@@ -151,33 +151,61 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.map(\.volume) == [0.35])
     }
 
-    @Test func chineseSystemVoiceIsUsed() {
+    @Test func routeInstructionSelectsAVoiceForTheTextOnADifferentLanguageDevice() {
         let synth = FakeSpeechSynthesizer()
-        let announcer = VoiceAnnouncer(
-            store: VoiceVolumeStore(preferences: isolatedPreferences()),
-            synthesizer: synth,
-            session: FakeAudioSession(),
-            voiceIdentifier: { "com.apple.voice.compact.zh-CN.Tingting" }
-        )
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "zh-CN", voices: [
+            .init(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
+            .init(identifier: "en", language: "en-GB", quality: .system, isSystemBundled: true),
+            .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
+        ])
 
-        announcer.announce("语音")
+        announcer.announce("Turn right onto Orchard Road")
+        announcer.announce("左に曲がって Shinjuku Avenue に入ります")
+        announcer.announce("直進して Orchard Road に入ります")
+        announcer.announce("右折")
+        announcer.announce("右转进入 Broadway")
+        announcer.announce("右转后沿 Broadway 前进")
 
-        #expect(synth.spoken.first?.voiceIdentifier == "com.apple.voice.compact.zh-CN.Tingting")
+        #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "ja", "ja", "ja", "cn", "cn"])
     }
 
-    @Test func voiceCatalogOnlyPicksBundledMainlandChineseSystemVoices() {
+    @Test func missingInstructionVoiceKeepsTheLanguageForSystemFallback() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "ja-JP", voices: [
+            .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
+        ])
+
+        announcer.announce("Turn right onto Orchard Road")
+
+        #expect(synth.spoken.map(\.text) == ["Turn right onto Orchard Road"])
+        #expect(synth.spoken.map(\.voiceIdentifier) == [nil])
+        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US"])
+    }
+
+    @Test func voiceCatalogPrefersBundledMainlandChineseSystemVoices() {
         let entries = [
-            SystemChineseVoice.Entry(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "cn-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
+            SystemSpeechVoice.Entry(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "cn-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
         ]
 
-        #expect(SystemChineseVoice.preferredIdentifier(from: entries) == "cn")
-        #expect(SystemChineseVoice.preferredIdentifier(from: []) == nil)
-        #expect(SystemChineseVoice.preferredIdentifier(from: [entries[1]]) == "tw")
-        #expect(SystemChineseVoice.preferredIdentifier(from: [entries[4]]) == nil)
+        #expect(SystemSpeechVoice.preferredIdentifier(from: entries, language: "zh-CN") == "cn")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [], language: "zh-CN") == nil)
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[1]], language: "zh-CN") == "tw")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[3]], language: "zh-CN") == "cn-enhanced")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[4]], language: "zh-CN") == nil)
+    }
+
+    @Test func missingMainlandVoicePrefersSimplifiedChineseRegardlessOfCatalogOrder() {
+        let entries: [SystemSpeechVoice.Entry] = [
+            .init(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
+            .init(identifier: "sim-b", language: "zh-Hans-SG", quality: .system, isSystemBundled: true),
+            .init(identifier: "sim-a", language: "zh-Hans", quality: .system, isSystemBundled: true)
+        ]
+        #expect(SystemSpeechVoice.preferredIdentifier(from: entries, language: "zh-CN") == "sim-a")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: Array(entries.reversed()), language: "zh-CN") == "sim-a")
     }
 
     // MARK: - 换档不打断当前句
@@ -373,6 +401,67 @@ struct VoiceAnnouncerTests {
 
     // MARK: - 与导航控制器的关系
 
+    @Test func navigationSpeaksTheDistanceAndRoadInTheInstructionLanguage() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "ja-JP", voices: [
+            .init(identifier: "en", language: "en-GB", quality: .system, isSystemBundled: true),
+            .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
+        ])
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let context = makeContext(instructions: ["Head east on Orchard Road", "Turn left onto 東京都道四百十三号赤坂杉並線"])
+        let now = Date.now
+        controller.start(context: context, currentLocation: context.origin, now: now)
+
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0097), now: now + 5)
+
+        #expect(synth.spoken.map(\.text) == ["Head east on Orchard Road", "In 50 meters, Turn left onto 東京都道四百十三号赤坂杉並線"])
+        #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "en"])
+    }
+
+    @Test func unavailableInstructionVoiceKeepsGeneratedDistanceInTheFallbackVoiceLanguage() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "en-US", voices: [
+            .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
+        ])
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let context = makeContext(instructions: ["Head east on Orchard Road", "Turn left onto Scotts Road"])
+        let now = Date.now
+        controller.start(context: context, currentLocation: context.origin, now: now)
+
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0097), now: now + 5)
+
+        #expect(synth.spoken.map(\.text) == ["Head east on Orchard Road", "50メートル先。", "Turn left onto Scotts Road"])
+        #expect(synth.spoken.map(\.voiceIdentifier) == [nil, "ja", nil])
+        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "ja-JP", "en-US"])
+    }
+
+    @Test func deviationAndRerouteUseTheCurrentAndReplacementRouteLanguages() async {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "zh-CN", voices: [
+            .init(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
+            .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
+        ])
+        let context = makeContext(instructions: ["Head east on Orchard Road", "Turn left onto Scotts Road"], targetDuration: 900)
+        let replacement = makeContext(instructions: ["右折して青山通りに入ります", "青山通りを直進します"]).route
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer, rerouter: { _ in replacement })
+        let now = Date.now
+        controller.start(context: context, currentLocation: context.origin, now: now)
+
+        let minor = Coordinate(latitude: 0.001, longitude: 0)
+        controller.update(location: minor, now: now + 1)
+        controller.update(location: minor, now: now + 2)
+        let major = Coordinate(latitude: 0.003, longitude: 0)
+        controller.update(location: major, now: now + 3)
+        controller.update(location: major, now: now + 4)
+        await controller.waitForReroute()
+
+        #expect(synth.spoken.map(\.text) == [
+            "Head east on Orchard Road", "Off route. Return to the route, about 110 meters away.",
+            "Off route. Recalculating.", "ルートを更新しました。右折して青山通りに入ります"
+        ])
+        #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "en", "en", "ja"])
+    }
+
     @Test func navigationControllerSpeaksThroughTheAnnouncer() {
         let synth = FakeSpeechSynthesizer()
         let announcer = makeAnnouncer(synthesizer: synth)
@@ -404,26 +493,27 @@ struct VoiceAnnouncerTests {
 
     private func makeAnnouncer(
         synthesizer: FakeSpeechSynthesizer,
-        session: FakeAudioSession = FakeAudioSession()
+        session: FakeAudioSession = FakeAudioSession(),
+        deviceLanguage: String = "zh-CN",
+        voices: [SystemSpeechVoice.Entry] = []
     ) -> VoiceAnnouncer {
         VoiceAnnouncer(
             store: VoiceVolumeStore(preferences: isolatedPreferences()),
             synthesizer: synthesizer,
-            session: session
+            session: session,
+            voiceEntries: { voices },
+            deviceLanguage: { deviceLanguage }
         )
     }
 
-    private func makeContext() -> NavigationContext {
+    private func makeContext(instructions: [String] = ["开始导航", "到达终点"], targetDuration: TimeInterval = 0) -> NavigationContext {
         let start = Coordinate(latitude: 0, longitude: 0)
         let end = Coordinate(latitude: 0, longitude: 0.01)
         let route = RouteCandidate(
             distanceMeters: 1_100,
             durationSeconds: 800,
             coordinates: [start, end],
-            navigationSteps: [
-                NavigationStep(shapeIndex: 0, instruction: "开始导航"),
-                NavigationStep(shapeIndex: 1, instruction: "到达终点")
-            ]
+            navigationSteps: instructions.enumerated().map { NavigationStep(shapeIndex: $0.offset, instruction: $0.element) }
         )
         return NavigationContext(
             route: route,
@@ -431,7 +521,7 @@ struct VoiceAnnouncerTests {
             destination: Place(id: "d", name: "终点", subtitle: "", coordinate: end),
             activity: .walking,
             pace: Pace(activity: .walking, value: 12),
-            targetDurationSeconds: 0
+            targetDurationSeconds: targetDuration
         )
     }
 }
@@ -443,6 +533,7 @@ final class FakeSpeechSynthesizer: SpeechSynthesizing {
         let text: String
         let volume: Float
         let voiceIdentifier: String?
+        let voiceLanguage: String
     }
 
     private(set) var spoken: [Spoken] = []
@@ -451,7 +542,10 @@ final class FakeSpeechSynthesizer: SpeechSynthesizing {
     private(set) var isSpeaking = false
 
     func speak(_ utterance: SpeechUtterance) {
-        spoken.append(Spoken(text: utterance.text, volume: utterance.volume, voiceIdentifier: utterance.voiceIdentifier))
+        spoken.append(Spoken(
+            text: utterance.text, volume: utterance.volume,
+            voiceIdentifier: utterance.voiceIdentifier, voiceLanguage: utterance.voiceLanguage
+        ))
         isSpeaking = true
     }
 

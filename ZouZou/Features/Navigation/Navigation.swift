@@ -208,6 +208,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored let rerouter: NavigationRerouter
     @ObservationIgnored private let usesSystemServices: Bool
     @ObservationIgnored private var steps: [NavigationStep] = []
+    @ObservationIgnored private var routeSpeechLanguage: String?
     @ObservationIgnored var activity: Activity?
     @ObservationIgnored var pace: Pace?
     @ObservationIgnored var targetDuration: TimeInterval = 0
@@ -287,7 +288,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         pace = context.pace
         targetDuration = context.targetDurationSeconds
         isMapHidden = false
-        steps = context.route.navigationSteps ?? []
+        loadSteps(from: context.route)
         startedAt = now
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
@@ -312,7 +313,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         } catch {
             errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
         }
-        speak(steps.first?.instruction ?? "开始导航")
+        if let instruction = steps.first?.instruction {
+            speak(instruction)
+        } else {
+            speak(.start)
+        }
         NavigationLog.route(context.route.coordinates)
         rememberRoute(context.route)
     }
@@ -338,6 +343,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         tripStart = nil
         loopDistance = nil
         currentInstruction = ""
+        routeSpeechLanguage = nil
         distanceToNextStep = nil
         distanceRemaining = 0
         resetDeviation()
@@ -456,7 +462,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             onRouteUpdates = 0
             lastGuidanceAt = nil
             guidingBackSince = nil
-            speak("已回到路线")
+            speak(.backOnRoute)
             return
         }
         updatePrompt(distance: distanceToNextStep)
@@ -468,7 +474,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         if let lastGuidanceAt, now.timeIntervalSince(lastGuidanceAt) < 30 { return }
         lastGuidanceAt = now
         let meters = Int((distance / 10).rounded()) * 10
-        speak("已偏离路线，请返回，约 \(meters) 米")
+        speak(.offRoute(meters))
     }
 
     private func updatePrompt(distance: Double?) {
@@ -482,10 +488,10 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             promptLevel = 0
             distanceToNextStep = nil
         } else if distance <= 50, promptLevel < 2 {
-            speak("前方 50 米，\(instruction)")
+            speak(.distance(50), instruction: instruction)
             promptLevel = 2
         } else if distance <= 200, promptLevel < 1 {
-            speak("前方 200 米，\(instruction)")
+            speak(.distance(200), instruction: instruction)
             promptLevel = 1
         }
     }
@@ -495,7 +501,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
-        speak("已偏离路线，正在重算路线")
+        speak(.rerouting)
         // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
         let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
         let forcesPointToPoint = loopDistance == nil
@@ -518,9 +524,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 guard rerouteGeneration == generation, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)
                 if remainingTarget == 0 {
-                    speak("已超出计划时长，改为最快路线")
+                    speak(.fastest)
                 } else {
-                    speak("路线已更新。\(steps.first?.instruction ?? "继续沿路线前进")")
+                    speak(.updated, instruction: steps.first?.instruction)
                 }
             } catch is CancellationError {
             } catch {
@@ -528,7 +534,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 state = .guidingBack
                 if guidingBackSince == nil { guidingBackSince = now }
                 errorMessage = "路线重算失败：\(error.localizedDescription)"
-                speak("路线重算失败，请返回原路线")
+                speak(.rerouteFailed)
             }
         }
     }
@@ -537,7 +543,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         route = newRoute
         rememberRoute(newRoute)
         self.origin = origin
-        steps = newRoute.navigationSteps ?? []
+        loadSteps(from: newRoute)
         progressShapeIndex = 0
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
@@ -549,6 +555,11 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         state = .navigating
     }
 
+    private func loadSteps(from route: RouteCandidate) {
+        steps = route.navigationSteps ?? []
+        routeSpeechLanguage = steps.lazy.compactMap { SystemSpeechVoice.language(of: $0.instruction) }.first
+    }
+
     private func arrive() {
         state = .arrived
         arrivalCount += 1
@@ -558,7 +569,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceToNextStep = nil
         currentInstruction = "已到达目的地"
         if usesSystemServices { locationManager.stopUpdatingLocation() }
-        speak(currentInstruction)
+        speak(.arrived)
     }
 
     /// 已运动时长：开始导航至今的实际时间，未开始时为 0。
@@ -567,9 +578,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         return max(0, now.timeIntervalSince(startedAt))
     }
 
-    func speak(_ text: String) {
+    private func speak(_ text: String) {
         lastSpokenText = text
         announcer.announce(text)
+    }
+
+    func speak(_ prompt: NavigationSpeech, instruction: String? = nil) {
+        let upcomingLanguage = steps.indices.contains(nextStepIndex) ? SystemSpeechVoice.language(of: steps[nextStepIndex].instruction) : nil
+        lastSpokenText = announcer.announce(prompt, instruction: instruction, languageHint: upcomingLanguage ?? routeSpeechLanguage)
     }
 
     func clearError() {
