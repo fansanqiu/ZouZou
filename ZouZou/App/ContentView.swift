@@ -65,6 +65,7 @@ struct ContentView: View {
     }
     /// 过场已在覆盖层底下挂载实时导航：到这一步才撤运动设置面板、清规划候选路线。
     @State private var startTransitionCovered = false
+    @Environment(\.appLanguage) private var navigationLanguage
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -185,6 +186,9 @@ struct ContentView: View {
 
     private var sensoryContent: some View {
         layoutContent
+        .onChange(of: navigationLanguage, initial: true) { _, language in
+            navigation.language = language
+        }
         // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
         .onChange(of: navigation.state) { _, state in
             if state == .arrived { finishNavigation() }

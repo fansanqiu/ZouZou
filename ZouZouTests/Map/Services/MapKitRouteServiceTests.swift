@@ -55,6 +55,26 @@ struct MapKitRouteServiceTests {
         #expect(route.navigationSteps.map(\.shapeIndex) == [0, 1, 2])
     }
 
+    @Test func marksOnlyTheInsertedStartWhenAppleProvidesNoStartInstruction() async throws {
+        let instruction = "右に曲がって桜通りに入ります"
+        let service = MapKitRouteService { start, end, mode in
+            let midpoint = Coordinate(latitude: (start.latitude + end.latitude) / 2,
+                                      longitude: (start.longitude + end.longitude) / 2)
+            let points = [start, midpoint, end].map { coordinate in
+                let point = MapKitCoordinates.toMap(coordinate)
+                return Coordinate(latitude: point.latitude, longitude: point.longitude)
+            }
+            return .init(returnedMode: mode, distance: 1_250, eta: 480, points: points,
+                         steps: [.init(instruction: instruction, points: Array(points.dropFirst()))])
+        }
+
+        let route = try await service.route(from: a, to: b, via: [], activity: .walking)
+
+        #expect(route.navigationSteps.map(\.shapeIndex) == [0, 1])
+        #expect(route.navigationSteps.map(\.kind) == [.syntheticStart, nil])
+        #expect(route.navigationSteps.last?.instruction == instruction)
+    }
+
     @Test func rejectsDisconnectedSnapAtWaypoint() async {
         let differentSnap = Coordinate(latitude: b.latitude + 0.0002, longitude: b.longitude)
         let service = MapKitRouteService { start, end, _ in

@@ -157,7 +157,9 @@ struct VoiceAnnouncerTests {
             store: VoiceVolumeStore(preferences: isolatedPreferences()),
             synthesizer: synth,
             session: FakeAudioSession(),
-            voiceIdentifier: { "com.apple.voice.compact.zh-CN.Tingting" }
+            voiceEntries: { [
+                .init(identifier: "com.apple.voice.compact.zh-CN.Tingting", language: "zh-CN", quality: .system, isSystemBundled: true)
+            ] }
         )
 
         announcer.announce("语音")
@@ -167,17 +169,17 @@ struct VoiceAnnouncerTests {
 
     @Test func voiceCatalogOnlyPicksBundledMainlandChineseSystemVoices() {
         let entries = [
-            SystemChineseVoice.Entry(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "cn-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
-            SystemChineseVoice.Entry(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
+            SystemSpeechVoice.Entry(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "cn-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
+            SystemSpeechVoice.Entry(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
         ]
 
-        #expect(SystemChineseVoice.preferredIdentifier(from: entries) == "cn")
-        #expect(SystemChineseVoice.preferredIdentifier(from: []) == nil)
-        #expect(SystemChineseVoice.preferredIdentifier(from: [entries[1]]) == "tw")
-        #expect(SystemChineseVoice.preferredIdentifier(from: [entries[4]]) == nil)
+        #expect(SystemSpeechVoice.preferredIdentifier(from: entries, language: "zh-CN") == "cn")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [], language: "zh-CN") == nil)
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[1]], language: "zh-CN") == "tw")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[4]], language: "zh-CN") == nil)
     }
 
     // MARK: - 换档不打断当前句
@@ -396,6 +398,25 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.isEmpty)
     }
 
+    @Test func selectedLanguageSpeaksTheStartAndDistanceBeforeTheOriginalAppleTurn() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth)
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let turn = "右に曲がって桜通りに入ります"
+        let context = makeContext(steps: [
+            NavigationStep(shapeIndex: 0, instruction: "开始步行导航，沿路线前进", kind: .syntheticStart),
+            NavigationStep(shapeIndex: 1, instruction: turn)
+        ])
+        controller.language = .english
+
+        controller.start(context: context, currentLocation: context.origin)
+        controller.update(location: Coordinate(latitude: 0, longitude: 0.0085))
+
+        #expect(controller.currentInstruction == turn)
+        #expect(synth.spoken.map(\.text) == ["Start walking navigation. Follow the route.", "In 200 meters", turn])
+        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "en-US", "ja-JP"])
+    }
+
     // MARK: - 工具
 
     private func isolatedPreferences() -> UserDefaults {
@@ -413,14 +434,14 @@ struct VoiceAnnouncerTests {
         )
     }
 
-    private func makeContext() -> NavigationContext {
+    private func makeContext(steps: [NavigationStep]? = nil) -> NavigationContext {
         let start = Coordinate(latitude: 0, longitude: 0)
         let end = Coordinate(latitude: 0, longitude: 0.01)
         let route = RouteCandidate(
             distanceMeters: 1_100,
             durationSeconds: 800,
             coordinates: [start, end],
-            navigationSteps: [
+            navigationSteps: steps ?? [
                 NavigationStep(shapeIndex: 0, instruction: "开始导航"),
                 NavigationStep(shapeIndex: 1, instruction: "到达终点")
             ]
@@ -443,6 +464,7 @@ final class FakeSpeechSynthesizer: SpeechSynthesizing {
         let text: String
         let volume: Float
         let voiceIdentifier: String?
+        let voiceLanguage: String
     }
 
     private(set) var spoken: [Spoken] = []
@@ -451,7 +473,8 @@ final class FakeSpeechSynthesizer: SpeechSynthesizing {
     private(set) var isSpeaking = false
 
     func speak(_ utterance: SpeechUtterance) {
-        spoken.append(Spoken(text: utterance.text, volume: utterance.volume, voiceIdentifier: utterance.voiceIdentifier))
+        spoken.append(Spoken(text: utterance.text, volume: utterance.volume, voiceIdentifier: utterance.voiceIdentifier,
+                             voiceLanguage: utterance.voiceLanguage))
         isSpeaking = true
     }
 

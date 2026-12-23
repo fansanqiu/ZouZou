@@ -6,12 +6,14 @@ enum RouteRefreshOutcome: Equatable, Sendable {
     case replaced
     case failed(RouteRefreshFailure)
 
-    var effects: RouteRefreshEffects {
+    var effects: RouteRefreshEffects { effects(in: .simplifiedChinese) }
+
+    func effects(in language: AppLanguage) -> RouteRefreshEffects {
         switch self {
         case .replaced:
-            RouteRefreshEffects(haptic: .success, spokenText: "已换一条路线", panelMessage: nil)
+            RouteRefreshEffects(haptic: .success, spokenText: language.navigationString("nav.refresh.replaced", "已换一条路线"), panelMessage: nil)
         case .failed(let failure):
-            RouteRefreshEffects(haptic: .error, spokenText: nil, panelMessage: failure.message)
+            RouteRefreshEffects(haptic: .error, spokenText: nil, panelMessage: failure.message(in: language))
         }
     }
 }
@@ -25,12 +27,14 @@ enum RouteRefreshFailure: Equatable, Sendable {
     /// 网络或地图服务本身出错。
     case serviceFailed
 
-    var message: String {
+    var message: String { message(in: .simplifiedChinese) }
+
+    func message(in language: AppLanguage) -> String {
         switch self {
-        case .unavailable: "现在不能换路线"
-        case .locationUnavailable: "还没定位到你，稍后再试"
-        case .noUsableRoute: "没有别的路线了"
-        case .serviceFailed: "地图服务没有响应，稍后再试"
+        case .unavailable: language.navigationString("nav.refresh.unavailable", "现在不能换路线")
+        case .locationUnavailable: language.navigationString("nav.refresh.locationWaiting", "还没定位到你，稍后再试")
+        case .noUsableRoute: language.navigationString("nav.refresh.noAlternative", "没有别的路线了")
+        case .serviceFailed: language.navigationString("nav.refresh.serviceFailed", "地图服务没有响应，稍后再试")
         }
     }
 }
@@ -199,7 +203,7 @@ extension NavigationController {
         isRefreshingRoute = false
         refreshOutcome = outcome
         refreshFeedbackID += 1
-        if let text = outcome.effects.spokenText { speak(text) }
+        if let text = outcome.effects(in: language).spokenText { speak(text) }
         return outcome
     }
 }

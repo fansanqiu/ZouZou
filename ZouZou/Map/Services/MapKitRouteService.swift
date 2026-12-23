@@ -116,7 +116,7 @@ struct MapKitRouteService: RouteProvider {
                     let text = step.instruction.lowercased()
                     if text.contains("到达") || text.contains("抵达") || text.contains("arriv") { continue }
                 }
-                steps.append(NavigationStep(shapeIndex: step.shapeIndex + offset, instruction: step.instruction))
+                steps.append(NavigationStep(shapeIndex: step.shapeIndex + offset, instruction: step.instruction, kind: step.kind))
             }
         }
         if closesLoop {
@@ -127,7 +127,7 @@ struct MapKitRouteService: RouteProvider {
         }
         guard distance.isFinite else { throw AppError.invalidResponse }
         if steps.first?.shapeIndex != 0 {
-            steps.insert(NavigationStep(shapeIndex: 0, instruction: "开始\(activity.title)导航，沿路线前进"), at: 0)
+            steps.insert(NavigationStep(shapeIndex: 0, instruction: "开始\(activity.title)导航，沿路线前进", kind: .syntheticStart), at: 0)
         }
         return RawRoute(distanceMeters: distance, coordinates: coordinates, navigationSteps: steps,
                         expectedTravelTime: legs.count == 1 ? legs[0].expectedTravelTime : nil)

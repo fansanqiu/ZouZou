@@ -17,37 +17,49 @@ enum NavigationPanelMetrics {
         calendar.date(byAdding: .minute, value: remainingMinutes(seconds: remainingSeconds), to: now) ?? now
     }
 
-    /// 24 小时制「17:14」。
+    /// 按所选语言显示到达时刻，简体中文采用 24 小时制。
     static func arrivalText(
         now: Date,
         remainingSeconds: TimeInterval,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        language: AppLanguage = .simplifiedChinese
     ) -> String {
         let date = arrivalDate(now: now, remainingSeconds: remainingSeconds, calendar: calendar)
+        if language != .simplifiedChinese {
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: language.locale,
+                                                   calendar: calendar, timeZone: calendar.timeZone))
+        }
         return String(format: "%02d:%02d",
                       calendar.component(.hour, from: date),
                       calendar.component(.minute, from: date))
     }
 
-    /// 一位小数的公里数，如「3.7」；数值格式沿用 `Formatting`。
-    static func kilometersText(meters: Double) -> String {
-        Formatting.kilometers(meters: meters)
+    /// 一位小数的公里数，如「3.7」，小数分隔符随所选语言。
+    static func kilometersText(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
+        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).grouping(.never).locale(language.locale))
     }
 
     static func arrivalLabel(
         now: Date,
         remainingSeconds: TimeInterval,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        language: AppLanguage = .simplifiedChinese
     ) -> String {
-        "预计 \(arrivalText(now: now, remainingSeconds: remainingSeconds, calendar: calendar)) 到达"
+        let time = arrivalText(now: now, remainingSeconds: remainingSeconds, calendar: calendar, language: language)
+        return language.navigationString("nav.panel.arrivalExpected", "预计 \(time) 到达")
     }
 
-    static func minutesLabel(seconds: TimeInterval) -> String {
-        Formatting.minutes(remainingMinutes(seconds: seconds))
+    static func minutesLabel(seconds: TimeInterval, language: AppLanguage = .simplifiedChinese) -> String {
+        language.navigationString("nav.panel.minutesValue", "\(remainingMinutes(seconds: seconds)) 分钟")
     }
 
-    static func kilometersLabel(meters: Double) -> String {
-        "\(kilometersText(meters: meters)) 公里"
+    static func kilometersLabel(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
+        language.navigationString("nav.panel.kilometersValue", "\(kilometersText(meters: meters, language: language)) 公里")
+    }
+
+    static func distanceLabel(meters: Double, language: AppLanguage) -> String {
+        if meters >= 1_000 { return kilometersLabel(meters: meters, language: language) }
+        return language.navigationString("nav.distance.meters", "\(Int(meters.rounded())) 米")
     }
 
     /// 读数里的剩余距离只算路线内那一段：

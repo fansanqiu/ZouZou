@@ -59,6 +59,12 @@ struct NavigationPanelTests {
         #expect(NavigationPanelMetrics.kilometersLabel(meters: 3_740) == "3.7 公里")
     }
 
+    @Test func spokenMetricsUseSelectedLanguageAndMetricUnits() {
+        #expect(NavigationPanelMetrics.minutesLabel(seconds: 60, language: .english) == "1 minute")
+        #expect(NavigationPanelMetrics.minutesLabel(seconds: 120, language: .english) == "2 minutes")
+        #expect(NavigationPanelMetrics.kilometersLabel(meters: 3_740, language: .brazilianPortuguese) == "3,7 km")
+    }
+
     @Test func remainingTimeFollowsRemainingDistanceShare() {
         #expect(NavigationPanelMetrics.remainingSeconds(
             routeDuration: 1_200, distanceRemaining: 500, routeDistance: 1_000

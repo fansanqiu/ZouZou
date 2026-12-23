@@ -9,6 +9,7 @@ import SwiftUI
 struct VoiceVolumeControl: View {
     let announcer: VoiceAnnouncer
 
+    @Environment(\.appLanguage) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hapticCount = 0
 
@@ -40,16 +41,16 @@ struct VoiceVolumeControl: View {
         }
         .mapGlassCircleButton()
         .sensoryFeedback(.selection, trigger: hapticCount)
-        .accessibilityLabel(VoiceVolume.accessibilityControlLabel)
-        .accessibilityValue(volume.buttonAccessibilityValue)
-        .accessibilityHint(VoiceVolume.accessibilityControlHint)
+        .accessibilityLabel(VoiceVolume.accessibilityControlLabel(in: language))
+        .accessibilityValue(volume.buttonAccessibilityValue(in: language))
+        .accessibilityHint(VoiceVolume.accessibilityControlHint(in: language))
     }
 
     /// 点一下换档：念新档位（无档不出声），读屏念一次新档，震一下。界面上只有图标在变。
     private func cycle() {
-        announcer.cycleVolume()
+        announcer.cycleVolume(language: language)
         hapticCount += 1
-        AccessibilityNotification.Announcement(announcer.volume.accessibilityAnnouncementText).post()
+        AccessibilityNotification.Announcement(announcer.volume.accessibilityAnnouncementText(in: language)).post()
     }
 }
 
