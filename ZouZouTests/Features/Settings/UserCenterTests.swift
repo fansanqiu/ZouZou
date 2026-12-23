@@ -2,51 +2,65 @@ import Foundation
 import Testing
 @testable import ZouZou
 
-/// 设置页：四行顺序、条款与隐私网址的唯一来源、版本文案、网页加载状态。
+/// 设置页：入口顺序和显示文案、条款与隐私网址的唯一来源、版本文案、网页加载状态。
 @MainActor
 struct UserCenterTests {
     // MARK: - 行
 
-    @Test func rowsAreHistoryTermsPrivacyAboutInOrder() {
-        #expect(UserCenterRow.allCases.map(\.title) == ["历史", "用户条款", "隐私政策", "关于"])
+    @Test func rowsAreHistoryTermsPrivacyLanguageAboutInOrder() {
+        #expect(UserCenterRow.allCases.map { $0.title(in: .simplifiedChinese) } == ["历史", "用户条款", "隐私政策", "语言", "关于"])
+    }
+
+    @Test func languageRowShowsSystemChoiceOrExplicitLanguageName() {
+        let about = AppAbout(infoDictionary: nil)
+        let row = UserCenterRow.language
+        #expect(row.title(in: .japanese) == "言語")
+        #expect(row.value(about: about, selection: nil, in: .japanese) == "システム設定に従う")
+        #expect(row.value(about: about, selection: .brazilianPortuguese, in: .japanese) == "Português (Brasil)")
+    }
+
+    @Test func languagePickerStartsWithSystemChoiceThenUsesEachLanguageOwnName() {
+        let titles = LanguageSettings.options.map { LanguageSettings.title(for: $0, in: .english) }
+        #expect(titles == ["Follow System", "简体中文", "繁體中文", "English", "日本語", "Español", "Português (Brasil)"])
     }
 
     // MARK: - 行内图标与值（v2 §2.3）
 
     @Test func rowSymbolsMatchTheSpec() {
-        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text", "hand.raised", "info.circle"])
+        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text", "hand.raised", "globe", "info.circle"])
     }
 
-    @Test func onlyAboutShowsAValueAndItIsTheVersion() {
+    @Test func historyAndLegalRowsHaveNoValueAndAboutShowsTheVersion() {
         let about = AppAbout(infoDictionary: ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "2"])
-        #expect(UserCenterRow.history.value(about: about) == nil)
-        #expect(UserCenterRow.terms.value(about: about) == nil)
-        #expect(UserCenterRow.privacy.value(about: about) == nil)
-        #expect(UserCenterRow.about.value(about: about) == "1.1（2）")
+        #expect(UserCenterRow.history.value(about: about, selection: nil, in: .simplifiedChinese) == nil)
+        #expect(UserCenterRow.terms.value(about: about, selection: nil, in: .simplifiedChinese) == nil)
+        #expect(UserCenterRow.privacy.value(about: about, selection: nil, in: .simplifiedChinese) == nil)
+        #expect(UserCenterRow.about.value(about: about, selection: nil, in: .simplifiedChinese) == "1.1（2）")
     }
 
     @Test func versionValueFallsBackToPlaceholders() {
-        #expect(AppAbout(infoDictionary: nil).versionValue == "—（—）")
+        #expect(AppAbout(infoDictionary: nil).versionValue(in: .simplifiedChinese) == "—（—）")
     }
 
     // MARK: - 关闭
 
-    /// 四行都以 sheet 打开各自的页面；关于不再 push。
+    /// 每行都以 sheet 打开各自的页面；关于不再 push。
     @Test func everyRowOpensItsOwnSheetPage() {
-        #expect(UserCenterRow.allCases.map(\.page) == [.history, .terms, .privacy, .about])
+        #expect(UserCenterRow.allCases.map(\.page) == [.history, .terms, .privacy, .language, .about])
         #expect(SecondaryPage(LegalPage.terms) == .terms)
         #expect(SecondaryPage(LegalPage.privacy) == .privacy)
     }
 
     /// 右上角唯一的关闭按钮：读屏念「关闭」加页名，不只念「关闭」。
     @Test func closeButtonsHaveReadableLabels() {
-        #expect(SecondaryPage.userCenter.closeLabel == "关闭设置")
-        #expect(SecondaryPage.terms.closeLabel == "关闭用户条款")
-        #expect(SecondaryPage.privacy.closeLabel == "关闭隐私政策")
-        #expect(SecondaryPage.about.closeLabel == "关闭关于页")
-        #expect(SecondaryPage.search.closeLabel == "关闭搜索")
-        #expect(SecondaryPage.history.closeLabel == "关闭历史")
-        #expect(SecondaryPage.historyDetail.closeLabel == "关闭历史详情")
+        #expect(SecondaryPage.userCenter.closeLabel(in: .simplifiedChinese) == "关闭设置")
+        #expect(SecondaryPage.terms.closeLabel(in: .simplifiedChinese) == "关闭用户条款")
+        #expect(SecondaryPage.privacy.closeLabel(in: .simplifiedChinese) == "关闭隐私政策")
+        #expect(SecondaryPage.language.closeLabel(in: .simplifiedChinese) == "关闭语言设置")
+        #expect(SecondaryPage.about.closeLabel(in: .simplifiedChinese) == "关闭关于页")
+        #expect(SecondaryPage.search.closeLabel(in: .simplifiedChinese) == "关闭搜索")
+        #expect(SecondaryPage.history.closeLabel(in: .simplifiedChinese) == "关闭历史")
+        #expect(SecondaryPage.historyDetail.closeLabel(in: .simplifiedChinese) == "关闭历史详情")
     }
 
     // MARK: - 网址
@@ -54,8 +68,8 @@ struct UserCenterTests {
     @Test func legalPagesUseWebsitePaths() {
         #expect(LegalPage.terms.path == "/terms/")
         #expect(LegalPage.privacy.path == "/privacy/")
-        #expect(LegalPage.terms.title == "用户条款")
-        #expect(LegalPage.privacy.title == "隐私政策")
+        #expect(LegalPage.terms.title(in: .simplifiedChinese) == "用户条款")
+        #expect(LegalPage.privacy.title(in: .simplifiedChinese) == "隐私政策")
     }
 
     @Test func urlIsBuiltFromTheSingleSiteRoot() throws {
@@ -81,10 +95,13 @@ struct UserCenterTests {
         #expect(LegalPage.privacy.addressText().hasPrefix("https://"))
     }
 
-    @Test func failureCopyIsThePlaceholderFromTheSpec() {
-        #expect(LegalLinks.failureTitle == "页面打不开")
-        #expect(LegalLinks.retryTitle == "再试一次")
-        #expect(LegalLinks.loadTimeout == 15)
+    @Test func legalPagesShowLoadingFailureAndRetryInTheCurrentLanguage() {
+        #expect(LegalLinks.loadingTitle(in: .english) == "Opening…")
+        #expect(LegalLinks.failureTitle(in: .english) == "Couldn’t open the page")
+        #expect(LegalLinks.retryTitle(in: .english) == "Try Again")
+        #expect(LegalPage.privacy.failureLabel(in: .english) == "Couldn’t open Privacy Policy")
+        #expect(LegalLinks.failureTitle(in: .simplifiedChinese) == "页面打不开")
+        #expect(LegalLinks.retryTitle(in: .simplifiedChinese) == "再试一次")
     }
 
     @Test func spinnerAppearsOnlyAfterTheHalfSecondDelay() {
@@ -150,7 +167,8 @@ struct UserCenterTests {
         #expect(about.name == "走走")
         #expect(about.version == "1.1")
         #expect(about.build == "2")
-        #expect(about.versionLine == "版本 1.1（2）")
+        #expect(about.versionLine(in: .simplifiedChinese) == "版本 1.1（2）")
+        #expect(about.versionLine(in: .english) == "Version 1.1 (2)")
     }
 
     @Test func nameFallsBackToBundleNameThenDefault() {
@@ -159,15 +177,15 @@ struct UserCenterTests {
     }
 
     @Test func missingVersionKeysShowPlaceholderInsteadOfCrashing() {
-        #expect(AppAbout(infoDictionary: [:]).versionLine == "版本 —（—）")
-        #expect(AppAbout(infoDictionary: nil).versionLine == "版本 —（—）")
+        #expect(AppAbout(infoDictionary: [:]).versionLine(in: .simplifiedChinese) == "版本 —（—）")
+        #expect(AppAbout(infoDictionary: nil).versionLine(in: .simplifiedChinese) == "版本 —（—）")
         #expect(AppAbout(infoDictionary: [:]).version == "—")
         #expect(AppAbout(infoDictionary: [:]).build == "—")
     }
 
     @Test func emptyValuesCountAsMissing() {
         let about = AppAbout(infoDictionary: ["CFBundleShortVersionString": "", "CFBundleVersion": "7"])
-        #expect(about.versionLine == "版本 —（7）")
+        #expect(about.versionLine(in: .simplifiedChinese) == "版本 —（7）")
     }
 
     // MARK: - 网页加载状态

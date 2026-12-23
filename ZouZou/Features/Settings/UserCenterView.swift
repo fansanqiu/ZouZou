@@ -6,7 +6,7 @@ enum SettingsSheetLayout {
     static let sportSettingsHeight: CGFloat = 452
 }
 
-/// 设置页：固定四行——历史、用户条款、隐私政策、关于。
+/// 设置和各二级页面使用同一套关闭方式。
 struct UserCenterSheet: View {
     var body: some View {
         NavigationStack {
@@ -33,6 +33,7 @@ extension View {
 private struct SecondaryPageChrome: ViewModifier {
     let page: SecondaryPage
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
 
     func body(content: Content) -> some View {
         content
@@ -42,15 +43,17 @@ private struct SecondaryPageChrome: ViewModifier {
                     Button(role: .close) {
                         dismiss()
                     }
-                    .accessibilityLabel(page.closeLabel)
+                    .accessibilityLabel(page.closeLabel(in: language))
                 }
             }
     }
 }
 
 struct UserCenterView: View {
-    /// 四行都以 sheet 打开，同一时间只有一张。
     @State private var presentedRow: UserCenterRow?
+    @Environment(\.appLanguage) private var language
+    @Environment(AppLanguagePreference.self) private var preference
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var about: AppAbout { .current }
 
@@ -58,15 +61,17 @@ struct UserCenterView: View {
         List {
             Section {
                 ForEach(UserCenterRow.allCases) { row in
+                    let title = row.title(in: language)
+                    let value = row.value(about: about, selection: preference.selection, in: language)
                     Button {
                         presentedRow = row
                     } label: {
-                        rowLabel(row)
+                        rowLabel(row, title: title, value: value)
                     }
                     .foregroundStyle(.primary)
-                    // 读作「标题，按钮」；网页两行补一句「在 App 内打开网页」。
-                    .accessibilityLabel(row.title)
-                    .accessibilityHint(row == .terms || row == .privacy ? "在 App 内打开网页" : "")
+                    .accessibilityLabel(title)
+                    .accessibilityValue(row == .language ? value ?? "" : "")
+                    .accessibilityHint(row == .terms || row == .privacy ? opensWebHint : "")
                     // 分隔线从标题左沿开始（v2 §2.2）：系统默认起点已经对齐到标题，不再加偏移（实测加 42 会偏到标题右边约 38pt）。
                 }
             }
@@ -81,7 +86,7 @@ struct UserCenterView: View {
         .listSectionSpacing(20)
         // 分组列表默认在顶部留 34；规格要导航栏下 8（v2 §2.2）。
         .contentMargins(.top, 8, for: .scrollContent)
-        .navigationTitle("设置")
+        .navigationTitle(language.string("settings.title", defaultValue: "设置", table: "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $presentedRow) { row in
             Group {
@@ -89,6 +94,7 @@ struct UserCenterView: View {
                 case .history: HistorySheet()
                 case .terms: LegalPageSheet(page: .terms)
                 case .privacy: LegalPageSheet(page: .privacy)
+                case .language: LanguageSettingsSheet()
                 case .about: AboutSheet()
                 }
             }
@@ -97,9 +103,16 @@ struct UserCenterView: View {
         }
     }
 
-    /// 一行：30pt 图标圆 + 标题 + 右侧值 + 箭头。整行可点（v2 §2.2/§2.3）。
-    private func rowLabel(_ row: UserCenterRow) -> some View {
-        HStack(spacing: 12) {
+    private var opensWebHint: String {
+        language.string("settings.legal.opensInApp", defaultValue: "在 App 内打开网页", table: "Settings")
+    }
+
+    /// 辅助字号下将值放到标题下方，给长译文留出整行宽度。
+    private func rowLabel(_ row: UserCenterRow, title: String, value: String?) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.accentSoft)
                 .overlay {
@@ -109,23 +122,60 @@ struct UserCenterView: View {
                 }
                 .frame(width: 30, height: 30)
                 .accessibilityHidden(true)
-            Text(row.title)
-                .font(.body)
-                .foregroundStyle(Color(.label))
-            Spacer(minLength: 8)
-            if let value = row.value(about: about) {
-                Text(value)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 6)
-                    .accessibilityHidden(true)
+            layout {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if let value {
+                    Text(value)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(.leading)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
         .contentShape(.rect)
+    }
+}
+
+private struct LanguageSettingsSheet: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(AppLanguagePreference.self) private var preference
+
+    var body: some View {
+        NavigationStack {
+            List(LanguageSettings.options, id: \.self) { option in
+                let isSelected = option == preference.selection
+                Button {
+                    preference.selection = option
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(LanguageSettings.title(for: option, in: language))
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(UserCenterRow.language.title(in: language))
+            .navigationBarTitleDisplayMode(.inline)
+            .secondaryPage(.language)
+        }
     }
 }
 
@@ -141,6 +191,7 @@ struct AboutSheet: View {
 
 /// 关于：名称、版本和构建号都读自 Info.plist。
 struct AboutView: View {
+    @Environment(\.appLanguage) private var language
     private let about = AppAbout.current
 
     /// 从 bundle 读到的 App 图标；读不到就不显示（不新建素材）。
@@ -162,7 +213,7 @@ struct AboutView: View {
                     }
                     Text(about.name)
                         .font(.title2.weight(.semibold))
-                    Text(about.versionLine)
+                    Text(about.versionLine(in: language))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -172,15 +223,15 @@ struct AboutView: View {
             }
             .listRowBackground(Color.clear)
             Section {
-                LabeledContent("版本") {
+                LabeledContent(language.string("settings.about.version", defaultValue: "版本", table: "Settings")) {
                     Text(about.version).foregroundStyle(.secondary)
                 }
-                LabeledContent("构建") {
+                LabeledContent(language.string("settings.about.build", defaultValue: "构建", table: "Settings")) {
                     Text(about.build).foregroundStyle(.secondary)
                 }
             }
         }
-        .navigationTitle("关于")
+        .navigationTitle(UserCenterRow.about.title(in: language))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -189,6 +240,7 @@ struct AboutView: View {
 struct LegalPageSheet: View {
     let page: LegalPage
     @State private var model: WebPageModel
+    @Environment(\.appLanguage) private var language
     private let url: URL?
     private let request: URLRequest?
 
@@ -209,51 +261,53 @@ struct LegalPageSheet: View {
                     LegalWebView(request: request, model: model, reloadToken: model.reloadToken)
                         .overlay {
                             if model.state == .loading, model.showsSpinner {
+                                let loadingTitle = LegalLinks.loadingTitle(in: language)
                                 VStack(spacing: 10) {
                                     ProgressView()
                                         .controlSize(.large)
-                                    Text("正在打开")
+                                    Text(loadingTitle)
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(Color(.systemBackground))
                                 .accessibilityElement(children: .combine)
-                                .accessibilityLabel("正在打开")
+                                .accessibilityLabel(loadingTitle)
                             }
                         }
                 }
             }
-            .navigationTitle(page.title)
+            .navigationTitle(page.title(in: language))
             .navigationBarTitleDisplayMode(.inline)
             .secondaryPage(SecondaryPage(page))
         }
     }
 
     private var failure: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 32, weight: .regular))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(LegalLinks.failureTitle)
-                .font(.headline)
-            // 完整网址：次要色，可换行，不截断。
-            Text(page.addressText())
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .textSelection(.enabled)
-            Button(LegalLinks.retryTitle) { model.retry() }
-                .buttonStyle(.bordered)
-                .padding(.top, 4)
+        ScrollView {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 32, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(LegalLinks.failureTitle(in: language))
+                    .font(.headline)
+                Text(page.addressText())
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Button(LegalLinks.retryTitle(in: language)) { model.retry() }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(page.failureLabel(in: language))
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .defaultScrollAnchor(.center, for: .alignment)
         .background(Color(.systemBackground))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(page.title)打不开")
     }
 }
 
