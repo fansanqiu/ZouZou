@@ -9,10 +9,11 @@ supersedes: 0001-amap-default-with-personal-backup.md
 
 ## 2026-12-23 现行实现
 
+- **支持全球使用是选用 Apple MapKit 的核心原因之一。** 走走在中国大陆及其他地区共用一套底图、地点搜索、逆地理编码和步行／骑行算路接入。各项服务覆盖按实际使用地区核验。[MapKit 真机验收](../mapkit-validation.md)
 - 现行界面用当前精确位置作为规划起点，实时导航同样需要精确定位。规划模型中的手动起点只在测试中调用。此条更新下文的手动起点约定。[规划模型](../../ZouZou/Features/Planning/PlannerModel.swift)
 - 完成首启引导后直接加载地图。系统定位授权在引导第二屏请求。已完成引导的用户在定位关闭时仍可浏览地图和搜索地点。首启各阶段的授权规则见 [ADR-0005 的现行实现](0005-onboarding-completion-independent-of-permissions.md#2026-12-23-现行实现)。
 
-## 背景
+## 2026-12-06 决策背景
 
 走走面向中国大陆个人使用，只有一个 App、一条发布线。之前同时维护默认地图与需手动切换的个人版备用，涉及不同 SDK、构建配置和数据服务同意流程。2026-12-06 13:17，用户在消息 463 确认 Apple MapKit 在 iPhone 上可行，并要求只保留 Apple 地图。证据范围见 [MapKit 真机验收](../mapkit-validation.md)。
 

@@ -1,12 +1,14 @@
 # Apple MapKit 接入说明
 
-走走只使用 Apple MapKit 显示地图、搜索地点、为大头针查地址，以及规划步行和骑行路线。跑步使用步行路线几何；骑行请求骑行路线，不会改用驾车或其他地图服务。选型见 [ADR-0002](adr/0002-apple-mapkit-only.md)。
+走走面向全球使用，各地区统一使用系统 MapKit 显示地图、搜索地点、为大头针查地址，以及规划步行和骑行路线。跑步使用步行路线几何，骑行使用骑行请求。全球使用是选型的核心原因之一，见 [ADR-0002](adr/0002-apple-mapkit-only.md)。
+
+地图数据和路线覆盖随地区而异。Apple 公布的系统「地图」功能覆盖可作参考，走走的实际可用性以当地 iPhone 真机回归为准。[Apple 功能可用性](https://www.apple.com/ios/feature-availability/#maps-cycling) · [MapKit 真机验收](mapkit-validation.md)
 
 ## 本地运行
 
 1. 用支持 iOS 26 SDK 的 Xcode 打开 `ZouZou.xcodeproj`。使用系统 MapKit，无需另装地图 SDK、配置地图 Key 或申请额外的地图 entitlement。
 2. 选择 `ZouZou` scheme。运行真机前，在 `ZouZou` target 的 Signing & Capabilities 选择自己的 Apple Developer Team。默认 Bundle Identifier 是 `com.jinghanpeng.zouzou`；若不能使用，改成团队可用的唯一标识。
-3. 连接并解锁运行 iOS 26 或更高版本的 iPhone，在 Xcode 选择设备并运行。模拟器可供开发，但不能验证中国大陆 iPhone 上的服务覆盖；具体回归方法见 [MapKit 真机验收](mapkit-validation.md)。
+3. 连接并解锁运行 iOS 26 或更高版本的 iPhone，在 Xcode 选择设备并运行。开发可用模拟器，地区服务覆盖通过当地真机测试核验。具体回归方法见 [MapKit 真机验收](mapkit-validation.md)。
 
 ## 定位与数据服务
 

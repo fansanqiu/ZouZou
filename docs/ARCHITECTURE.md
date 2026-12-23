@@ -25,13 +25,14 @@ Xcode 导航栏与磁盘使用相同的目录层级。`ZouZou/Info.plist` 由 Ap
 
 ## 系统边界
 
-- iOS 26+、Swift 6、SwiftUI、Observation 和 Swift Concurrency。Apple MapKit 是唯一底图、地点搜索、逆地理编码和路线服务。Core Location 负责定位，AVSpeechSynthesizer 负责导航播报。
+- iOS 26+、Swift 6、SwiftUI、Observation 和 Swift Concurrency。各地区共用 Apple MapKit 作为底图、地点搜索、逆地理编码和路线服务。Core Location 负责定位，AVSpeechSynthesizer 负责导航播报。
 - 单一 App target；SwiftUI 通过 `UIViewRepresentable` 封装 `MKMapView`。地图视图和服务适配器与 MapKit 框架交互，MapKit 类型不跨入路线规划、页面状态、存储和导航；这些模块使用 `Coordinate`、`Place`、`RawRoute` 和 `NavigationStep` 等领域模型。
 - 路线规划器接收 `RouteProvider`。`PlannerModel` 接收规划器和偏好存储，并将定位变更传给选点状态。选点状态接收 `PlaceSearching`。导航控制器可注入重算并关闭系统服务。外部依赖通过这些接缝替换，路线规则与导航几何仍由应用实现。
 
 ## 搜索与算路
 
-- 地点搜索使用 `MKLocalSearch`，按起点或上次停稳的大头针坐标偏置并按距离排序。落针使用 `MKReverseGeocodingRequest` 命名，未具名的底图兴趣点先用 `MKMapItemRequest` 查详情。领域模型与 Core Location 使用 WGS-84。MapKit 边界暂按仓库既有上海实测采用 GCJ-02 适配；区域判定是启发式，显式排除台湾岛及朝鲜半岛的已知覆盖点，并非精确边界或 Apple 服务行为保证。中国大陆回归须核验蓝点、落针、搜索与路线是否对齐；未核验边境、境外及跨区行为。
+- 地点搜索使用 `MKLocalSearch`，按起点或上次停稳的大头针坐标偏置并按距离排序。落针使用 `MKReverseGeocodingRequest` 命名，未具名的底图兴趣点先用 `MKMapItemRequest` 查详情。
+- 领域模型与 Core Location 使用 WGS-84。MapKit 坐标适配根据上海实测处理 GCJ-02。现有判定使用经纬度矩形及部分排除范围，判定范围外原样传递 WGS-84。矩形可覆盖中国大陆以外的地点，使用范围和坐标是否对齐须按地区真机验证。相关实现与回归见 [坐标适配](../ZouZou/Map/Services/CoordinateConversion.swift)和 [MapKit 真机验收](mapkit-validation.md)。
 - 每段 `MKDirections.Request` 显式指定 `.walking` 或 `.cycling`。跑步和步行都请求 `.walking`。路线方式以本次请求为准，服务返回的交通方式标签不是显示依据。没有驾车或其他服务的自动回退。
 - 直达是单段路线，使用 Apple 返回的首条路线作为基线，不保证全局最快。步行和骑行直达优先用 Apple 返回的有效预计用时，否则按配速估算；跑步直达、绕行和绕圈按距离与用户配速换算。路线几何和距离来自服务响应。
 - 普通规划至多计算 1 条直达与 3 条单中间点候选；绕圈每组至多 3 条双中间点候选，当第一组无合格路线时最多再试一组，服务错误不触发该重试。相邻点各发一次请求，普通批次至多 7 次请求，绕圈至多 18 次（含一次重试），不含另起的批次或导航重算。每批最多返回三条路线，按目标时长、重复路段与多样性筛选。换一批重新生成中间点，用稳定的坐标签名避开本次运行最近十条路线；签名不持久化。
@@ -58,4 +59,4 @@ Xcode 导航栏与磁盘使用相同的目录层级。`ZouZou/Info.plist` 由 Ap
 
 ## 验证
 
-单元测试注入外部服务替身，覆盖选路、MapKit 分段合并和坐标适配、导航及页面状态，不依赖在线地图。模拟器构建和测试不能证明中国大陆的真机服务覆盖；已知确认与回归清单见 [MapKit 真机验收](mapkit-validation.md)。
+单元测试注入外部服务替身，覆盖选路、MapKit 分段合并和坐标适配、导航及页面状态。底图、地点服务和路线在各地的可用性通过实地真机回归验证，已有证据与清单见 [MapKit 真机验收](mapkit-validation.md)。
