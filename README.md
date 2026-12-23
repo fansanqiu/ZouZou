@@ -1,6 +1,6 @@
 # 走走
 
-面向中国大陆个人使用的 iOS 运动路线规划与导航 App。以当前精确位置为起点，在选点页确认终点，再选择步行、跑步或骑行及期望总耗时。点「开始」后自动算路并进入导航。地图浏览和地点搜索可在定位关闭时使用。
+面向中国大陆个人使用的 iOS 运动路线规划与导航 App。以当前精确位置为起点，在选点页确认终点，再选择步行、跑步或骑行及期望总耗时。点「开始」后自动算路并进入导航。完成首启引导后，地图浏览和地点搜索可在定位关闭时使用。
 
 ## 运行
 
@@ -20,4 +20,4 @@ Bundle Identifier 为 `com.jinghanpeng.zouzou`。如果该标识已被其他开�
 
 地图、地点搜索和步行／骑行算路统一使用 Apple MapKit，没有备用地图供应商。[MapKit 接入说明](docs/mapkit-setup.md)说明本地运行与定位权限。用户已确认在 iPhone 上可行；证据范围及回归清单见 [MapKit 真机验收](docs/mapkit-validation.md)。路线服务可用性取决于地区与网络；能显示路线不等于已验证真实可走性或可骑性。
 
-产品术语见 [GLOSSARY](GLOSSARY.md)，技术边界见 [架构约束](docs/ARCHITECTURE.md)，地图选型见 [ADR-0002](docs/adr/0002-apple-mapkit-only.md)。旧版流程设计的查阅方式见 [设计存档](docs/design/r1-r6/README.md)，迁移前的规格与工单见 [议题约定](docs/agents/issue-tracker.md#scratch)。
+产品术语见 [GLOSSARY](GLOSSARY.md)，技术边界见 [架构约束](docs/ARCHITECTURE.md)，地图选型见 [ADR-0002](docs/adr/0002-apple-mapkit-only.md)。旧版流程见 [Git 历史中的设计稿](https://github.com/fansanqiu/ZouZou/tree/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design)，迁移前的规格与工单见 [议题约定](docs/agents/issue-tracker.md#scratch)。
