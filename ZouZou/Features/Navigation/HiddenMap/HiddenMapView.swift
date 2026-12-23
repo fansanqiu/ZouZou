@@ -1,6 +1,7 @@
 @preconcurrency import CoreLocation
 import Combine
 import SwiftUI
+import UIKit
 
 /// 隐藏地图整屏：系统背景色 + 粒子 / 到点静态指针 + 提示条 + 通知说明卡。
 /// 进入时不画路线、不播转向，只继续计时；到点提醒往回走。
@@ -16,6 +17,7 @@ struct HiddenMapStage: View {
     var onNeedsPermission: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appLanguage) private var language
     @State private var particles: [HiddenMapParticle] = []
     @State private var isDue = false
     @State private var showsBanner = false
@@ -41,10 +43,6 @@ struct HiddenMapStage: View {
         HiddenMapReminder.deadlineSeconds(durationSeconds: durationSeconds)
     }
 
-    private var bannerBody: String {
-        HiddenMapReminder.bannerBody(durationSeconds: durationSeconds)
-    }
-
     private var bannerTransition: AnyTransition {
         reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
     }
@@ -57,21 +55,24 @@ struct HiddenMapStage: View {
             VStack(spacing: 8) {
                 stageVisual
 
-                Text("自由走吧")
-                    .font(.system(size: 22, weight: .bold))
+                Text(language.string("hiddenMap.stage.title", defaultValue: "自由走吧", table: "HiddenMap"))
+                    .font(.title2.bold())
                     .foregroundStyle(Color(.label))
-                Text("到点我会提醒你往回走。")
-                    .font(.system(size: 15))
+                Text(language.string("hiddenMap.stage.message", defaultValue: "到点我会提醒你往回走。", table: "HiddenMap"))
+                    .font(.subheadline)
                     .foregroundStyle(Color(.secondaryLabel))
 
                 Spacer(minLength: 0)
             }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
             .padding(.top, topInset + 44)
             .frame(maxWidth: .infinity)
         }
         .overlay(alignment: .top) {
             if showsBanner {
-                HiddenMapBanner(bodyText: bannerBody)
+                let content = reminderContent
+                HiddenMapBanner(title: content.title, bodyText: content.body)
                     .padding(.horizontal, 12)
                     .padding(.top, topInset + 8)
                     .transition(bannerTransition)
@@ -85,7 +86,12 @@ struct HiddenMapStage: View {
         .onChange(of: isDue) { _, due in
             guard due else { return }
             hapticTrigger += 1
-            AccessibilityNotification.Announcement("该往回走了。\(bannerBody)").post()
+            let content = reminderContent
+            announce(language.string(
+                "hiddenMap.reminder.announcement",
+                defaultValue: "\(content.title)。\(content.body)",
+                table: "HiddenMap"
+            ))
             withAnimation(isDueAnimation) { showsBanner = true }
             // 提示条停留 8 秒后收起；指针继续留在屏幕上。
             Task {
@@ -106,7 +112,11 @@ struct HiddenMapStage: View {
             restage(to: stage)
         }
         .onAppear {
-            AccessibilityNotification.Announcement("隐藏地图，自由走，到点提醒往回走").post()
+            announce(language.string(
+                "hiddenMap.stage.announcement",
+                defaultValue: "隐藏地图，自由走，到点提醒往回走",
+                table: "HiddenMap"
+            ))
         }
         .onDisappear {
             convergeTask?.cancel()
@@ -205,7 +215,13 @@ struct HiddenMapStage: View {
     }
 
     private var reminderContent: ReminderNotificationContent {
-        HiddenMapReminderPlan.content(durationSeconds: durationSeconds)
+        HiddenMapReminderPlan.content(durationSeconds: durationSeconds, language: language)
+    }
+
+    private func announce(_ message: String) {
+        AccessibilityNotification.Announcement(NSAttributedString(
+            string: message, attributes: [.accessibilitySpeechLanguage: language.rawValue]
+        )).post()
     }
 
     private var reminderDelay: TimeInterval {
@@ -412,6 +428,7 @@ struct HiddenMapTickRing: View {
 
 /// 到点提示条：主句「该往回走了」，副句「已走 X 分钟，回到出发点约 Y 分钟。」
 struct HiddenMapBanner: View {
+    let title: String
     let bodyText: String
 
     var body: some View {
@@ -423,12 +440,13 @@ struct HiddenMapBanner: View {
                 .background(Color.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(HiddenMapReminder.bannerTitle)
-                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
                 Text(bodyText)
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
@@ -436,20 +454,8 @@ struct HiddenMapBanner: View {
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(HiddenMapReminder.bannerTitle)，\(bodyText)")
         .accessibilityAddTraits(.updatesFrequently)
     }
-}
-
-/// 通知权限说明：系统弹窗。弹窗永远在底部面板的 sheet 之上，收起展开都压不住，
-/// 比原来钉在舞台里那张卡靠谱——卡片在面板展开时会被盖掉，两颗按钮点不到。
-enum HiddenMapPermission {
-    /// 正文不写「允许后」：这两颗按钮叫「开始 / 先不用」，没有一颗叫「允许」，
-    /// 先说允许，人会先找那颗按钮，再撞上系统那个真正的授权弹窗。
-    static let title = "到点提醒需要通知权限"
-    static let message = "到点会提醒你往回走，锁屏也能收到。"
-    static let startTitle = "开始"
-    static let skipTitle = "先不用"
 }
 
 /// 手机朝向：只在到点后订阅，headingFilter 5° 减少回调。

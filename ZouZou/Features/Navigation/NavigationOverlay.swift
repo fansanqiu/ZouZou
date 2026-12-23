@@ -162,6 +162,8 @@ struct NavigationMapModeButton: View {
     let mode: NavigationPanelMode
     let action: () -> Void
 
+    @Environment(\.appLanguage) private var language
+
     var body: some View {
         Button(action: action) {
             Image(systemName: mode.symbolName)
@@ -171,9 +173,13 @@ struct NavigationMapModeButton: View {
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
         .mapGlassCircleButton()
-        .accessibilityLabel("地图显示方式")
-        .accessibilityValue(mode.title)
-        .accessibilityHint("轻点切换")
+        .accessibilityLabel(language.string(
+            "hiddenMap.mode.label", defaultValue: "地图显示方式", table: "HiddenMap"
+        ))
+        .accessibilityValue(mode.title(language: language))
+        .accessibilityHint(language.string(
+            "hiddenMap.mode.hint", defaultValue: "切换地图显示方式。", table: "HiddenMap"
+        ))
     }
 }
 
@@ -467,12 +473,19 @@ struct NavigationPanelContent: View {
 }
 
 /// 地图模式：显示地图 / 隐藏地图。图标跟着当前档换（一张地图 / 一只计时表）。
-enum NavigationPanelMode: String, CaseIterable, Identifiable {
-    case showsMap = "显示地图"
-    case hidesMap = "隐藏地图"
+enum NavigationPanelMode: CaseIterable, Identifiable {
+    case showsMap, hidesMap
 
     var id: Self { self }
-    var title: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .showsMap:
+            language.string("hiddenMap.mode.shown", defaultValue: "显示地图", table: "HiddenMap")
+        case .hidesMap:
+            language.string("hiddenMap.mode.hidden", defaultValue: "隐藏地图", table: "HiddenMap")
+        }
+    }
 
     /// 按钮图标画「现在是哪一档」：显示地图一张地图，隐藏地图一只计时表。
     var symbolName: String {
