@@ -179,10 +179,8 @@ struct VoiceAnnouncerTests {
         _ expectedIdentifier: String
     ) {
         let synth = FakeSpeechSynthesizer()
-        let announcer = VoiceAnnouncer(
-            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+        let announcer = makeAnnouncer(
             synthesizer: synth,
-            session: FakeAudioSession(),
             voiceEntries: { [
                 .init(identifier: "c-mandarin", language: "zh-CN", quality: quality, isSystemBundled: true),
                 .init(identifier: "b-mandarin", language: "zh-CN", quality: quality, isSystemBundled: true),
@@ -236,12 +234,7 @@ struct VoiceAnnouncerTests {
         _ expectedIdentifier: String?
     ) {
         let synth = FakeSpeechSynthesizer()
-        let announcer = VoiceAnnouncer(
-            store: VoiceVolumeStore(preferences: isolatedPreferences()),
-            synthesizer: synth,
-            session: FakeAudioSession(),
-            voiceEntries: { entries }
-        )
+        let announcer = makeAnnouncer(synthesizer: synth, voiceEntries: { entries })
 
         announcer.announce("右转", language: language)
 
@@ -250,10 +243,8 @@ struct VoiceAnnouncerTests {
 
     @Test func englishAnnouncementStillPrefersItsSystemVoice() {
         let synth = FakeSpeechSynthesizer()
-        let announcer = VoiceAnnouncer(
-            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+        let announcer = makeAnnouncer(
             synthesizer: synth,
-            session: FakeAudioSession(),
             voiceEntries: { [
                 .init(identifier: "a-en-premium", language: "en-US", quality: .premium, isSystemBundled: true),
                 .init(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
@@ -575,12 +566,14 @@ struct VoiceAnnouncerTests {
 
     private func makeAnnouncer(
         synthesizer: FakeSpeechSynthesizer,
-        session: FakeAudioSession = FakeAudioSession()
+        session: FakeAudioSession = FakeAudioSession(),
+        voiceEntries: @escaping () -> [SystemSpeechVoice.Entry] = { SystemSpeechVoice.systemEntries() }
     ) -> VoiceAnnouncer {
         VoiceAnnouncer(
             store: VoiceVolumeStore(preferences: isolatedPreferences()),
             synthesizer: synthesizer,
-            session: session
+            session: session,
+            voiceEntries: voiceEntries
         )
     }
 
