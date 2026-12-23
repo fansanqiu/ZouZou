@@ -68,6 +68,8 @@ struct NavigationPanelSheet: View {
     let finish: () -> Void
     let sweepCoordinator: LiquidGlassSweepCoordinator
 
+    @Environment(\.appLanguage) private var language
+
     private var detents: NavigationPanelDetents {
         presentation.detents(in: geometry, includesTurnCard: includesTurnCard)
     }
@@ -100,11 +102,23 @@ struct NavigationPanelSheet: View {
         .presentationBackgroundInteraction(.enabled)
         .interactiveDismissDisabled(true)
         // 权限说明由最上面的 sheet 弹出，避免和已经显示的面板争用 UIKit 的呈现层级。
-        .alert(HiddenMapPermission.title, isPresented: $presentation.showsReminderPermission) {
-            Button(HiddenMapPermission.startTitle, action: startReminder)
-            Button(HiddenMapPermission.skipTitle, role: .cancel, action: reminder.skipExplaining)
+        .alert(
+            language.string("hiddenMap.permission.title", defaultValue: "到点提醒需要通知权限", table: "HiddenMap"),
+            isPresented: $presentation.showsReminderPermission
+        ) {
+            Button(
+                language.string("hiddenMap.permission.start", defaultValue: "开始", table: "HiddenMap"),
+                action: startReminder
+            )
+            Button(
+                language.string("hiddenMap.permission.skip", defaultValue: "先不用", table: "HiddenMap"),
+                role: .cancel,
+                action: reminder.skipExplaining
+            )
         } message: {
-            Text(HiddenMapPermission.message)
+            Text(language.string(
+                "hiddenMap.permission.message", defaultValue: "到点会提醒你往回走，锁屏也能收到。", table: "HiddenMap"
+            ))
         }
     }
 
@@ -112,7 +126,7 @@ struct NavigationPanelSheet: View {
         let delay = HiddenMapReminderPlan.delaySeconds(
             durationSeconds: reminderDurationSeconds, elapsed: navigation.elapsedTime()
         )
-        let content = HiddenMapReminderPlan.content(durationSeconds: reminderDurationSeconds)
+        let content = HiddenMapReminderPlan.content(durationSeconds: reminderDurationSeconds, language: language)
         Task { await reminder.startAfterExplaining(delaySeconds: delay, content: content) }
     }
 }

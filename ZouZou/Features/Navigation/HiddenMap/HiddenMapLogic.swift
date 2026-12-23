@@ -7,8 +7,6 @@ enum HiddenMapReminder {
     static let minimumLeadSeconds: TimeInterval = 600
     /// 最晚不晚于结束前 3 分钟提醒。
     static let endBufferSeconds: TimeInterval = 180
-    /// 提示条主句 / 通知标题。
-    static let bannerTitle = "该往回走了"
 
     /// 提醒时刻（自导航开始起算的秒数）：设置时长的一半，夹在 [10 分钟, 时长 − 3 分钟]。
     /// 上下界冲突（时长不足 13 分钟）时取上界，保证总在结束前提醒；时长非正时为 0。
@@ -33,11 +31,20 @@ enum HiddenMapReminder {
     }
 
     /// 提示条 / 通知正文：「已走 X 分钟，回到出发点约 Y 分钟。」不写位置。
-    static func bannerBody(durationSeconds: TimeInterval) -> String {
+    static func bannerBody(durationSeconds: TimeInterval, language: AppLanguage) -> String {
         let deadline = deadlineSeconds(durationSeconds: durationSeconds)
-        let elapsed = elapsedMinutes(deadlineSeconds: deadline)
-        let back = returnMinutes(durationSeconds: durationSeconds, deadlineSeconds: deadline)
-        return "已走 \(elapsed) 分钟，回到出发点约 \(back) 分钟。"
+        let format = Measurement<UnitDuration>.FormatStyle(width: .wide, usage: .asProvided, numberFormatStyle: .number)
+            .locale(language.locale)
+        let elapsed = Measurement(value: Double(elapsedMinutes(deadlineSeconds: deadline)), unit: UnitDuration.minutes)
+        let back = Measurement(
+            value: Double(returnMinutes(durationSeconds: durationSeconds, deadlineSeconds: deadline)),
+            unit: UnitDuration.minutes
+        )
+        return language.string(
+            "hiddenMap.reminder.body",
+            defaultValue: "已走 \(elapsed.formatted(format))，回到出发点约 \(back.formatted(format))。",
+            table: "HiddenMap"
+        )
     }
 }
 

@@ -32,8 +32,10 @@ struct HiddenMapTests {
     }
 
     @Test func bannerBodyCountsMinutesOnBothSides() {
-        #expect(HiddenMapReminder.bannerBody(durationSeconds: 1_800) == "已走 15 分钟，回到出发点约 15 分钟。")
-        #expect(HiddenMapReminder.bannerBody(durationSeconds: 1_200) == "已走 10 分钟，回到出发点约 10 分钟。")
+        #expect(HiddenMapReminder.bannerBody(durationSeconds: 1_800, language: .simplifiedChinese)
+            == "已走 15分钟，回到出发点约 15分钟。")
+        #expect(HiddenMapReminder.bannerBody(durationSeconds: 900, language: .simplifiedChinese)
+            == "已走 10分钟，回到出发点约 5分钟。")
     }
 
     // MARK: - 粒子降级
@@ -203,6 +205,21 @@ struct HiddenMapTests {
         #expect(scheduler.scheduleCount == 1)
     }
 
+    @Test @MainActor func newNotificationUsesTheSelectedLanguageAtTheExistingDeadline() async {
+        let scheduler = FakeReminderScheduler(authorization: .authorized)
+        let coordinator = HiddenMapReminderCoordinator(scheduler: scheduler)
+        let delay = HiddenMapReminderPlan.delaySeconds(durationSeconds: 240, elapsed: 12)
+        let content = HiddenMapReminderPlan.content(durationSeconds: 240, language: .english)
+
+        _ = await coordinator.enter(delaySeconds: delay, content: content)
+
+        #expect(scheduler.lastDelay == 48)
+        #expect(scheduler.pending == [ReminderNotificationContent(
+            title: "Time to head back",
+            body: "You've been out for 1 minute. Allow about 3 minutes to return to the starting point."
+        )])
+    }
+
     @Test @MainActor func leavingCancelsThePendingNotification() async {
         let scheduler = FakeReminderScheduler(authorization: .authorized)
         let coordinator = HiddenMapReminderCoordinator(scheduler: scheduler)
@@ -274,7 +291,7 @@ final class FakeReminderScheduler: ReminderScheduling {
     private(set) var scheduleCount = 0
     private(set) var cancelCount = 0
     private(set) var lastDelay: TimeInterval?
-    private var pending: [ReminderNotificationContent] = []
+    private(set) var pending: [ReminderNotificationContent] = []
 
     init(authorization: ReminderAuthorization) {
         self.authorization = authorization
@@ -321,10 +338,9 @@ struct HiddenMapReminderPlanTests {
     /// 弹窗里那句话和到点那条通知同一份：标题用「该往回走了」，正文是来回分钟数。
     @Test func contentMatchesTheBanner() {
         for duration: TimeInterval in [900, 1800, 3600] {
-            let content = HiddenMapReminderPlan.content(durationSeconds: duration)
-            #expect(content.title == HiddenMapReminder.bannerTitle)
-            #expect(content.body == HiddenMapReminder.bannerBody(durationSeconds: duration))
-            #expect(content.body == "已走 \(HiddenMapReminder.elapsedMinutes(deadlineSeconds: HiddenMapReminder.deadlineSeconds(durationSeconds: duration))) 分钟，回到出发点约 \(HiddenMapReminder.returnMinutes(durationSeconds: duration, deadlineSeconds: HiddenMapReminder.deadlineSeconds(durationSeconds: duration))) 分钟。")
+            let content = HiddenMapReminderPlan.content(durationSeconds: duration, language: .simplifiedChinese)
+            #expect(content.title == "该往回走了")
+            #expect(content.body == HiddenMapReminder.bannerBody(durationSeconds: duration, language: .simplifiedChinese))
         }
     }
 }
