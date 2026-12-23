@@ -21,6 +21,7 @@ struct DestinationPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appLanguage) private var language
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
@@ -77,14 +78,14 @@ struct DestinationPickerView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .background(Color(.tertiarySystemFill), in: .circle)
-                .accessibilityLabel(SecondaryPage.search.closeLabel)
+                .accessibilityLabel(language.string("picker.close_search", defaultValue: "关闭搜索", table: "Planning"))
             } else if let showAccount {
                 Button(action: showAccount) {
                     SettingsGlyph(size: 44)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("设置")
+                .accessibilityLabel(language.string("picker.settings", defaultValue: "设置", table: "Planning"))
                 .accessibilityAddTraits(.isButton)
             } else {
                 SettingsGlyph(size: 44)
@@ -98,7 +99,7 @@ struct DestinationPickerView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索地点", text: $picker.destinationQuery)
+            TextField(language.string("picker.search", defaultValue: "搜索地点", table: "Planning"), text: $picker.destinationQuery)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -111,7 +112,7 @@ struct DestinationPickerView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
+                .accessibilityLabel(language.string("picker.clear_search", defaultValue: "清除搜索", table: "Planning"))
             }
         }
         .padding(.horizontal, 12)
@@ -124,7 +125,7 @@ struct DestinationPickerView: View {
     @ViewBuilder
     private var content: some View {
         if model.isLocatingCurrentLocation {
-            Text("正在找你的位置…")
+            Text(language.string("location.finding_current", defaultValue: "正在找你的位置…", table: "Planning"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,7 +146,7 @@ struct DestinationPickerView: View {
 
     /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名。
     private var pinCard: some View {
-        let content = PinCardCopy.content(isPinMoving: picker.isPinMoving, address: picker.pinAddress)
+        let content = PinCardCopy.content(isPinMoving: picker.isPinMoving, address: picker.pinAddress, language: language)
         return Button {
             choosePin()
         } label: {
@@ -165,7 +166,7 @@ struct DestinationPickerView: View {
             icon
             Text(title)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
@@ -186,12 +187,14 @@ struct DestinationPickerView: View {
         if picker.isSearching && picker.searchResults.isEmpty {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("正在搜索").foregroundStyle(.secondary)
+                Text(language.string("picker.searching", defaultValue: "正在搜索", table: "Planning"))
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 16)
         } else if picker.searchResults.isEmpty {
-            Label("未找到地点，请尝试其他关键词", systemImage: "magnifyingglass")
+            Label(language.string("picker.no_results", defaultValue: "未找到地点，请尝试其他关键词", table: "Planning"),
+                  systemImage: "magnifyingglass")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,7 +214,7 @@ struct DestinationPickerView: View {
     }
 
     private func searchResultRow(_ place: Place) -> some View {
-        let distance = model.distanceDescription(to: place)
+        let distance = model.distanceDescription(to: place, language: language)
         let address = place.subtitle.isEmpty ? nil : place.subtitle
         return Button {
             focus(place)
@@ -236,8 +239,8 @@ struct DestinationPickerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: [place.name, distance, address].compactMap { $0 }.joined(separator: "，")))
-        .accessibilityHint("在地图上查看")
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(language.string("picker.view_on_map", defaultValue: "在地图上查看", table: "Planning"))
     }
 
     @ViewBuilder
@@ -246,7 +249,7 @@ struct DestinationPickerView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(distance)
-                    Text("·")
+                    Text(verbatim: "·").accessibilityHidden(true)
                     Text(address)
                 }
                 stackedSearchResultDetail(distance: distance, address: address)
@@ -271,7 +274,7 @@ struct DestinationPickerView: View {
             recentEmptyState
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Text("最近使用")
+                Text(language.string("picker.recents", defaultValue: "最近使用", table: "Planning"))
                     .font(.headline)
                     .foregroundStyle(.primary)
                 VStack(spacing: 0) {
@@ -298,15 +301,15 @@ struct DestinationPickerView: View {
                     .frame(width: 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(place.name)
+                    Text(place.displayName(language: language))
                         .font(.body)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     if let detail = place.recentDetail {
                         Text(detail)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -319,12 +322,13 @@ struct DestinationPickerView: View {
         .buttonStyle(.plain)
         .disabled(!model.canChooseDestination)
         .contextMenu {
-            Button("移除", systemImage: "trash", role: .destructive) {
+            Button(language.string("picker.remove_recent", defaultValue: "移除", table: "Planning"),
+                   systemImage: "trash", role: .destructive) {
                 model.removeRecent(place)
             }
         }
-        .accessibilityLabel(place.recentDetail.map { "\(place.name)，\($0)" } ?? place.name)
-        .accessibilityHint("长按可以移除")
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(language.string("picker.remove_recent_hint", defaultValue: "长按可以移除", table: "Planning"))
     }
 
     /// 最近使用为空：一个大图标加一句说明，跟随动态字体。
@@ -335,7 +339,7 @@ struct DestinationPickerView: View {
                 .font(.system(size: 66, weight: .regular))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text("选一个地方，走第一趟")
+            Text(language.string("picker.empty_recents", defaultValue: "选一个地方，走第一趟", table: "Planning"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -357,16 +361,15 @@ enum PinCardCopy {
         var isTappable: Bool
     }
 
-    static let locating = "定位中…"
-
-    static func content(isPinMoving: Bool, address: PinAddress) -> Content {
+    static func content(isPinMoving: Bool, address: PinAddress, language: AppLanguage = .simplifiedChinese) -> Content {
         switch address {
         case .resolved(let name) where !isPinMoving:
             return Content(title: name, isTappable: true)
         case .failed where !isPinMoving:
-            return Content(title: Place.unnamedPinName, isTappable: true)
+            return Content(title: Place.unnamedPinTitle(language: language), isTappable: true)
         default:
-            return Content(title: locating, isTappable: false)
+            let title = language.string("picker.resolving_pin", defaultValue: "定位中…", table: "Planning")
+            return Content(title: title, isTappable: false)
         }
     }
 }

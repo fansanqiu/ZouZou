@@ -1088,10 +1088,18 @@ struct PlannerModelTests {
 
         #expect(model.page == .failed)
         #expect(model.errorMessage == AppError.planTimedOut.localizedDescription)
+        #expect(model.errorMessage(language: .english) == "Route planning took too long. Check your connection and try again.")
         #expect(inFlight.isCancelled)
         #expect(model.isPlanning == false)
         #expect(model.plan == nil)
         #expect(model.planTimeoutTask == nil)
+    }
+
+    @Test func formatsPlanningDurationAndDistanceInTheSelectedLanguage() {
+        #expect(Formatting.minutes(1, language: .english) == "1 minute")
+        #expect(Formatting.minutes(2, language: .english) == "2 minutes")
+        #expect(TargetDuration.label(61, language: .english) == "1 hour 1 minute")
+        #expect(Formatting.distance(1_260, language: .brazilianPortuguese) == "1,3 km")
     }
 
     @Test func backToHomeKeepsChosenPlaceAndDuration() {

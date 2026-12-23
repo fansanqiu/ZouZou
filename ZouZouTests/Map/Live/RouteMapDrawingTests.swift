@@ -38,13 +38,13 @@ struct RouteMapDrawingTests {
         let second = RouteCandidate(distanceMeters: 1_200, durationSeconds: 900, coordinates: [origin, bend, destination])
 
         func update(picking: Bool = false, pin: Bool = false, routes: [RouteCandidate] = [],
-                    selected: UUID? = nil, navigating: Bool = false) {
+                    selected: UUID? = nil, navigating: Bool = false, language: AppLanguage = .simplifiedChinese) {
             coordinator.update(RouteMapView(
                 routes: routes, selectedRouteID: selected,
                 origin: picking ? nil : origin, destination: picking ? nil : destination,
                 destinationPin: pin ? destination : nil, showsUserLocation: false,
                 showsCenterPin: picking, centerPinAccessibilityName: picking ? "人民广场" : nil,
-                centerTarget: picking ? destination : nil, followsUser: navigating,
+                centerTarget: picking ? destination : nil, language: language, followsUser: navigating,
                 navigationCamera: .overview, navigationOverviewBox: nil,
                 plannerPage: pin ? .settings : .home, isWideLayout: false,
                 plannerSheetHeight: 0, plannerMapInteractive: !navigating,
@@ -71,6 +71,9 @@ struct RouteMapDrawingTests {
         #expect(try destinationViews().isEmpty)
         #expect(map.overlays.isEmpty)
 
+        update(picking: true, language: .english)
+        #expect(map.subviews.contains { !$0.isHidden && $0.accessibilityLabel == "Map, pin at 人民广场" })
+
         update(pin: true)
         let markers = try destinationViews()
         let pin = try #require(markers.first { $0.image != nil })
@@ -80,6 +83,11 @@ struct RouteMapDrawingTests {
         #expect(pinPoint.latitude == dotPoint.latitude && pinPoint.longitude == dotPoint.longitude)
         #expect(pin.isAccessibilityElement && pin.accessibilityLabel == "终点")
         #expect(dot.bounds.width == 6 && !dot.isAccessibilityElement)
+
+        update(pin: true, language: .english)
+        let localizedPin = try #require(try destinationViews().first { $0.image != nil })
+        #expect(localizedPin.annotation === pin.annotation)
+        #expect(localizedPin.accessibilityLabel == "Destination")
 
         update(routes: [first, second], selected: first.id)
         let preview = try routeStrokes()

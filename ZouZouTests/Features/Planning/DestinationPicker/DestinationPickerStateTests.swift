@@ -42,6 +42,17 @@ struct DestinationPickerStateTests {
         #expect(model.selectedPlace == nil)
     }
 
+    @Test func submitsTheOriginalSearchQuery() async {
+        let search = RecordingPlaceSearch(places: [destination])
+        let model = makeModel(search: search)
+        model.picker.destinationQuery = " 東京駅  "
+
+        await model.picker.search(near: model.origin)
+
+        #expect(search.queries == [" 東京駅  "])
+        #expect(model.picker.destinationQuery == " 東京駅  ")
+    }
+
     /// 退出后马上重输同一个词，也不能把上一次的结果填进新搜索。
     @Test func exitingAndReenteringSameQueryDiscardsPendingResults() async throws {
         let request = PendingPlaceRequest<String, [Place]>()
@@ -268,7 +279,7 @@ struct DestinationPickerStateTests {
         await model.picker.updatePinName()
         #expect(model.picker.errorMessage != nil)
 
-        model.picker.errorMessage = nil  // 用户点了「好」
+        model.picker.clearError()  // 用户点了「好」
         model.picker.mapDidStop(at: Coordinate(latitude: 31.3, longitude: 121.5))
         await model.picker.updatePinName()
         #expect(model.picker.pinAddress == .failed(Coordinate(latitude: 31.3, longitude: 121.5)))
@@ -459,5 +470,13 @@ struct PinCardCopyTests {
         let content = PinCardCopy.content(isPinMoving: false, address: .failed(center))
         #expect(content.title == Place.unnamedPinName)
         #expect(content.isTappable)
+    }
+
+    @Test func changingLanguageTranslatesThePlaceholderAndPreservesResolvedNames() {
+        let untitled = PinCardCopy.content(isPinMoving: false, address: .failed(center), language: .english)
+        let resolved = PinCardCopy.content(isPinMoving: false, address: .resolved("東京駅"), language: .english)
+        #expect(untitled.title == "Unnamed road")
+        #expect(resolved.title == "東京駅")
+        #expect(untitled.isTappable && resolved.isTappable)
     }
 }

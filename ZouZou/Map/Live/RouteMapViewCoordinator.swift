@@ -68,6 +68,7 @@ extension RouteMapView {
                              previousDestinationPin: previous?.destinationPin)
             // Only the picker takes the camera over; followed navigation keeps MapKit's own gestures.
             picker.setGesturesEnabled(next.showsCenterPin && !next.followsUser, on: map)
+            drawing.updateAccessibility(language: next.language, on: map)
             let geometryChanged = drawing.update(routes: next.routes, selectedRouteID: next.selectedRouteID,
                                                  origin: next.origin, destination: next.destination,
                                                  destinationPin: next.destinationPin ?? picker.returnPinCoordinate, on: map)
