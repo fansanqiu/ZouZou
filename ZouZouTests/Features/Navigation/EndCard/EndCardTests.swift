@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import UIKit
 @testable import ZouZou
 
 /// R5 结束卡片：卡片变体、文案抽取、节日识别、保留数据、存图状态机和存下来的图。
@@ -216,6 +215,20 @@ struct EndCardTests {
         #expect(EndCardFormatting.duration(seconds: 1_800, variant: .success) == "30 分钟")
         #expect(EndCardFormatting.duration(seconds: 299, variant: .unsuccessful) == "4 分 59 秒")
         #expect(EndCardFormatting.duration(seconds: 59, variant: .unsuccessful) == "59 秒")
+    }
+
+    @Test func sameEndingLineRendersInTheSelectedLanguage() {
+        let session = EndCardSession(summary: summary(seconds: 300), line: EndCardCopy.successLines[0])
+        #expect(session.line.title.text(in: .simplifiedChinese) == "到了")
+        #expect(session.line.title.text(in: .english) == "You made it")
+        #expect(session.line.subtitle.text(in: .japanese) == "今日のひと区間、完了です。")
+    }
+
+    @Test func durationAndSpeedFollowSelectedLanguage() {
+        #expect(EndCardFormatting.duration(seconds: 60, variant: .success, language: .english) == "1 minute")
+        #expect(EndCardFormatting.duration(seconds: 300, variant: .success, language: .english) == "5 minutes")
+        #expect(EndCardFormatting.speed(kilometersPerHour: 7.4, language: .spanish) == "7,4 km/h")
+        #expect(EndCardFormatting.speedSpoken(seconds: 300, meters: 20, language: .brazilianPortuguese) == "Sem dados")
     }
 
     @Test func distanceAndSpeedFormats() {

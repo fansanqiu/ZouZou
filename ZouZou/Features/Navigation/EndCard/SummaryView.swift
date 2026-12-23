@@ -10,6 +10,7 @@ struct SummaryView: View {
     /// 数据卡之后的日期行，随数据卡一起淡入。
     @State private var showsDetails = false
 
+    @Environment(\.appLanguage) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -31,10 +32,10 @@ struct SummaryView: View {
                         .accessibilityHidden(true)
 
                     VStack(spacing: 6) {
-                        Text(session.line.title)
+                        Text(session.line.title.text(in: language))
                             .font(.largeTitle.weight(.bold))
                             .multilineTextAlignment(.center)
-                        Text(session.line.subtitle)
+                        Text(session.line.subtitle.text(in: language))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
@@ -60,18 +61,18 @@ struct SummaryView: View {
                                 VStack(spacing: 10) { distanceAndDuration }
                             }
                             stat(
-                                EndCardCopy.speedLabel,
-                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.meters),
-                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.meters)
+                                language.historyAndEndCard("stat.speed", "平均速度"),
+                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.meters, language: language),
+                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.meters, language: language)
                             )
                         }
 
-                        Text(session.dateLine())
+                        Text(session.dateLine(language: language))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.top, 8)
-                            .accessibilityLabel(session.dateSpoken())
+                            .accessibilityLabel(session.dateSpoken(language: language))
                     }
                     .opacity(showsDetailsOrUnsuccessful ? 1 : 0)
                 }
@@ -106,21 +107,25 @@ struct SummaryView: View {
 
     private var buttons: some View {
         Button(action: done) {
-            Text(EndCardCopy.doneButton)
+            Text(language.historyAndEndCard("endCard.done", "完成"))
                 .font(.headline)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
-        .accessibilityLabel(EndCardCopy.doneAccessibilityLabel)
+        .accessibilityLabel(language.historyAndEndCard("endCard.done.accessibility", "完成，回到首页"))
     }
 
     // MARK: - 动作
 
     @ViewBuilder
     private var distanceAndDuration: some View {
-        stat(EndCardCopy.distanceLabel, EndCardFormatting.distanceStat(meters: summary.meters))
-        stat(EndCardCopy.durationLabel, EndCardFormatting.durationStat(seconds: summary.elapsedSeconds, variant: variant))
+        stat(language.historyAndEndCard("stat.distance", "距离"), EndCardFormatting.distanceStat(meters: summary.meters, language: language))
+        stat(
+            language.historyAndEndCard("stat.duration", "时长"),
+            EndCardFormatting.durationStat(seconds: summary.elapsedSeconds, variant: variant, language: language),
+            spoken: EndCardFormatting.durationSpoken(seconds: summary.elapsedSeconds, variant: variant, language: language)
+        )
     }
 
     /// 标签 13 secondary；数值 34 bold 等宽，单位 15 semibold secondary。

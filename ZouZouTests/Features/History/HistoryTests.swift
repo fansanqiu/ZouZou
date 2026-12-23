@@ -354,6 +354,33 @@ struct HistoryListTests {
         #expect(sections[0].rows.map(\.subtitle) == ["3.7 公里 · 32 分钟"])
     }
 
+    @Test func sameStoredRecordUsesSelectedLanguageInListAndDetail() throws {
+        let startedAt = date(2026, 12, 7, 7, 5)
+        let original = HistoryRecord(
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(300),
+            activity: .walking,
+            elapsedSeconds: 300,
+            meters: 617,
+            plannedCoordinates: [],
+            destinationName: "東京駅"
+        )
+        let stored = try JSONDecoder().decode(HistoryRecord.self, from: JSONEncoder().encode(original))
+        let now = date(2026, 12, 7, 10)
+        let sections = HistoryList.sections([stored], now: now, calendar: calendar, language: .brazilianPortuguese)
+        let section = try #require(sections.first)
+        let row = try #require(section.rows.first)
+        #expect(section.title == "Esta semana")
+        #expect(row.title.contains("07:05"))
+        #expect(row.subtitle == "0,6 km · 5 minutos")
+        #expect(row.spokenLabel.contains("0,6 km, 5 minutos"))
+        #expect(row.record.destinationName == "東京駅")
+        #expect(HistoryDetail.readings(stored, language: .brazilianPortuguese).map(\.value)
+            == ["0,6 km", "5 minutos", "7,4 km/h"])
+        #expect(HistoryDetail.readings(stored, language: .traditionalChinese).map(\.title)
+            == ["距離", "時間", "平均速度"])
+    }
+
     /// 今天周一：周一零点算本周，前一天周日深夜算更早。
     @Test func weekStartsOnMonday() {
         let monday = record(startedAt: date(2026, 12, 7, 0, 0))
