@@ -15,12 +15,11 @@ changed, and leaves the prose alone. Delete the block to force a full run.
 - 第二个标题检查：`branch-policy.yml` 已检查标题，避免两个同名 required check。
 - `CODEOWNERS`：3 个贡献者身份属于同一维护者，没有需要按路径分派的 reviewer。
 - `delete_branch_on_merge`：保持关闭。由工作流有条件地删除本仓库已合并且没有新提交的短分支，不删除 fork 或长期分支。
-
 - GitHub Actions 托管的 iOS 构建：开 PR 前按 [AGENTS.md](../../AGENTS.md) 在 Mac 上构建并测试。
 
 ## Rerunning
 
-重跑按下列必需检查补缺口，iOS 构建沿用本地规则。已存在的 workflow、PR 模板、pre-push 钩子和 `docs/agents/git-workflow.md` 都不覆盖。ruleset 是否可写这类能力每次重新探测，不落盘。
+下列配置记录分支策略启用时的检查。当前状态和暂停期间的操作见 [Git 工作流](git-workflow.md#main-的合并门禁)。重跑前核对实际状态，恢复已暂停的检查前由维护者确认。iOS 构建沿用本地规则，现有工作流、PR 模板和钩子继续使用。
 
 ```yaml
 branch_model: trunk

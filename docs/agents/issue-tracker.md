@@ -6,7 +6,7 @@ Issues, specs, and tickets for this repo live in GitHub Issues on `fansanqiu/Zou
 
 - Specs are issues with the triage label `ready-for-agent`.
 - Tickets are issues whose body has a `## Parent` section pointing at the spec issue.
-- Blocking relationships use a `Blocked by` section listing the blocking issue numbers. The repo has no native issue dependencies, so this stays prose.
+- List blocking issue numbers in the ticket's `Blocked by` section. The frontier uses that list.
 - Triage state is a label, not a line of text (see `triage-labels.md`).
 - Comments and progress go on the issue itself, not in local files.
 
@@ -18,7 +18,7 @@ Create an issue:
 gh issue create --title "<title>" --body-file <file> --label <label>
 ```
 
-Write the body to a temp file first; `--body` with a long markdown string breaks on quoting.
+Write the Markdown body to a temporary file to preserve its line breaks and quoting.
 
 ## When a skill says "fetch the relevant ticket"
 
