@@ -16,9 +16,10 @@ struct HistorySheet: View {
 struct HistoryView: View {
     /// nil：还在读文件。
     @State private var records: [HistoryRecord]?
+    @Environment(\.appLanguage) private var language
 
     /// 公历、本机时区、周一起算；不跟随系统的一周首日设置。
-    private static var calendar: Calendar {
+    fileprivate static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         calendar.firstWeekday = 2
@@ -27,24 +28,24 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            switch HistoryList.content(records, now: .now, calendar: Self.calendar) {
+            switch HistoryList.content(records, now: .now, calendar: Self.calendar, language: language) {
             case .loading:
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("正在读取历史")
+                    .accessibilityLabel(language.historyAndEndCard("history.loading", "正在读取历史"))
             case .empty:
                 ContentUnavailableView(
-                    "还没有历史",
+                    language.historyAndEndCard("history.empty", "还没有历史"),
                     systemImage: "figure.walk",
-                    description: Text("满 5 分钟的一次会记在这里")
+                    description: Text(language.historyAndEndCard("history.empty.description", "满 5 分钟的一次会记在这里"))
                 )
             case .list(let sections):
                 List {
-                    ForEach(sections, id: \.title) { section in
+                    ForEach(sections, id: \.isThisWeek) { section in
                         Section(section.title) {
                             ForEach(section.rows) { row in
                                 NavigationLink {
-                                    HistoryDetailView(row: row)
+                                    HistoryDetailView(record: row.record)
                                 } label: {
                                     HistoryRowView(row: row)
                                 }
@@ -54,7 +55,7 @@ struct HistoryView: View {
                 }
             }
         }
-        .navigationTitle("历史")
+        .navigationTitle(language.historyAndEndCard("history.title", "历史"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             // 500 条带折线可能有几 MB，放到后台读。读不出来当作没有：落到空态，不无限转圈。
@@ -86,8 +87,7 @@ private struct HistoryRowView: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        // 读屏不念中点：「12月7日 07:05，3.7 公里，32 分钟」。
-        .accessibilityLabel("\(row.title)，\(row.subtitle.replacingOccurrences(of: " · ", with: "，"))")
+        .accessibilityLabel(row.spokenLabel)
     }
 }
 
@@ -97,11 +97,11 @@ private struct HistoryRowView: View {
 /// 没有底部动作按钮；下拉与右上关闭都走 `secondaryPage` 那一套。
 /// 只有规划路线、没有实际轨迹的旧记录照常打开，地图只画那一条。
 struct HistoryDetailView: View {
-    let row: HistoryList.Row
+    let record: HistoryRecord
 
+    @Environment(\.appLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private var record: HistoryRecord { row.record }
 
     private var lines: [HistoryDetail.DrawnLine] {
         HistoryDetail.lines(travelled: record.travelledCoordinates, planned: record.plannedCoordinates)
@@ -112,7 +112,7 @@ struct HistoryDetailView: View {
     }
 
     private var legendRows: [HistoryDetail.LegendRow] {
-        HistoryDetail.legend(travelled: record.travelledCoordinates, planned: record.plannedCoordinates)
+        HistoryDetail.legend(travelled: record.travelledCoordinates, planned: record.plannedCoordinates, language: language)
     }
 
     var body: some View {
@@ -125,7 +125,7 @@ struct HistoryDetailView: View {
                 .accessibilityHidden(true)
             readings
         }
-        .navigationTitle(row.title)
+        .navigationTitle(HistoryList.title(for: record, now: .now, calendar: HistoryView.calendar, language: language))
         .navigationBarTitleDisplayMode(.inline)
         .secondaryPage(.historyDetail)
     }
@@ -134,6 +134,7 @@ struct HistoryDetailView: View {
     @ViewBuilder
     private var legend: some View {
         if !legendRows.isEmpty {
+            let names = legendRows.map(\.title).formatted(.list(type: .and).locale(language.locale))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(legendRows, id: \.line) { legendRow in
                     HStack(spacing: 8) {
@@ -147,15 +148,18 @@ struct HistoryDetailView: View {
             .background(.regularMaterial, in: .rect(cornerRadius: 10, style: .continuous))
             .padding(12)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("图例：" + legendRows.map(\.title).joined(separator: "、"))
+            .accessibilityLabel(language.historyAndEndCard("history.legend.accessibility", "图例：\(names)"))
         }
     }
 
     /// 距离、时长两列，平均速度一行。读数的文案与顺序由 `HistoryDetail.readings` 定。
     private var readings: some View {
-        let readings = HistoryDetail.readings(record)
+        let readings = HistoryDetail.readings(record, language: language)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         return VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+            layout {
                 statTile(readings[0])
                 statTile(readings[1])
             }
@@ -173,14 +177,13 @@ struct HistoryDetailView: View {
                 .foregroundStyle(.secondary)
             Text(reading.value)
                 .font(.title2.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(reading.title)，\(reading.value)")
+        .accessibilityLabel(reading.title)
+        .accessibilityValue(reading.value)
     }
 
     private func speedRow(_ reading: HistoryDetail.Reading) -> some View {
@@ -196,10 +199,8 @@ struct HistoryDetailView: View {
         .padding(.vertical, 12)
         .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
-        // 读屏把「公里/时」念成「公里每小时」。
-        .accessibilityLabel(
-            "\(reading.title)，\(reading.value.replacingOccurrences(of: EndCardCopy.speedUnit, with: EndCardCopy.speedSpokenUnit))"
-        )
+        .accessibilityLabel(reading.title)
+        .accessibilityValue(EndCardFormatting.speedSpoken(kilometersPerHour: record.averageKilometersPerHour, language: language))
     }
 }
 
@@ -250,6 +251,8 @@ struct HistoryMapView: View {
     let lines: [HistoryDetail.DrawnLine]
     let endpoints: HistoryDetail.Endpoints
 
+    @Environment(\.appLanguage) private var language
+
     var body: some View {
         Map(initialPosition: position, interactionModes: []) {
             ForEach(lines, id: \.line) { drawn in
@@ -257,12 +260,12 @@ struct HistoryMapView: View {
                     .stroke(HistoryLineStyle.color(drawn.line), style: HistoryLineStyle.strokeStyle(drawn.line))
             }
             if let origin = endpoints.origin {
-                Annotation("起点", coordinate: origin.clLocationCoordinate) {
+                Annotation(language.historyAndEndCard("history.origin", "起点"), coordinate: origin.clLocationCoordinate) {
                     EndpointDot(isOrigin: true)
                 }
             }
             if let destination = endpoints.destination {
-                Annotation("终点", coordinate: destination.clLocationCoordinate) {
+                Annotation(language.historyAndEndCard("history.destination", "终点"), coordinate: destination.clLocationCoordinate) {
                     EndpointDot(isOrigin: false)
                 }
             }
