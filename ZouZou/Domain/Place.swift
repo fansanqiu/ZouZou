@@ -44,6 +44,13 @@ extension Place {
 
     /// 最近使用列表的副行：地址。地址为空时没有副行，只显示主行的地点名。
     var recentDetail: String? {
+        recentDetail(language: .simplifiedChinese)
+    }
+
+    func recentDetail(language: AppLanguage) -> String? {
+        if isLoopRecord && subtitle == "绕圈" {
+            return language.string("place.loop_detail", defaultValue: "绕圈", table: "Planning")
+        }
         let text = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }

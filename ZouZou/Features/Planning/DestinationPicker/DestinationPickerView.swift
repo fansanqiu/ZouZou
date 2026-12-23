@@ -306,7 +306,7 @@ struct DestinationPickerView: View {
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    if let detail = place.recentDetail {
+                    if let detail = place.recentDetail(language: language) {
                         Text(detail)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
