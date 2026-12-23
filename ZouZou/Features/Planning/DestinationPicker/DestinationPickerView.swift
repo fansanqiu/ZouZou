@@ -361,6 +361,8 @@ enum PinCardCopy {
 
     static func content(isPinMoving: Bool, address: PinAddress) -> Content {
         switch address {
+        case .awaitingSelection where !isPinMoving:
+            return Content(title: "拖动地图选点", isTappable: false)
         case .resolved(let name) where !isPinMoving:
             return Content(title: name, isTappable: true)
         case .failed where !isPinMoving:

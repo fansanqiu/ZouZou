@@ -73,6 +73,75 @@ struct PlannerModelTests {
         #expect(model.isPlanning == false)
     }
 
+    @Test func cyclingWithoutARouteKeepsTheDestinationAndCanTryAnother() async {
+        let routes = StubRouteProvider(direct: .failure(AppError.noRoute))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        await model.floorTask?.value
+        model.confirmSettings()
+        await model.planning?.value
+        model.returnToSettingsPreservingError()
+
+        #expect(model.page == .settings)
+        #expect(model.errorMessage == "这段路线暂无可用骑行路线")
+        #expect(model.selectedPlace == destination)
+        #expect(model.activity == .cycling)
+
+        model.backToHome()
+        await model.floorTask?.value
+        let next = Place(id: "next", name: "另一处终点", subtitle: "", coordinate: .init(latitude: 0, longitude: 0.02))
+        routes.direct = .success(route(row: 0, meters: 5_000))
+        model.choose(next)
+        await model.floorTask?.value
+        model.confirmSettings()
+        await model.planning?.value
+
+        #expect(model.errorMessage == nil)
+        #expect(model.navigationContext?.activity == .cycling)
+        #expect(model.navigationContext?.destination == next)
+    }
+
+    @Test(arguments: [PlannerPage.failed, .settings])
+    func switchingSportAfterCyclingFailureClearsTheOldMessageAndKeepsTheDestination(from page: PlannerPage) async {
+        let routes = StubRouteProvider(direct: .failure(AppError.noRoute))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+        if page == .settings { model.returnToSettingsPreservingError() }
+        #expect(model.page == page)
+        #expect(model.errorMessage == "这段路线暂无可用骑行路线")
+        #expect(!model.canRetryFromSettings)
+
+        model.chooseActivity(.walking)
+        #expect(model.page == .settings)
+        #expect(model.errorMessage == nil)
+        #expect(model.selectedPlace == destination)
+        await model.floorTask?.value
+        model.confirmSettings()
+        await model.planning?.value
+        #expect(model.errorMessage == "当前条件下没有可用路线。")
+    }
+
+    @Test func aLoopThatCannotCloseShowsTheLoopFailureInSettings() async {
+        let loopOrigin = origin
+        let routes = MapKitRouteService { start, end, mode in
+            let snappedEnd = end == loopOrigin ? Coordinate(latitude: 0.0002, longitude: 0) : end
+            return .init(returnedMode: mode, distance: 1_500, eta: 400, points: [start, snappedEnd], steps: [])
+        }
+        let model = makeHomeModel(routes: routes)
+        let loop = Place.loopRecord(at: origin)
+        model.choose(loop)
+        model.confirmSettings()
+        await model.planning?.value
+        model.returnToSettingsPreservingError()
+
+        #expect(model.page == .settings)
+        #expect(model.errorMessage == "这附近不好绕圈。")
+        #expect(model.selectedPlace == loop)
+        #expect(!model.canRetryFromSettings)
+    }
+
     @Test func closingRoutePageAfterFailureDoesNotCarryErrorToPicker() async {
         let routes = StubRouteProvider(direct: .failure(StubError()))
         let model = makeModel(routes: routes)
@@ -687,9 +756,13 @@ struct PlannerModelTests {
 
     @Test func slowStaleResultIsDiscardedWhenNewerPlanFinishesFirst() async {
         // 跑步请求慢且不理会取消，骑行请求立即返回。
-        let routes = ActivityRouteProvider(slow: .running, meters: [.running: 5_000, .cycling: 10_000])
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let routes = ActivityRouteProvider(
+            slow: .running, meters: [.running: 5_000, .cycling: 10_000], slowRequestStarted: signal
+        )
         let model = makeModel(provider: routes, durationMinutes: 20)
         let stale = model.planning
+        for await _ in started { break }
 
         model.chooseActivity(.cycling)
         await model.planning?.value
@@ -997,29 +1070,30 @@ struct PlannerModelTests {
         )
     }
 
-    @Test func pageWalksHomeSettingsCalculatingFailedAndRetryBackToCalculating() async {
-        let routes = StubRouteProvider(direct: .failure(StubError()))
+    @Test func serviceFailureCanRetryFromSettingsWithAFreshRequest() async {
+        let routes = StubRouteProvider(direct: .failure(AppError.mapServiceUnavailable))
         let model = makeHomeModel(routes: routes)
-        #expect(model.page == .home)
-
         model.choose(destination)
-        #expect(model.page == .settings)
-
+        await model.floorTask?.value
         model.confirmSettings()
-        #expect(model.page == .calculating)
-        #expect(model.isPlanning)
-
         await model.planning?.value
         #expect(model.page == .failed)
-        #expect(model.errorMessage == "替身路线服务失败")
         #expect(model.isPlanning == false)
 
-        routes.direct = .success(route(row: 0, meters: 5_000))
+        routes.direct = .success(route(row: 0, meters: 4_000))
+        model.returnToSettingsPreservingError()
+        await model.floorTask?.value
+        #expect(model.page == .settings)
+        #expect(model.errorMessage == "暂时无法连接 Apple 地图，请稍后重试。")
+        #expect(model.canRetryFromSettings)
+
+        routes.direct = .success(route(row: 0, meters: 8_000))
         model.retry()
         #expect(model.page == .calculating)
         #expect(model.errorMessage == nil)
         await model.planning?.value
-        #expect(model.plan != nil)
+        #expect(model.navigationContext?.destination == destination)
+        #expect(model.navigationContext?.route.distanceMeters == 8_000)
     }
 
     @Test func successKeepsNavigationContextAndLeavesCalculating() async throws {
@@ -1104,7 +1178,7 @@ struct PlannerModelTests {
         #expect(model.durationMinutes == 50)
     }
 
-    @Test func retryOnlyWorksFromFailed() {
+    @Test func retryWithoutAFailureDoesNothing() {
         let model = makeHomeModel(routes: StubRouteProvider(direct: .failure(StubError())))
         model.retry()
         #expect(model.page == .home)
@@ -1458,9 +1532,11 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
 private struct ActivityRouteProvider: RouteProvider {
     let slow: Activity
     let meters: [Activity: Double]
+    var slowRequestStarted: AsyncStream<Void>.Continuation?
 
     func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
         if activity == slow {
+            if !Task.isCancelled { slowRequestStarted?.yield(()) }
             // 不可取消的等待：即使任务被取消，结果仍会晚到。
             await withCheckedContinuation { continuation in
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { continuation.resume() }

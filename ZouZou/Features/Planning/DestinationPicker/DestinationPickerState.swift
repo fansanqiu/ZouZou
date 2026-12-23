@@ -1,13 +1,19 @@
 import Foundation
 import Observation
 
-/// 大头针下面那一行地址的三种状态。
+/// 大头针下面那一行地址的状态。
 enum PinAddress: Equatable {
+    case awaitingSelection
     /// 地图停下后正在反向地理编码。
     case resolving
     case resolved(String)
     /// 查不到名称：显示占位名。
     case failed(Coordinate)
+}
+
+struct PickerCameraTarget: Equatable {
+    let coordinate: Coordinate
+    var spanMeters = 1_000.0
 }
 
 @MainActor
@@ -16,6 +22,7 @@ final class DestinationPickerState {
     var isActive = true {
         didSet {
             guard oldValue != isActive, !isActive else { return }
+            claimInitialCamera()
             invalidateSearch()
             pinGeneration += 1
             pointOfInterestLookup = nil
@@ -40,6 +47,7 @@ final class DestinationPickerState {
     private(set) var pinSearchRevision = 0
 
     private(set) var lastMapCenter: Coordinate?
+    @ObservationIgnored private var didClaimInitialCamera = false
     private(set) var isPinMoving = false
     private(set) var pinAddress: PinAddress = .resolving
     private var pinName = Place.unnamedPinName
@@ -71,7 +79,16 @@ final class DestinationPickerState {
         destinationQuery = ""
     }
 
-    /// 手动起点变更或精确位置的可用性变化时立即作废旧响应。
+    func claimInitialCamera() { didClaimInitialCamera = true }
+
+    func takeInitialCameraTarget(for location: LocationState) -> PickerCameraTarget? {
+        guard isActive, !didClaimInitialCamera, let coordinate = location.availableCoordinate else { return nil }
+        claimInitialCamera()
+        if case .approximate = location { return PickerCameraTarget(coordinate: coordinate, spanMeters: 30_000) }
+        return PickerCameraTarget(coordinate: coordinate)
+    }
+
+    /// 手动起点变更或可用于搜索的定位变化时立即作废旧响应。
     func originDidChange() { invalidateSearch() }
 
     private func invalidateSearch() {
@@ -130,6 +147,7 @@ final class DestinationPickerState {
 
     private func focusPin(at coordinate: Coordinate, place: Place?, lookup: PointOfInterestLookup?) {
         guard isActive else { return }
+        claimInitialCamera()
         exitSearch()
         pinGeneration += 1
         focusedPlace = place
@@ -147,8 +165,13 @@ final class DestinationPickerState {
         pinGeneration += 1
     }
 
-    func mapDidStop(at center: Coordinate) {
+    func mapDidStop(at center: Coordinate?) {
         guard isActive else { return }
+        guard let center else {
+            if lastMapCenter == nil { pinAddress = .awaitingSelection }
+            isPinMoving = false
+            return
+        }
         if isPinMoving || lastMapCenter != center { pinSearchBiasDidChange() }
         let focusedCoordinate = focusedPlace?.coordinate ?? (pointOfInterestLookup == nil ? nil : lastMapCenter)
         if let focusedCoordinate, center.distance(to: focusedCoordinate) < Self.focusTolerance {

@@ -55,6 +55,27 @@ struct MapKitRouteServiceTests {
         #expect(route.navigationSteps.map(\.shapeIndex) == [0, 1, 2])
     }
 
+    @Test(arguments: [
+        (MKError.Code.directionsNotFound, AppError.noRoute),
+        (.placemarkNotFound, .noRoute),
+        (.loadingThrottled, .mapServiceUnavailable)
+    ])
+    func distinguishesNoRouteFromTemporaryMapKitFailure(code: MKError.Code, expected: AppError) async {
+        let service = MapKitRouteService { _, _, _ in throw MKError(code) }
+        await #expect(throws: expected) {
+            try await service.route(from: a, to: b, via: [], activity: .cycling)
+        }
+    }
+
+    @Test func cancellationWinsOverALateMapKitFailure() async {
+        let service = MapKitRouteService { _, _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw MKError(.loadingThrottled)
+        }
+        let request = Task { try await service.route(from: a, to: b, via: [c], activity: .walking) }
+        await #expect(throws: CancellationError.self) { try await request.value }
+    }
+
     @Test func rejectsDisconnectedSnapAtWaypoint() async {
         let differentSnap = Coordinate(latitude: b.latitude + 0.0002, longitude: b.longitude)
         let service = MapKitRouteService { start, end, _ in

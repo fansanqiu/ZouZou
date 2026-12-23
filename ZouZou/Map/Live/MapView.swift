@@ -13,7 +13,7 @@ struct RouteMapView: UIViewRepresentable {
     let showsCenterPin: Bool
     /// What the pin sits on, for VoiceOver: the map element reads as 「地图，针在…」.
     let centerPinAccessibilityName: String?
-    let centerTarget: Coordinate?
+    let centerTarget: PickerCameraTarget?
     /// Move `centerTarget` under the pin even after a gesture or when repeating the same target.
     var pickerFocusRequest = 0
     var pickerFocusAnnouncement: String?
@@ -31,7 +31,8 @@ struct RouteMapView: UIViewRepresentable {
     let reduceMotion: Bool
     let onUserCameraGesture: () -> Void
     let onCameraMove: () -> Void
-    let onCameraIdle: (Coordinate) -> Void
+    /// 无定位时的初始宽视区没有可用的落点。
+    let onCameraIdle: (Coordinate?) -> Void
     var onSelectPointOfInterest: (@MainActor (MKMapFeatureAnnotation) -> Void)?
     let onSelectRoute: (UUID) -> Void
     let onNavigationGesture: (NavigationGesture) -> Void
