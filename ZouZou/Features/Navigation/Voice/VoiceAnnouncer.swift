@@ -210,7 +210,7 @@ enum SystemSpeechVoice {
     static func language(of text: String) -> String? {
         if let maneuver = NavigationTurnText.maneuver(for: text) { return maneuver.language }
         let action = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if action.range(of: #"^(?:turn (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:on|along|straight)|at the roundabout)\b"#,
+        if action.range(of: #"^(?:turn (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:onto|on|along|straight)|at the roundabout)\b"#,
                         options: .regularExpression) != nil { return "en" }
         if action.range(of: #"^(?:向?[左右][转轉]|(?:继续|繼續)?直行)"#, options: .regularExpression) != nil { return "zh" }
         if action.range(of: #"[ぁ-ゖァ-ヺ]"#, options: .regularExpression) != nil { return "ja" }
@@ -382,7 +382,8 @@ final class VoiceAnnouncer {
     }
 
     private func localizedPromptLocale(preferred: String, device: String, voices: [SystemSpeechVoice.Entry]) -> String {
-        let supported = [preferred, device, "en-US", "zh-CN", "ja-JP"]
+        if NavigationSpeech.Language(locale: preferred) != nil { return preferred }
+        let supported = [device, "en-US", "zh-CN", "ja-JP"]
             .filter { NavigationSpeech.Language(locale: $0) != nil }
         if let available = supported.first(where: { SystemSpeechVoice.preferredIdentifier(from: voices, language: $0) != nil }) {
             return available

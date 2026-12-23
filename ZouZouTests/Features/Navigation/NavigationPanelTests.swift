@@ -206,13 +206,14 @@ struct NavigationPanelTests {
                 == NavigationTurnText(action: "右转进入", road: nil))
     }
 
-    @Test(arguments: ["通过路口进入福州路", "Turn right onto Orchard Road", "環状交差点に入り、2番目の出口から青山通りに入ります"])
+    @Test(arguments: ["通过路口进入福州路", "Turn right onto Orchard Road", "右转后沿 Broadway 前进", "環状交差点に入り、2番目の出口から青山通りに入ります"])
     func turnCardKeepsTheCompleteInstructionWhenRoadSplittingIsUnreliable(instruction: String) {
         #expect(NavigationTurnText(instruction: instruction) == NavigationTurnText(action: instruction, road: nil))
     }
 
     @Test func turnSymbolFollowsRecognizedDirections() {
         #expect(NavigationTurnText.symbol(for: "右转进入福州路") == "arrow.turn.up.right")
+        #expect(NavigationTurnText.symbol(for: "右转后沿 Broadway 前进") == "arrow.turn.up.right")
         #expect(NavigationTurnText.symbol(for: "左转，进入南京东路。") == "arrow.turn.up.left")
         #expect(NavigationTurnText.symbol(for: "继续直行") == "arrow.up")
         #expect(NavigationTurnText.symbol(for: "Take a left onto Ninghai East Road") == "arrow.turn.up.left")

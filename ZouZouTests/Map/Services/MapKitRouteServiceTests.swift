@@ -19,7 +19,7 @@ struct MapKitRouteServiceTests {
         #expect(route.coordinates.count == 2)
         #expect(route.coordinates[0].distance(to: a) < 0.01)
         #expect(route.coordinates[1].distance(to: b) < 0.01)
-        #expect(route.navigationSteps.first?.instruction == "沿道路前行")
+        #expect(route.navigationSteps.first?.maneuverInstruction == "沿道路前行")
         let request = RoutePlanRequest(origin: a, destination: b, activity: .cycling, pace: .initial(for: .cycling), targetDuration: 600)
         let plan = try await RoutePlanner(routing: service).plan(request)
         #expect(plan.routes.count >= 1)
@@ -27,6 +27,17 @@ struct MapKitRouteServiceTests {
             route.distanceMeters == 1_250 && route.durationSeconds == 480
         }
         #expect(hasRouteWithExpectedDistanceAndDuration)
+    }
+
+    @Test func routeWithoutAnAppleStartStepKeepsSyntheticStartAtIndexZero() async throws {
+        let service = MapKitRouteService { start, end, _ in
+            let leg = Self.leg(start, end, returnedMode: .walking)
+            return .init(returnedMode: .walking, distance: leg.distance, eta: leg.eta, points: leg.points, steps: [])
+        }
+        let route = try await service.route(from: a, to: b, via: [], activity: .walking)
+        let start = try #require(route.navigationSteps.first)
+        #expect(route.navigationSteps.map(\.shapeIndex) == [0])
+        #expect(start.maneuverInstruction == nil)
     }
 
     @Test func runningRequestsWalkingAndKeepsPaceRatherThanAppleWalkingETA() async throws {

@@ -313,7 +313,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         } catch {
             errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
         }
-        if let instruction = steps.first?.instruction {
+        if let instruction = steps.first?.maneuverInstruction {
             speak(instruction)
         } else {
             speak(.start)
@@ -480,17 +480,18 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private func updatePrompt(distance: Double?) {
         guard !isMapHidden else { return }
         guard let distance, steps.indices.contains(nextStepIndex) else { return }
-        let instruction = steps[nextStepIndex].instruction
-        currentInstruction = instruction
+        let step = steps[nextStepIndex]
+        let instruction = step.maneuverInstruction
+        currentInstruction = step.instruction
         if distance <= 15 {
-            speak(instruction)
+            if let instruction { speak(instruction) }
             nextStepIndex += 1
             promptLevel = 0
             distanceToNextStep = nil
-        } else if distance <= 50, promptLevel < 2 {
+        } else if distance <= 50, promptLevel < 2, let instruction {
             speak(.distance(50), instruction: instruction)
             promptLevel = 2
-        } else if distance <= 200, promptLevel < 1 {
+        } else if distance <= 200, promptLevel < 1, let instruction {
             speak(.distance(200), instruction: instruction)
             promptLevel = 1
         }
@@ -526,7 +527,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 if remainingTarget == 0 {
                     speak(.fastest)
                 } else {
-                    speak(.updated, instruction: steps.first?.instruction)
+                    speak(.updated, instruction: steps.first?.maneuverInstruction)
                 }
             } catch is CancellationError {
             } catch {
@@ -557,7 +558,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     private func loadSteps(from route: RouteCandidate) {
         steps = route.navigationSteps ?? []
-        routeSpeechLanguage = steps.lazy.compactMap { SystemSpeechVoice.language(of: $0.instruction) }.first
+        routeSpeechLanguage = steps.lazy.compactMap { $0.maneuverInstruction.flatMap(SystemSpeechVoice.language) }.first
     }
 
     private func arrive() {
@@ -584,7 +585,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
 
     func speak(_ prompt: NavigationSpeech, instruction: String? = nil) {
-        let upcomingLanguage = steps.indices.contains(nextStepIndex) ? SystemSpeechVoice.language(of: steps[nextStepIndex].instruction) : nil
+        let upcomingInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].maneuverInstruction : nil
+        let upcomingLanguage = upcomingInstruction.flatMap(SystemSpeechVoice.language)
         lastSpokenText = announcer.announce(prompt, instruction: instruction, languageHint: upcomingLanguage ?? routeSpeechLanguage)
     }
 

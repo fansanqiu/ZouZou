@@ -185,7 +185,9 @@ final class PlannerModel {
     private(set) var isLoopUnavailable = false
     private var isRetryablePlanningFailure = false
 
-    var canRetryFromSettings: Bool { page == .settings && isRetryablePlanningFailure }
+    private var hasPlanningInputs: Bool { origin != nil && selectedPlace != nil && !isAwaitingOrigin }
+    var canRetryFromSettings: Bool { page == .settings && isRetryablePlanningFailure && hasPlanningInputs }
+    var canRetryCalculation: Bool { page == .failed && hasPlanningInputs }
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
@@ -577,8 +579,7 @@ final class PlannerModel {
 
     /// 运动设置里「好」可点：要有终点且有用户的位置。
     var canConfirmSettings: Bool {
-        guard page == .settings, origin != nil, !isAwaitingOrigin, settingsFloor != .loading else { return false }
-        return selectedPlace != nil
+        page == .settings && hasPlanningInputs && settingsFloor != .loading
     }
 
     /// 运动设置标题下的小字：只在等位置时出现，正常选点和绕圈均不显示。
@@ -649,7 +650,7 @@ final class PlannerModel {
 
     /// 算路失败后重试：回到算路中，用相同参数做一次普通规划，不避开最近的路线签名。
     func retry() {
-        guard page == .failed || canRetryFromSettings else { return }
+        guard canRetryCalculation || canRetryFromSettings else { return }
         if page == .settings { stopSettingsFloor() }
         durationFloor = nil
         reusableBasis = nil

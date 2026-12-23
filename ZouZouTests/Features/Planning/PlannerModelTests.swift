@@ -629,7 +629,7 @@ struct PlannerModelTests {
     }
 
     @Test func deniedLocationCanPlanFromManualStartButCannotNavigate() async {
-        let routes = StubRouteProvider(direct: .success(route(row: 0, meters: 1_500)))
+        let routes = StubRouteProvider(direct: .failure(AppError.mapServiceUnavailable))
         let model = makeHomeModel(routes: routes, locationState: .denied)
         #expect(!model.canSetManualOrigin)
         model.picker.mapDidStop(at: origin)
@@ -643,6 +643,13 @@ struct PlannerModelTests {
         #expect(model.selectedPlace?.coordinate == destination.coordinate)
         model.confirmSettings()
         await model.planning?.value
+        #expect(model.page == .failed)
+        #expect(model.canRetryCalculation)
+
+        routes.direct = .success(route(row: 0, meters: 1_500))
+        model.retry()
+        await model.planning?.value
+        #expect(routes.lastDirectRequest?.origin == origin)
         // 能算出路线但不能直接出发：同一张卡片说明原因，不进导航。
         #expect(model.page == .failed)
         #expect(model.errorMessage == "实时导航需要精确位置")
@@ -756,18 +763,22 @@ struct PlannerModelTests {
 
     @Test func slowStaleResultIsDiscardedWhenNewerPlanFinishesFirst() async {
         // 跑步请求慢且不理会取消，骑行请求立即返回。
-        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (started, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
         let routes = ActivityRouteProvider(
             slow: .running, meters: [.running: 5_000, .cycling: 10_000], slowRequestStarted: signal
         )
-        let model = makeModel(provider: routes, durationMinutes: 20)
+        // 进入算路中之后才给定位，让受控请求只来自规划，运动设置预取不会争用它。
+        let model = makeModel(provider: routes, durationMinutes: 20, locationState: .precise(nil))
+        model.locationState = .precise(origin)
         let stale = model.planning
-        for await _ in started { break }
+        var requests = started.makeAsyncIterator()
+        let release = await requests.next()
 
         model.chooseActivity(.cycling)
         await model.planning?.value
         #expect(model.plan?.recommended.distanceMeters == 10_000)
 
+        release?.resume()
         await stale?.value
         #expect(model.plan?.recommended.distanceMeters == 10_000)
         #expect(model.isPlanning == false)
@@ -1073,6 +1084,7 @@ struct PlannerModelTests {
     @Test func serviceFailureCanRetryFromSettingsWithAFreshRequest() async {
         let routes = StubRouteProvider(direct: .failure(AppError.mapServiceUnavailable))
         let model = makeHomeModel(routes: routes)
+        model.chooseActivity(.cycling)
         model.choose(destination)
         await model.floorTask?.value
         model.confirmSettings()
@@ -1082,6 +1094,8 @@ struct PlannerModelTests {
 
         routes.direct = .success(route(row: 0, meters: 4_000))
         model.returnToSettingsPreservingError()
+        let retryOrigin = Coordinate(latitude: 0, longitude: 0.0001)
+        model.locationState = .precise(retryOrigin)
         await model.floorTask?.value
         #expect(model.page == .settings)
         #expect(model.errorMessage == "暂时无法连接 Apple 地图，请稍后重试。")
@@ -1094,6 +1108,44 @@ struct PlannerModelTests {
         await model.planning?.value
         #expect(model.navigationContext?.destination == destination)
         #expect(model.navigationContext?.route.distanceMeters == 8_000)
+        #expect(model.navigationContext?.activity == .cycling)
+        #expect(model.navigationContext?.origin == retryOrigin)
+        #expect(routes.lastDirectRequest?.activity == .cycling)
+        #expect(routes.lastDirectRequest?.origin == retryOrigin)
+        #expect(routes.lastDirectRequest?.destination == destination.coordinate)
+    }
+
+    @Test(arguments: [false, true])
+    func retryWithoutPreciseOrManualOriginKeepsTheFailure(inSettings: Bool) async {
+        let routes = StubRouteProvider(direct: .failure(AppError.mapServiceUnavailable))
+        let model = makeHomeModel(routes: routes)
+        model.choose(destination)
+        model.confirmSettings()
+        await model.planning?.value
+        if inSettings { model.returnToSettingsPreservingError() }
+
+        model.locationState = .approximate(origin)
+        model.retry()
+
+        #expect(model.page == (inSettings ? .settings : .failed))
+        #expect(model.errorMessage == AppError.mapServiceUnavailable.localizedDescription)
+        #expect(model.selectedPlace == destination)
+        #expect(!model.isPlanning)
+        #expect(!model.canRetryFromSettings)
+        #expect(!model.canRetryCalculation)
+    }
+
+    @Test func retryWithoutASelectedDestinationKeepsTheFailure() async {
+        let routes = StubRouteProvider(direct: .failure(AppError.mapServiceUnavailable))
+        let model = makeModel(routes: routes)
+        await model.planning?.value
+        model.selectedPlace = nil
+
+        model.retry()
+
+        #expect(model.page == .failed)
+        #expect(model.errorMessage == AppError.mapServiceUnavailable.localizedDescription)
+        #expect(!model.isPlanning)
     }
 
     @Test func successKeepsNavigationContextAndLeavesCalculating() async throws {
@@ -1505,6 +1557,7 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
     private var detours: [Result<RawRoute, Error>]
     private(set) var detourRequestCount = 0
     private(set) var directRequestCount = 0
+    private(set) var lastDirectRequest: (origin: Coordinate, destination: Coordinate, activity: Activity)?
 
     init(direct: Result<RawRoute, Error>, detours: [Result<RawRoute, Error>] = []) {
         self.direct = direct
@@ -1519,6 +1572,7 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
         let result: Result<RawRoute, Error> = lock.withLock {
             guard !waypoints.isEmpty else {
                 directRequestCount += 1
+                lastDirectRequest = (origin, destination, activity)
                 return direct
             }
             detourRequestCount += 1
@@ -1532,14 +1586,17 @@ final class StubRouteProvider: RouteProvider, @unchecked Sendable {
 private struct ActivityRouteProvider: RouteProvider {
     let slow: Activity
     let meters: [Activity: Double]
-    var slowRequestStarted: AsyncStream<Void>.Continuation?
+    var slowRequestStarted: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
 
     func route(from origin: Coordinate, to destination: Coordinate, via waypoints: [Coordinate], activity: Activity) async throws -> RawRoute {
         if activity == slow {
-            if !Task.isCancelled { slowRequestStarted?.yield(()) }
-            // 不可取消的等待：即使任务被取消，结果仍会晚到。
+            // 不可取消的等待：由测试在新规划完成后释放旧响应。
             await withCheckedContinuation { continuation in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { continuation.resume() }
+                if let slowRequestStarted {
+                    slowRequestStarted.yield(continuation)
+                } else {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { continuation.resume() }
+                }
             }
         }
         let distance = meters[activity] ?? 1_000

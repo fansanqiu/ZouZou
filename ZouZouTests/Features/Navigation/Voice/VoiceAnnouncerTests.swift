@@ -160,13 +160,14 @@ struct VoiceAnnouncerTests {
         ])
 
         announcer.announce("Turn right onto Orchard Road")
+        announcer.announce("Continue onto 新宿通り")
         announcer.announce("左に曲がって Shinjuku Avenue に入ります")
         announcer.announce("直進して Orchard Road に入ります")
         announcer.announce("右折")
         announcer.announce("右转进入 Broadway")
         announcer.announce("右转后沿 Broadway 前进")
 
-        #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "ja", "ja", "ja", "cn", "cn"])
+        #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "en", "ja", "ja", "ja", "cn", "cn"])
     }
 
     @Test func missingInstructionVoiceKeepsTheLanguageForSystemFallback() {
@@ -418,9 +419,9 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.map(\.voiceIdentifier) == ["en", "en"])
     }
 
-    @Test func unavailableInstructionVoiceKeepsGeneratedDistanceInTheFallbackVoiceLanguage() {
+    @Test func missingBundledVoiceKeepsTheInstructionAndDistanceInTheSelectedLanguage() {
         let synth = FakeSpeechSynthesizer()
-        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "en-US", voices: [
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "ja-JP", voices: [
             .init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)
         ])
         let controller = NavigationController(usesSystemServices: false, announcer: announcer)
@@ -430,9 +431,25 @@ struct VoiceAnnouncerTests {
 
         controller.update(location: Coordinate(latitude: 0, longitude: 0.0097), now: now + 5)
 
-        #expect(synth.spoken.map(\.text) == ["Head east on Orchard Road", "50メートル先。", "Turn left onto Scotts Road"])
-        #expect(synth.spoken.map(\.voiceIdentifier) == [nil, "ja", nil])
-        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "ja-JP", "en-US"])
+        #expect(synth.spoken.map(\.text) == ["Head east on Orchard Road", "In 50 meters, Turn left onto Scotts Road"])
+        #expect(synth.spoken.map(\.voiceIdentifier) == [nil, nil])
+        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "en-US"])
+    }
+
+    @Test func syntheticStartUsesLocalizedCopyAndTheRouteKeepsItsManeuverLanguage() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = makeAnnouncer(synthesizer: synth, deviceLanguage: "zh-CN")
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let context = makeContext(instructions: ["开始步行导航，沿路线前进", "Continue onto 新宿通り"], syntheticStart: true)
+        let now = Date.now
+        controller.start(context: context, currentLocation: context.origin, now: now)
+        #expect(controller.currentInstruction == "Continue onto 新宿通り")
+
+        controller.update(location: context.destination.coordinate, now: now + 5)
+        controller.speak(.rerouting)
+
+        #expect(synth.spoken.map(\.text) == ["Starting navigation.", "Continue onto 新宿通り", "Off route. Recalculating."])
+        #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "en-US", "en-US"])
     }
 
     @Test func deviationAndRerouteUseTheCurrentAndReplacementRouteLanguages() async {
@@ -506,14 +523,18 @@ struct VoiceAnnouncerTests {
         )
     }
 
-    private func makeContext(instructions: [String] = ["开始导航", "到达终点"], targetDuration: TimeInterval = 0) -> NavigationContext {
+    private func makeContext(
+        instructions: [String] = ["开始导航", "到达终点"], targetDuration: TimeInterval = 0, syntheticStart: Bool = false
+    ) -> NavigationContext {
         let start = Coordinate(latitude: 0, longitude: 0)
         let end = Coordinate(latitude: 0, longitude: 0.01)
         let route = RouteCandidate(
             distanceMeters: 1_100,
             durationSeconds: 800,
             coordinates: [start, end],
-            navigationSteps: instructions.enumerated().map { NavigationStep(shapeIndex: $0.offset, instruction: $0.element) }
+            navigationSteps: instructions.enumerated().map { index, instruction in
+                NavigationStep(shapeIndex: index, instruction: instruction, kind: syntheticStart && index == 0 ? .syntheticStart : nil)
+            }
         )
         return NavigationContext(
             route: route,

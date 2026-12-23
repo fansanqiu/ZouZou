@@ -172,8 +172,8 @@ final class PickerMapCamera: NSObject {
             recognizer.delegate = delegate
             recognizer.cancelsTouchesInView = false
             recognizer.isEnabled = false
-            // Same observer as MapKit's own recognizers: a user gesture claims the picker camera.
-            observe(recognizer)
+            // The zoom drag claims the camera only when it changes the zoom.
+            if recognizer !== zoomDrag { observe(recognizer) }
             map.addGestureRecognizer(recognizer)
         }
         // The tap is handled once, when it ends: it stops a running camera move and zooms out about the pin.
@@ -237,7 +237,7 @@ final class PickerMapCamera: NSObject {
         pickerMode = mode
         if mode != .idle {
             stopPickerLink()
-            beginPickerSession()
+            if mode != .zoomDrag { beginPickerSession() }
         }
         switch mode {
         case .pan:
@@ -300,13 +300,20 @@ final class PickerMapCamera: NSObject {
     private func updateZoomDrag(previous: PickerGestureMode, anchor: CGPoint, on map: MKMapView) {
         guard let drag = pickerZoomDrag else { return }
         let y = drag.location(in: map).y
-        if previous != .zoomDrag {
+        if previous != .zoomDrag { pickerZoomDragStartY = y }
+        if previous != .zoomDrag || !pickerSessionActive {
             pickerPin = validCoordinate(at: anchor, on: map)
             pickerBaseDistance = map.camera.centerCoordinateDistance
-            pickerZoomDragStartY = y
         }
-        guard let coordinate = pickerPin else { return }
-        let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: pickerZoomDragStartY - y)
+        guard previous == .zoomDrag, let coordinate = pickerPin else { return }
+        let dragUp = pickerZoomDragStartY - y
+        guard dragUp != 0 || pickerSessionActive else { return }
+        let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: dragUp)
+        guard distance != map.camera.centerCoordinateDistance else { return }
+        if !pickerSessionActive {
+            claimForUserGesture()
+            beginPickerSession()
+        }
         applyPickerCamera(distance: distance, heading: nil, pinning: coordinate, at: anchor, on: map)
     }
 

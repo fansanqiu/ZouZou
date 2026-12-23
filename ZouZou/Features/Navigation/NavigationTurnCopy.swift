@@ -35,6 +35,9 @@ struct NavigationTurnText: Equatable, Sendable {
         let text = action.lowercased()
         // 句首的明确动作比夹在指令中的地名更能说明动作和语言。
         for (direction, han) in [("right", "右"), ("left", "左")] {
+            if matches("^向?\(han)[转轉][后後]沿", in: text) {
+                return ("arrow.turn.up.\(direction)", "zh")
+            }
             if matches("^(?:turn |take a )\(direction)(?:[.!]?$| (?:onto|on|into) )", in: text) {
                 return ("arrow.turn.up.\(direction)", "en")
             }
