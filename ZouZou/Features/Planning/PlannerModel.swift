@@ -24,25 +24,29 @@ struct LocationNotice: Equatable, Sendable {
     }
 }
 
-private extension LocationNotice {
-    static let unavailable = LocationNotice(
-        entryLabel: "定位服务已关闭",
-        title: "使用当前应用需打开定位服务。",
-        detail: "打开定位服务后，你将获得导航、行程规划",
-        cancelLabel: "保持定位关闭",
-        settingsDestination: .app
-    )
-}
-
 extension LocationNotice {
-    static let settingsButtonTitle = "在“设置”中打开"
+    static var settingsButtonTitle: String { settingsButtonTitle(language: .simplifiedChinese) }
+
+    static func settingsButtonTitle(language: AppLanguage) -> String {
+        language.string("location.open_settings", defaultValue: "在“设置”中打开", table: "Planning")
+    }
+
+    fileprivate static func unavailable(language: AppLanguage) -> LocationNotice {
+        LocationNotice(
+            entryLabel: language.string("location.off", defaultValue: "定位服务已关闭", table: "Planning"),
+            title: language.string("location.required_title", defaultValue: "使用当前应用需打开定位服务。", table: "Planning"),
+            detail: language.string("location.required_detail", defaultValue: "打开定位服务后，你将获得导航、行程规划", table: "Planning"),
+            cancelLabel: language.string("location.keep_off", defaultValue: "保持定位关闭", table: "Planning"),
+            settingsDestination: .app
+        )
+    }
 
     /// 定位状态对应的提示：地图上方定位入口、点“回到原点”和点“去这里”被挡住时都从这里取。
     /// 未决定和精确位置不提示；拒绝、受限、服务关闭和大致位置统一用同一份文案。
-    static func forState(_ state: LocationState) -> LocationNotice? {
+    static func forState(_ state: LocationState, language: AppLanguage = .simplifiedChinese) -> LocationNotice? {
         switch state {
         case .notDetermined, .precise: nil
-        case .denied, .restricted, .servicesOff, .approximate: .unavailable
+        case .denied, .restricted, .servicesOff, .approximate: .unavailable(language: language)
         }
     }
 }
@@ -62,8 +66,10 @@ enum PlannerLocationError: Equatable {
     }
 
     /// 每一种都换成统一的「定位服务已关闭」弹窗提示，没有「重试／取消」那一档。
-    var notice: LocationNotice {
-        .unavailable
+    var notice: LocationNotice { notice(language: .simplifiedChinese) }
+
+    func notice(language: AppLanguage) -> LocationNotice {
+        .unavailable(language: language)
     }
 }
 
@@ -124,7 +130,11 @@ final class PlannerModel {
 
     /// 首页定位入口：未决定和精确位置（有坐标或无坐标）不显示；受限与拒绝共用一份文案，
     /// 因为设备限制同样打不开权限，处理方式一致。
-    var locationNotice: LocationNotice? { LocationNotice.forState(locationState) }
+    var locationNotice: LocationNotice? { locationNotice(language: .simplifiedChinese) }
+
+    func locationNotice(language: AppLanguage) -> LocationNotice? {
+        LocationNotice.forState(locationState, language: language)
+    }
 
     /// 权限正常但还没有坐标：首页显示一行普通文字「正在找你的位置…」。
     var isLocatingCurrentLocation: Bool {
@@ -152,9 +162,10 @@ final class PlannerModel {
     }
 
     /// 列表项离起点的距离文案，如"离你 1.2 公里"；没有起点时为 nil。
-    func distanceDescription(to place: Place) -> String? {
+    func distanceDescription(to place: Place, language: AppLanguage = .simplifiedChinese) -> String? {
         guard let origin else { return nil }
-        return "离你 \(Formatting.distance(place.coordinate.distance(to: origin)))"
+        let distance = Formatting.distance(place.coordinate.distance(to: origin), language: language)
+        return language.string("picker.distance_away", defaultValue: "离你 \(distance)", table: "Planning")
     }
 
     /// 列表项第二行：大头针行写"拖动地图，点这里设为终点"（Colo 原型 v5）；搜索结果为"离你 1.2 公里 · 地址"。
@@ -170,11 +181,17 @@ final class PlannerModel {
     private(set) var planDestination: Place?
     private var plannedLoop = false
     var isPlanning = false
-    var errorMessage: String? {
-        didSet { if errorMessage == nil { isLoopUnavailable = false } }
+    private var failure: (any Error)?
+    var errorMessage: String? { errorMessage(language: .simplifiedChinese) }
+
+    func errorMessage(language: AppLanguage) -> String? {
+        failure.map { AppError.description(of: $0, language: language) }
     }
+
+    func clearError() { failure = nil }
+
     /// 当前失败是「服务正常、但附近绕不出合适的圈」（区别于网络或服务出错）。
-    private(set) var isLoopUnavailable = false
+    var isLoopUnavailable: Bool { failure as? AppError == .loopUnavailable }
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
@@ -313,12 +330,16 @@ final class PlannerModel {
     }
 
     /// 刻度尺下方的小字：只在等最短时间或超出 4 小时时出现，正常状态不占一行。
-    var durationRangeText: String? {
+    var durationRangeText: String? { durationRangeText(language: .simplifiedChinese) }
+
+    func durationRangeText(language: AppLanguage) -> String? {
         switch settingsFloor {
         case .loading:
-            return "正在算最短时间…"
+            return language.string("sport.calculating_minimum", defaultValue: "正在算最短时间…", table: "Planning")
         case .ready(let minutes) where minutes > TargetDuration.maximum:
-            return "直达也要 \(TargetDuration.label(minutes))，已超过 4 小时"
+            let minimum = TargetDuration.label(minutes, language: language)
+            let maximum = TargetDuration.label(TargetDuration.maximum, language: language)
+            return language.string("sport.duration_exceeds_maximum", defaultValue: "直达也要 \(minimum)，已超过 \(maximum)", table: "Planning")
         default:
             return nil
         }
@@ -453,10 +474,15 @@ final class PlannerModel {
     }
 
     /// "出发"不可用的原因；可用时为 nil。规则与导航控制器的开始半径一致。
-    func departureUnavailableReason(for route: RouteCandidate) -> String? {
-        guard let current = preciseOrigin else { return "实时导航需要精确位置" }
-        guard let start = planOrigin ?? route.coordinates.first else { return AppError.noRoute.localizedDescription }
-        return NavigationGeometry.canStart(at: current, routeOrigin: start) ? nil : "离路线起点超过 \(Int(NavigationGeometry.maximumStartDistance)) 米"
+    func departureUnavailableReason(for route: RouteCandidate, language: AppLanguage = .simplifiedChinese) -> String? {
+        departureError(for: route)?.description(language: language)
+    }
+
+    private func departureError(for route: RouteCandidate) -> AppError? {
+        guard let current = preciseOrigin else { return .preciseLocationRequired }
+        guard let start = planOrigin ?? route.coordinates.first else { return .noRoute }
+        guard !NavigationGeometry.canStart(at: current, routeOrigin: start) else { return nil }
+        return .tooFarFromRouteStart(maximumMeters: Int(NavigationGeometry.maximumStartDistance))
     }
 
     /// 切换跑步/骑行：配速重置为该方式的「日常」。点已选中的方式不变。
@@ -498,7 +524,7 @@ final class PlannerModel {
         cancelPlanning()
         cancelPlanTimeout()
         clearPlan()
-        if clearingError { errorMessage = nil }
+        if clearingError { clearError() }
         durationFloor = nil
     }
 
@@ -570,9 +596,11 @@ final class PlannerModel {
     }
 
     /// 运动设置标题下的小字：只在等位置时出现，正常选点和绕圈均不显示。
-    var settingsSubtitle: String? {
-        if origin == nil || isAwaitingOrigin { return "正在找你的位置…" }
-        return nil
+    var settingsSubtitle: String? { settingsSubtitle(language: .simplifiedChinese) }
+
+    func settingsSubtitle(language: AppLanguage) -> String? {
+        guard origin == nil || isAwaitingOrigin else { return nil }
+        return language.string("location.finding_current", defaultValue: "正在找你的位置…", table: "Planning")
     }
 
     /// 算路卡片上点「取消」（或失败后返回）：取消规划，回到运动设置；地点、运动方式、时长都保留。
@@ -655,7 +683,7 @@ final class PlannerModel {
     private func startPlanning(changingBatch: Bool = false) {
         cancelPlanning()
         if !changingBatch { clearPlan() }
-        errorMessage = nil
+        clearError()
         if page == .calculating { armPlanTimeout() }
         guard origin != nil else { return }
         let generation = planGeneration
@@ -674,7 +702,7 @@ final class PlannerModel {
             guard page == .calculating else { return }
             cancelPlanning()
             clearPlan()
-            errorMessage = AppError.planTimedOut.localizedDescription
+            failure = AppError.planTimedOut
             page = .failed
         }
     }
@@ -732,8 +760,7 @@ final class PlannerModel {
             isPlanning = false
             cancelPlanTimeout()
             // 失败时保留参数和终点，只给出原因（不弹窗）。
-            errorMessage = error.localizedDescription
-            if case AppError.loopUnavailable = error { isLoopUnavailable = true } else { isLoopUnavailable = false }
+            failure = error
             if page == .calculating { page = .failed }
         }
     }
@@ -778,9 +805,9 @@ final class PlannerModel {
         cancelPlanTimeout()
         guard page == .calculating else { return }
         // 算好了但没法直接出发（离起点太远、没有精确位置）：同一张卡片说明原因。
-        if let candidate = selectedRoute, let reason = departureUnavailableReason(for: candidate) {
+        if let candidate = selectedRoute, let error = departureError(for: candidate) {
             clearPlan()
-            errorMessage = reason
+            failure = error
             page = .failed
             return
         }

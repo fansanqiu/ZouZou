@@ -22,9 +22,9 @@ struct ContentView: View {
     @State private var centerTarget: Coordinate?
     /// 每次主动聚焦加一，即使目标坐标和上次一样也要响应。
     @State private var pickerFocusRequest = 0
-    @State private var pickerFocusAnnouncement: String?
+    @State private var pickerRecenterIsApproximate: Bool?
     @State private var isWaitingForRecenter = false
-    @State private var recenterError: String?
+    @State private var recenterError: AppError?
     @State private var recenterPlacement = RecenterButtonPlacement()
     @State private var isWideLayout = false
     @State private var showingUserCenter = false
@@ -69,6 +69,7 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appLanguage) private var planningLanguage
 
     init() {
         // 定位和地图读同一个 LocationService：这里建一次，两边共用。
@@ -141,8 +142,8 @@ struct ContentView: View {
     private var modelAlertMessage: String? {
         switch model.page {
         case .calculating, .failed: nil
-        case .home: model.errorMessage ?? picker.errorMessage
-        case .settings: model.errorMessage
+        case .home: model.errorMessage(language: planningLanguage) ?? picker.errorMessage(language: planningLanguage)
+        case .settings: model.errorMessage(language: planningLanguage)
         }
     }
     private var hasError: Bool {
@@ -233,7 +234,7 @@ struct ContentView: View {
             do { try await Task.sleep(for: .seconds(9)) } catch { return }
             guard isWaitingForRecenter, canRecenter else { return }
             isWaitingForRecenter = false
-            recenterError = "暂时无法获取当前位置，请稍后再试。"
+            recenterError = .recenterLocationUnavailable
         }
         .onChange(of: location.authorizationStatus) { _, status in
             if status == .denied || status == .restricted { clearAwaitingAuthorization() }
@@ -500,8 +501,10 @@ struct ContentView: View {
 
     private var mapLayer: some View {
         mapView
-        .accessibilityLabel("路线地图")
-        .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
+        .accessibilityLabel(planningLanguage.string("map.route_map", defaultValue: "路线地图", table: "Planning"))
+        .accessibilityHint(isPickingDestination
+            ? planningLanguage.string("map.pick_destination_hint", defaultValue: "拖动地图，把大头针移到终点", table: "Planning")
+            : planningLanguage.string("map.route_hint", defaultValue: "显示起点、终点和路线", table: "Planning"))
         .ignoresSafeArea(.container, edges: isWideLayout ? [] : .all)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         // 隐藏地图：整屏用系统背景色盖住地图与路线，只留面板继续计时。
@@ -570,7 +573,7 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .top) {
-            if showsLocationNoticeButton, let notice = model.locationNotice {
+            if showsLocationNoticeButton, let notice = model.locationNotice(language: planningLanguage) {
                 locationNoticeButton(notice)
                     .padding(.top, isWideLayout ? 12 : geometry.topSafeInset + 8)
                     .transition(slide(from: .top))
@@ -605,10 +608,11 @@ struct ContentView: View {
             destinationPin: model.destinationPinCoordinate,
             showsUserLocation: LocationService.shouldUpdate(authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination,
-            centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
+            centerPinAccessibilityName: isPickingDestination ? picker.pinAddress.resolvedName : nil,
             centerTarget: centerTarget,
+            language: planningLanguage,
             pickerFocusRequest: pickerFocusRequest,
-            pickerFocusAnnouncement: pickerFocusAnnouncement,
+            pickerRecenterIsApproximate: pickerRecenterIsApproximate,
             followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
             navigationOverviewBox: navigation.route.flatMap {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
@@ -700,8 +704,8 @@ struct ContentView: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-        .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
-        .accessibilityHint("查看开启定位服务的说明")
+        .accessibilityLabel(planningLanguage.string("location.notice_accessibility_label", defaultValue: "\(notice.entryLabel)，\(notice.detail)", table: "Planning"))
+        .accessibilityHint(planningLanguage.string("location.open_notice_hint", defaultValue: "查看开启定位服务的说明", table: "Planning"))
     }
 
     private func openAppSettings() {
@@ -712,13 +716,14 @@ struct ContentView: View {
     // MARK: - Actions
 
     private var errorText: String {
-        recenterError ?? modelAlertMessage ?? location.errorMessage ?? navigation.errorMessage ?? "未知错误"
+        recenterError?.description(language: planningLanguage) ?? modelAlertMessage ?? location.errorMessage
+            ?? navigation.errorMessage ?? planningLanguage.string("error.unknown", defaultValue: "未知错误", table: "Planning")
     }
 
     private func clearErrors() {
         recenterError = nil
-        model.errorMessage = nil
-        picker.errorMessage = nil
+        model.clearError()
+        picker.clearError()
         location.clearError()
         navigation.clearError()
     }
@@ -816,8 +821,7 @@ struct ContentView: View {
             isWaitingForRecenter = false
             picker.mapWillMove()
             centerTarget = coordinate
-            pickerFocusAnnouncement = location.accuracyAuthorization == .reducedAccuracy
-                ? "已回到大致位置" : "已回到当前位置"
+            pickerRecenterIsApproximate = location.accuracyAuthorization == .reducedAccuracy
             pickerFocusRequest += 1
         case .denied, .restricted, .servicesOff:
             isWaitingForRecenter = false
@@ -854,7 +858,7 @@ struct ContentView: View {
 
     private func movePicker(to coordinate: Coordinate) {
         isWaitingForRecenter = false
-        pickerFocusAnnouncement = nil
+        pickerRecenterIsApproximate = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = Self.peekDetent }
         didClaimInitialCamera = true
@@ -870,7 +874,7 @@ struct ContentView: View {
             return
         }
         isWaitingForRecenter = false
-        pickerFocusAnnouncement = nil
+        pickerRecenterIsApproximate = nil
         isDestinationFocused = false
         didClaimInitialCamera = true
         centerTarget = place.coordinate

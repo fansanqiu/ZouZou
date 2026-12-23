@@ -4,25 +4,36 @@ import UIKit
 /// 界面共用的时长与距离文案：数值格式只在这里实现一份，别处的同名格式都是它的薄包装。
 enum Formatting {
     /// 整分钟：「32 分钟」。
-    static func minutes(_ value: Int) -> String {
-        "\(value) 分钟"
+    static func minutes(_ value: Int, language: AppLanguage = .simplifiedChinese) -> String {
+        language.string("format.minutes", defaultValue: "\(value) 分钟", table: "Planning")
+    }
+
+    static func hours(_ value: Int, language: AppLanguage) -> String {
+        language.string("format.hours", defaultValue: "\(value) 小时", table: "Planning")
     }
 
     /// 预计耗时：四舍五入到整分钟。
-    static func duration(_ seconds: TimeInterval) -> String {
-        minutes(Int((seconds / 60).rounded()))
+    static func duration(_ seconds: TimeInterval, language: AppLanguage = .simplifiedChinese) -> String {
+        minutes(Int((seconds / 60).rounded()), language: language)
     }
 
     /// 一位小数的公里数，不带单位：「3.7」。不足一米按 0 算。
-    static func kilometers(meters: Double) -> String {
-        String(format: "%.1f", max(0, meters) / 1_000)
+    static func kilometers(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
+        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).locale(language.locale))
     }
 
     /// 不到 1 公里显示整数米，否则显示一位小数的公里。
     static func distance(_ meters: Double) -> String {
-        meters < 1_000
-            ? "\(Int(meters.rounded())) 米"
-            : String(format: "%.1f 公里", meters / 1_000)
+        distance(meters, language: .simplifiedChinese)
+    }
+
+    static func distance(_ meters: Double, language: AppLanguage) -> String {
+        if meters < 1_000 {
+            let value = Int(meters.rounded())
+            return language.string("format.meters", defaultValue: "\(value) 米", table: "Planning")
+        }
+        let value = kilometers(meters: meters, language: language)
+        return language.string("format.kilometers", defaultValue: "\(value) 公里", table: "Planning")
     }
 
     /// 坐标文字：四位小数，用于大头针查不到地址时显示。

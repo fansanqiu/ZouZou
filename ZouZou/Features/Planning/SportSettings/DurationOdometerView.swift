@@ -58,6 +58,7 @@ struct DurationOdometerView: View {
     let numberFont: Font
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appLanguage) private var language
     @State private var smoothedMinutes: Double
     @State private var velocity: Double = 0
     @State private var minuteOnesSpeed: Double = 0
@@ -103,7 +104,7 @@ struct DurationOdometerView: View {
                         font: numberFont
                     )
                 }
-                unitText("小时")
+                unitText(language.string("sport.odometer_hour", defaultValue: "小时", table: "Planning"))
                     .padding(.trailing, 5)
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     OdometerDigitWheel(
@@ -119,7 +120,7 @@ struct DurationOdometerView: View {
                         font: numberFont
                     )
                 }
-                unitText("分钟")
+                unitText(language.string("sport.odometer_minute", defaultValue: "分钟", table: "Planning"))
             }
             .onChange(of: timeline.date) { _, now in
                 stepSpring(at: now)

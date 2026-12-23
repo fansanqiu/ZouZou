@@ -13,6 +13,7 @@ final class RecenterButtonPlacement {
 }
 
 struct RecenterButtonLayer: UIViewRepresentable {
+    @Environment(\.appLanguage) private var language
     let placement: RecenterButtonPlacement
     let isWideLayout: Bool
     let isAvailable: Bool
@@ -26,12 +27,12 @@ struct RecenterButtonLayer: UIViewRepresentable {
         view.placement = placement
         view.isWideLayout = isWideLayout
         view.isAvailable = isAvailable
-        view.host.rootView = RecenterButton(isDimmed: isDimmed, action: action)
+        view.host.rootView = RecenterButton(isDimmed: isDimmed, language: language, action: action)
         view.placeButton()
     }
 
     final class LayerView: UIView {
-        let host = UIHostingController(rootView: RecenterButton(isDimmed: false, action: {}))
+        let host = UIHostingController(rootView: RecenterButton(isDimmed: false, language: .simplifiedChinese, action: {}))
         weak var placement: RecenterButtonPlacement?
         var isWideLayout = false
         var isAvailable = false
@@ -76,6 +77,7 @@ struct RecenterButtonLayer: UIViewRepresentable {
 struct RecenterButton: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let isDimmed: Bool
+    let language: AppLanguage
     let action: () -> Void
 
     var body: some View {
@@ -88,7 +90,7 @@ struct RecenterButton: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("回到原位")
-        .accessibilityHint("将地图移回你所在的位置")
+        .accessibilityLabel(language.string("map.recenter", defaultValue: "回到原位", table: "Planning"))
+        .accessibilityHint(language.string("map.recenter_hint", defaultValue: "将地图移回你所在的位置", table: "Planning"))
     }
 }
