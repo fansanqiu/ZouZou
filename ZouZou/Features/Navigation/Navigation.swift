@@ -178,7 +178,21 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private(set) var route: RouteCandidate?
     private(set) var origin: Coordinate?
     private(set) var destination: Place?
-    private(set) var currentInstruction = ""
+    var language: AppLanguage = .simplifiedChinese
+    private var currentManeuver: String?
+    var currentInstruction: String {
+        switch state {
+        case .idle: ""
+        case .arrived: arrivalInstruction
+        default: currentManeuver ?? language.navigationString("nav.continue", "沿路线继续")
+        }
+    }
+
+    var hasCurrentManeuver: Bool { currentManeuver != nil && state == .navigating }
+
+    private var arrivalInstruction: String {
+        language.navigationString("nav.arrived", "已到达目的地")
+    }
     private(set) var distanceToNextStep: Double?
     private(set) var distanceRemaining: Double = 0
     /// 实际走过的距离（定位累加），小结用它。
@@ -199,8 +213,25 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     /// 每次「换一条」出结果递增，界面用它触发震动。
     var refreshFeedbackID = 0
     /// 面板里「换一条」失败的那一行字；成功、重新换或结束后为 nil。
-    var refreshMessage: String? { refreshOutcome?.effects.panelMessage }
-    var errorMessage: String?
+    var refreshMessage: String? { refreshOutcome?.effects(in: language).panelMessage }
+    private var failure: Failure?
+
+    private enum Failure {
+        case locationUnavailable, startTooFar, noRoute, audioInitialization, reroute, locationUpdateFailed
+    }
+
+    var errorMessage: String? {
+        switch failure {
+        case .none: nil
+        case .locationUnavailable: language.navigationString("nav.error.locationWaiting", "正在等待当前位置。")
+        case .startTooFar:
+            language.navigationString("nav.error.startDistance", "请先到达路线起点 \(Int(NavigationGeometry.maximumStartDistance)) 米范围内。")
+        case .noRoute: language.navigationString("nav.error.noRoute", "当前条件下没有可用路线。")
+        case .audioInitialization: language.navigationString("nav.error.audio", "语音播放初始化失败。")
+        case .reroute: language.navigationString("nav.error.reroute", "路线重算失败。")
+        case .locationUpdateFailed: AppError.locationUpdateFailed.description(language: language)
+        }
+    }
 
     @ObservationIgnored private let locationManager = CLLocationManager()
     /// 播报：音量档位、音频会话、打断恢复都在它里面；界面上的音量按钮直接用它。
@@ -266,15 +297,15 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
         guard let currentLocation else {
-            errorMessage = AppError.locationUnavailable.localizedDescription
+            failure = .locationUnavailable
             return
         }
         guard NavigationGeometry.canStart(at: currentLocation, routeOrigin: context.origin) else {
-            errorMessage = "请先到达路线起点 \(Int(NavigationGeometry.maximumStartDistance)) 米范围内。"
+            failure = .startTooFar
             return
         }
         guard context.route.coordinates.count > 1 else {
-            errorMessage = AppError.noRoute.localizedDescription
+            failure = .noRoute
             return
         }
 
@@ -301,7 +332,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         loopDistance = context.isLoop ? context.route.distanceMeters : nil
         resetDeviation()
         distanceRemaining = context.route.distanceMeters
-        currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
+        currentManeuver = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].maneuverInstruction : nil
         state = .navigating
         if usesSystemServices {
             locationManager.allowsBackgroundLocationUpdates = true
@@ -311,25 +342,27 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         do {
             try announcer.prepareForAnnouncements()
         } catch {
-            errorMessage = "语音播放初始化失败：\(error.localizedDescription)"
+            failure = .audioInitialization
         }
-        if let instruction = steps.first?.maneuverInstruction {
-            speak(instruction)
+        if steps.first?.kind == .syntheticStart {
+            speak(language.navigationStart(for: context.activity))
+        } else if let instruction = steps.first?.maneuverInstruction {
+            speakManeuver(instruction)
         } else {
-            speak(.start)
+            speak(language.navigationString("nav.start", "开始导航"))
         }
         NavigationLog.route(context.route.coordinates)
         rememberRoute(context.route)
     }
 
-    func stop() {
+    func stop(preservingArrivalAnnouncement: Bool = false) {
         cancelReroute()
         resetRefresh()
         arrivalCount = 0
         if usesSystemServices {
             locationManager.stopUpdatingLocation()
         }
-        announcer.finish()
+        if !preservingArrivalAnnouncement || state != .arrived { announcer.finish() }
         state = .idle
         startedAt = nil
         route = nil
@@ -342,7 +375,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         hasBeenFarFromStart = false
         tripStart = nil
         loopDistance = nil
-        currentInstruction = ""
+        currentManeuver = nil
         routeSpeechLanguage = nil
         distanceToNextStep = nil
         distanceRemaining = 0
@@ -374,7 +407,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if (error as? CLError)?.code == .locationUnknown { return }
-        errorMessage = error.localizedDescription
+        failure = .locationUpdateFailed
     }
 
     func update(location: Coordinate, now: Date = .now) {
@@ -462,7 +495,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             onRouteUpdates = 0
             lastGuidanceAt = nil
             guidingBackSince = nil
-            speak(.backOnRoute)
+            speak(language.navigationString("nav.backOnRoute", "已回到路线"))
             return
         }
         updatePrompt(distance: distanceToNextStep)
@@ -474,25 +507,28 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         if let lastGuidanceAt, now.timeIntervalSince(lastGuidanceAt) < 30 { return }
         lastGuidanceAt = now
         let meters = Int((distance / 10).rounded()) * 10
-        speak(.offRoute(meters))
+        speak(language.navigationString("nav.offRoute", "已偏离路线，请返回，约 \(meters) 米"))
     }
 
     private func updatePrompt(distance: Double?) {
         guard !isMapHidden else { return }
         guard let distance, steps.indices.contains(nextStepIndex) else { return }
-        let step = steps[nextStepIndex]
-        let instruction = step.maneuverInstruction
-        currentInstruction = step.instruction
+        guard let instruction = steps[nextStepIndex].maneuverInstruction else {
+            nextStepIndex += 1
+            distanceToNextStep = nil
+            return
+        }
+        currentManeuver = instruction
         if distance <= 15 {
-            if let instruction { speak(instruction) }
+            speakManeuver(instruction)
             nextStepIndex += 1
             promptLevel = 0
             distanceToNextStep = nil
-        } else if distance <= 50, promptLevel < 2, let instruction {
-            speak(.distance(50), instruction: instruction)
+        } else if distance <= 50, promptLevel < 2 {
+            speakDistance(50, instruction: instruction)
             promptLevel = 2
-        } else if distance <= 200, promptLevel < 1, let instruction {
-            speak(.distance(200), instruction: instruction)
+        } else if distance <= 200, promptLevel < 1 {
+            speakDistance(200, instruction: instruction)
             promptLevel = 1
         }
     }
@@ -502,7 +538,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         guard rerouteTask == nil, let destination, let activity, let pace, startedAt != nil else { return }
         state = .rerouting
         lastRerouteAt = now
-        speak(.rerouting)
+        speak(language.navigationString("nav.speech.rerouting", "已偏离路线，正在重算路线"))
         // 剩余目标时长不大于零时传 0：重算器只请求直达路线（期望总耗时不超过直达耗时时不生成中间点）。
         let remainingTarget = max(0, targetDuration - elapsedTime(at: now))
         let forcesPointToPoint = loopDistance == nil
@@ -525,17 +561,21 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
                 guard rerouteGeneration == generation, state == .rerouting else { return }
                 applyRerouted(newRoute, origin: location, activity: activity)
                 if remainingTarget == 0 {
-                    speak(.fastest)
+                    speak(language.navigationString("nav.reroute.fastest", "已超出计划时长，改为最快路线"))
                 } else {
-                    speak(.updated, instruction: steps.first?.maneuverInstruction)
+                    if let instruction = steps.first?.maneuverInstruction {
+                        speakManeuver(instruction, prefix: language.navigationString("nav.reroute.updated", "路线已更新。"))
+                    } else {
+                        speak(language.navigationString("nav.reroute.continue", "路线已更新。继续沿路线前进"))
+                    }
                 }
             } catch is CancellationError {
             } catch {
                 guard rerouteGeneration == generation, state == .rerouting else { return }
                 state = .guidingBack
                 if guidingBackSince == nil { guidingBackSince = now }
-                errorMessage = "路线重算失败：\(error.localizedDescription)"
-                speak(.rerouteFailed)
+                failure = .reroute
+                speak(language.navigationString("nav.reroute.failed", "路线重算失败，请返回原路线"))
             }
         }
     }
@@ -552,13 +592,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceRemaining = newRoute.distanceMeters
         NavigationLog.route(newRoute.coordinates)
         distanceToNextStep = nil
-        currentInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].instruction : "沿路线继续"
+        currentManeuver = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].maneuverInstruction : nil
         state = .navigating
-    }
-
-    private func loadSteps(from route: RouteCandidate) {
-        steps = route.navigationSteps ?? []
-        routeSpeechLanguage = steps.lazy.compactMap { $0.maneuverInstruction.flatMap(SystemSpeechVoice.language) }.first
     }
 
     private func arrive() {
@@ -568,9 +603,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         recentRouteSignatures = []
         distanceRemaining = 0
         distanceToNextStep = nil
-        currentInstruction = "已到达目的地"
         if usesSystemServices { locationManager.stopUpdatingLocation() }
-        speak(.arrived)
+        lastSpokenText = arrivalInstruction
+        announcer.announceArrival(lastSpokenText, language: language.rawValue)
     }
 
     /// 已运动时长：开始导航至今的实际时间，未开始时为 0。
@@ -579,19 +614,40 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         return max(0, now.timeIntervalSince(startedAt))
     }
 
-    private func speak(_ text: String) {
+    func speak(_ text: String) {
         lastSpokenText = text
-        announcer.announce(text)
+        announcer.announce(text, language: language.rawValue)
     }
 
-    func speak(_ prompt: NavigationSpeech, instruction: String? = nil) {
-        let upcomingInstruction = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].maneuverInstruction : nil
-        let upcomingLanguage = upcomingInstruction.flatMap(SystemSpeechVoice.language)
-        lastSpokenText = announcer.announce(prompt, instruction: instruction, languageHint: upcomingLanguage ?? routeSpeechLanguage)
+    private func loadSteps(from route: RouteCandidate) {
+        steps = route.navigationSteps ?? []
+        routeSpeechLanguage = steps.lazy.compactMap { $0.maneuverInstruction.flatMap(SystemSpeechVoice.language) }.first
+    }
+
+    private func speakDistance(_ meters: Int, instruction: String) {
+        let prefix = language.navigationString("nav.distance.ahead", "前方 \(meters) 米")
+        let fullText = language.navigationString("nav.distance.instruction", "前方 \(meters) 米，\(instruction)")
+        speakManeuver(instruction, prefix: prefix, combined: fullText)
+    }
+
+    private func speakManeuver(_ instruction: String, prefix: String? = nil, combined: String? = nil) {
+        let appleLanguage = SystemSpeechVoice.language(of: instruction) ?? routeSpeechLanguage ?? language.rawValue
+        guard let prefix else {
+            lastSpokenText = instruction
+            announcer.announce(instruction, language: appleLanguage)
+            return
+        }
+        let text = combined ?? language.navigationString("nav.speech.followInstruction", "\(prefix)\(instruction)")
+        lastSpokenText = text
+        if SystemSpeechVoice.locale(for: appleLanguage) == SystemSpeechVoice.locale(for: language.rawValue) {
+            announcer.announce(text, language: appleLanguage)
+        } else {
+            announcer.announce([(prefix, language.rawValue), (instruction, appleLanguage)])
+        }
     }
 
     func clearError() {
-        errorMessage = nil
+        failure = nil
     }
 
     func waitForReroute() async {

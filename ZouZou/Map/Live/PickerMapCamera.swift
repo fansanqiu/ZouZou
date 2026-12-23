@@ -10,7 +10,7 @@ final class PickerMapCamera: NSObject {
     private var pickerCoordinate: CLLocationCoordinate2D?
     private var appliedCenter: PickerCameraTarget?
     private var appliedFocusRequest = 0
-    private var pendingRecenter: (coordinate: CLLocationCoordinate2D, announcement: String)?
+    private var pendingRecenter: (coordinate: CLLocationCoordinate2D, isApproximate: Bool)?
     private var userClaimedPickerCamera = false
     private weak var installedMap: MKMapView?
     private var pinLifted = false
@@ -68,7 +68,6 @@ final class PickerMapCamera: NSObject {
         pin.isUserInteractionEnabled = false
         pin.isAccessibilityElement = true
         pin.accessibilityTraits = .adjustable
-        pin.accessibilityLabel = "地图"
         pin.onAdjust = { [weak self] zoomIn in
             guard let self, let map = self.installedMap, let anchor = self.pickerAnchor(),
                   let coordinate = self.validCoordinate(at: anchor, on: map) else { return }
@@ -108,9 +107,12 @@ final class PickerMapCamera: NSObject {
         let showsFixedPin = next.showsCenterPin && returnPinCoordinate == nil
         pin.isHidden = !showsFixedPin
         shadow.isHidden = !showsFixedPin
-        let pinLabel = next.centerPinAccessibilityName
-            .flatMap { $0.isEmpty || $0 == Place.unnamedPinName ? nil : "地图，针在\($0)" } ?? "地图"
+        let language = next.language
+        let pinLabel = next.centerPinAccessibilityName.map {
+            language.string("map.pin_at_place", defaultValue: "地图，针在\($0)", table: "Planning")
+        } ?? language.string("map.title", defaultValue: "地图", table: "Planning")
         if pin.accessibilityLabel != pinLabel { pin.accessibilityLabel = pinLabel }
+        pin.accessibilityLanguage = language.rawValue
     }
 
     func updateViewport(_ input: RouteMapView, viewport: PlannerMapViewport, viewportChanged: Bool, on map: MKMapView) {
@@ -125,10 +127,10 @@ final class PickerMapCamera: NSObject {
             needsPickerCenter = false
             appliedFocusRequest = input.pickerFocusRequest
             if focusRequested, !needsInitialCamera, let target = input.centerTarget {
-                if isShowingDefaultViewport && input.pickerFocusAnnouncement == nil {
+                if isShowingDefaultViewport && input.pickerRecenterIsApproximate == nil {
                     applyPickerCenter(target, in: viewport, on: map)
                 } else {
-                    focusPicker(on: target, recenterAnnouncement: input.pickerFocusAnnouncement, on: map)
+                    focusPicker(on: target, recenterIsApproximate: input.pickerRecenterIsApproximate, on: map)
                 }
             } else if !userClaimedPickerCamera {
                 applyPickerCenter(input.centerTarget, in: viewport, on: map)
@@ -588,7 +590,7 @@ final class PickerMapCamera: NSObject {
     }
 
     /// An explicit focus wins over an earlier gesture and the launch center.
-    private func focusPicker(on target: PickerCameraTarget, recenterAnnouncement: String?, on map: MKMapView) {
+    private func focusPicker(on target: PickerCameraTarget, recenterIsApproximate: Bool?, on map: MKMapView) {
         appliedCenter = target
         needsInitialCamera = false
         isShowingDefaultViewport = false
@@ -598,7 +600,7 @@ final class PickerMapCamera: NSObject {
         let animated = input?.reduceMotion == false
         let coordinate = MapKitCoordinates.toMap(target.coordinate)
         guard let anchor = pickerAnchor(), !anyPickerGestureActive else { return }
-        if let recenterAnnouncement { pendingRecenter = (coordinate, recenterAnnouncement) }
+        if let recenterIsApproximate { pendingRecenter = (coordinate, recenterIsApproximate) }
         let point = map.convert(coordinate, toPointTo: map)
         if hypot(point.x - anchor.x, point.y - anchor.y) < 0.5 {
             reportIdle(on: map)
@@ -658,16 +660,19 @@ final class PickerMapCamera: NSObject {
         idleTask = Task { @MainActor [weak self, weak map] in
             try? await Task.sleep(for: .seconds(PlannerMapCamera.pickerIdleDelay))
             guard !Task.isCancelled, let self, let map, self.cameraRevision == token,
-                  self.input?.showsCenterPin == true,
+                  let input = self.input, input.showsCenterPin,
                   let anchor = self.pickerAnchor(),
                   let point = self.validCoordinate(at: anchor, on: map) else { return }
             self.pickerCoordinate = point
-            self.input?.onCameraIdle(self.isShowingDefaultViewport ? nil : MapKitCoordinates.fromMap(point))
+            input.onCameraIdle(self.isShowingDefaultViewport ? nil : MapKitCoordinates.fromMap(point))
             if let recenter = self.pendingRecenter {
                 self.pendingRecenter = nil
                 let landed = map.convert(recenter.coordinate, toPointTo: map)
                 if hypot(landed.x - anchor.x, landed.y - anchor.y) <= 2 {
-                    AccessibilityNotification.Announcement(recenter.announcement).post()
+                    let message = recenter.isApproximate
+                        ? input.language.string("map.recentered_approximate", defaultValue: "已回到大致位置", table: "Planning")
+                        : input.language.string("map.recentered_current", defaultValue: "已回到当前位置", table: "Planning")
+                    AccessibilityNotification.Announcement(message).post()
                 }
             }
         }

@@ -9,6 +9,11 @@ enum PinAddress: Equatable {
     case resolved(String)
     /// 查不到名称：显示占位名。
     case failed(Coordinate)
+
+    var resolvedName: String? {
+        guard case .resolved(let name) = self, !name.isEmpty else { return nil }
+        return name
+    }
 }
 
 struct PickerCameraTarget: Equatable {
@@ -28,7 +33,7 @@ final class DestinationPickerState {
             pointOfInterestLookup = nil
             isPinMoving = false
             didAlertAboutPinNameFailure = false
-            errorMessage = nil
+            clearError()
         }
     }
 
@@ -39,8 +44,7 @@ final class DestinationPickerState {
             searchResults = []
         }
     }
-    private var trimmedQuery: String { destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var hasSearchQuery: Bool { !trimmedQuery.isEmpty }
+    var hasSearchQuery: Bool { !destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private(set) var searchResults: [Place] = []
     private(set) var isSearching = false
     /// 即使移动和停稳发生在同一次视图更新内，停稳后也会重新搜索。
@@ -59,7 +63,14 @@ final class DestinationPickerState {
     /// 坐标往返换算有亚米级误差。
     private static let focusTolerance: Double = 5
     private var didAlertAboutPinNameFailure = false
-    var errorMessage: String?
+    private var failure: (any Error)?
+    var errorMessage: String? { errorMessage(language: .simplifiedChinese) }
+
+    func errorMessage(language: AppLanguage) -> String? {
+        failure.map { AppError.description(of: $0, language: language) }
+    }
+
+    func clearError() { failure = nil }
 
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchUsesPin = false
@@ -109,7 +120,7 @@ final class DestinationPickerState {
         searchGeneration += 1
         searchUsesPin = origin == nil
         let generation = searchGeneration
-        let query = trimmedQuery
+        let query = destinationQuery
         let bias = origin ?? lastMapCenter
         searchResults = []
         isSearching = true
@@ -124,7 +135,7 @@ final class DestinationPickerState {
         } catch is CancellationError {
         } catch {
             guard isCurrent() else { return }
-            errorMessage = error.localizedDescription
+            failure = error
         }
     }
 
@@ -225,7 +236,7 @@ final class DestinationPickerState {
             pinAddress = .failed(center)
             guard !didAlertAboutPinNameFailure else { return }
             didAlertAboutPinNameFailure = true
-            errorMessage = "暂时无法获取这个位置的名称，可以直接从这里出发。"
+            failure = AppError.pinNameUnavailable
         }
     }
 

@@ -5,6 +5,39 @@ import Testing
 /// 首启引导的完成标记：只取决于点过第三屏主按钮，通知授权允许、拒绝或弹窗没出现都不影响。
 @MainActor
 struct OnboardingTests {
+    @Test(arguments: [
+        (AppLanguage.simplifiedChinese, "出去走走吧。"),
+        (.traditionalChinese, "出去走走吧。"),
+        (.english, "Let’s go outside."),
+        (.japanese, "外に出かけよう。"),
+        (.spanish, "Salgamos un rato."),
+        (.brazilianPortuguese, "Vamos sair um pouco."),
+    ])
+    func firstScreenOffersAnInvitationInTheAppLanguage(_ language: AppLanguage, _ title: String) {
+        #expect(language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding") == title)
+    }
+
+    @Test func deniedLocationOffersSettingsInTheAppLanguage() {
+        let action = AppLanguage.japanese.string("onboarding.location.settings", defaultValue: "", table: "Onboarding")
+        #expect(action == "設定を開く")
+    }
+
+    @Test(arguments: [
+        (AppLanguage.simplifiedChinese, "走走使用当前位置"),
+        (.traditionalChinese, "走走使用目前位置"),
+        (.english, "Your current location"),
+        (.japanese, "現在地を使って"),
+        (.spanish, "Usamos tu ubicación actual"),
+        (.brazilianPortuguese, "Usamos sua localização atual"),
+    ])
+    func systemLocationPromptExplainsThePurpose(_ language: AppLanguage, _ prefix: String) throws {
+        let url = try #require(Bundle.main.url(forResource: language.rawValue, withExtension: "lproj"))
+        let bundle = try #require(Bundle(url: url))
+        let purpose = bundle.localizedString(forKey: "NSLocationWhenInUseUsageDescription", value: nil, table: "InfoPlist")
+
+        #expect(purpose.hasPrefix(prefix))
+    }
+
     private func isolatedDefaults() -> UserDefaults {
         UserDefaults(suiteName: "OnboardingTests.\(UUID().uuidString)")!
     }

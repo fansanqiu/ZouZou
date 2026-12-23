@@ -15,6 +15,8 @@ struct OnboardingView: View {
     /// 定位被拒后提示去设置（硬阻拦，停本页）。
     @State private var showDeniedHint = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.appLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private enum Page {
         static let intro = 0
@@ -23,65 +25,65 @@ struct OnboardingView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer()
+        ScrollView {
+            VStack(spacing: 16) {
+                Text(topLabel)
+                    .font(.body)
+                    .foregroundStyle(Color(.secondaryLabel))
 
-            // 顶部小标签（走走 / 规划走 / 自由走）
-            Text(topLabel)
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(Color(.secondaryLabel))
-                .padding(.bottom, 16)
+                Image(illustrationName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 160 : 320)
+                    .accessibilityLabel(illustrationLabel)
+                    .padding(.bottom, 16)
 
-            // 插画
-            Image(illustrationName)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 320, height: 320)
-                .accessibilityLabel(illustrationLabel)
-                .padding(.bottom, 32)
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
 
-            // 标题
-            Text(title)
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(Color.primary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
-
-            // 正文
-            Text(bodyText)
-                .font(.system(size: 17))
-                .foregroundStyle(Color(.secondaryLabel))
-                .lineSpacing(6)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-
-            Spacer()
-
-            // 底部主按钮
-            VStack(spacing: 12) {
-                Button(action: primaryAction) {
-                    Text(primaryButtonTitle)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .accessibilityIdentifier("onboarding-primary")
+                Text(bodyText)
+                    .font(.body)
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineSpacing(6)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .id(page)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: primaryAction) {
+                Text(primaryButtonTitle)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .accessibilityIdentifier("onboarding-primary")
             .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+            .padding(.vertical, 8)
+            .background(Color(.systemBackground))
         }
         .background(Color(.systemBackground).ignoresSafeArea())
         // 定位被拒：硬阻拦停本页，提示去设置。
-        .alert("需要开启定位", isPresented: $showDeniedHint) {
-            Button("去设置") {
+        .alert(localized("onboarding.location.required", "需要开启定位"), isPresented: $showDeniedHint) {
+            Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            } label: {
+                Text(localized("onboarding.location.settings", "去设置"))
             }
-            Button("以后再说", role: .cancel) {}
+            Button(role: .cancel) {} label: {
+                Text(localized("onboarding.location.cancel", "以后再说"))
+            }
         } message: {
-            Text("定位是规划路线的前提。请到系统设置里允许走走访问位置，才能继续。")
+            Text(localized("onboarding.location.message", "定位是规划路线的前提。请到系统设置里允许走走访问位置，才能继续。"))
         }
         .onChange(of: location.authorizationStatus) { _, status in
             // 用户在设置里重新授权后，才放行到下一屏。
@@ -91,30 +93,37 @@ struct OnboardingView: View {
 
     // MARK: - 文案 / 素材（design.md 定稿）
 
+    private func localized(_ key: StaticString, _ defaultValue: String.LocalizationValue) -> String {
+        language.string(key, defaultValue: defaultValue, table: "Onboarding")
+    }
+
     private var topLabel: String {
         switch page {
-        case Page.plan: "规划走"
-        case Page.free: "自由走"
-        default: "走走"
+        case Page.plan: localized("onboarding.plan.label", "规划走")
+        case Page.free: localized("onboarding.free.label", "自由走")
+        default: localized("onboarding.intro.label", "走走")
         }
     }
 
     private var title: String {
         switch page {
-        case Page.plan: "按你有的时间，规划一条路线。"
-        case Page.free: "随便走，该回去时提醒你。"
-        default: "出去走走吧。"
+        case Page.plan: localized("onboarding.plan.title", "按你有的时间，规划一条路线。")
+        case Page.free: localized("onboarding.free.title", "随便走，该回去时提醒你。")
+        default: localized("onboarding.intro.title", "出去走走吧。")
         }
     }
 
     private var bodyText: String {
         switch page {
         case Page.plan:
-            "想散步、跑步或骑车？选好方式和时长，走走帮你规划路线。开启定位后，可以从当前位置出发。"
+            localized("onboarding.plan.body", "想散步、跑步或骑车？选好方式和时长，走走帮你规划路线。开启定位后，可以从当前位置出发。")
         case Page.free:
-            "设好最晚返回时间，走走会随你的位置更新返程估算。开启通知，锁屏时也能收到返程提醒。"
+            localized("onboarding.free.body", "设好最晚返回时间，走走会随你的位置更新返程估算。开启通知，锁屏时也能收到返程提醒。")
         default:
-            "下班骑回家只要 15 分钟，可有时，我们还想在路上多待一会儿。午休想出去透口气，又怕来不及回来。——我们做了走走，想让忙碌的一天里，也能腾出一点时间，到外面转一圈。"
+            localized(
+                "onboarding.intro.body",
+                "下班骑回家只要 15 分钟，可有时，我们还想在路上多待一会儿。午休想出去透口气，又怕来不及回来。——我们做了走走，想让忙碌的一天里，也能腾出一点时间，到外面转一圈。"
+            )
         }
     }
 
@@ -128,17 +137,17 @@ struct OnboardingView: View {
 
     private var illustrationLabel: String {
         switch page {
-        case Page.plan: "街角的出发点，带一条规划的路线"
-        case Page.free: "手机收到返程提醒"
-        default: "街区的散步路线"
+        case Page.plan: localized("onboarding.plan.illustration", "街角的出发点，带一条规划的路线")
+        case Page.free: localized("onboarding.free.illustration", "手机收到返程提醒")
+        default: localized("onboarding.intro.illustration", "街区的散步路线")
         }
     }
 
     private var primaryButtonTitle: String {
         switch page {
-        case Page.plan: "开启定位"
-        case Page.free: "开启返程提醒"
-        default: "开始"
+        case Page.plan: localized("onboarding.plan.action", "开启定位")
+        case Page.free: localized("onboarding.free.action", "开启返程提醒")
+        default: localized("onboarding.intro.action", "开始")
         }
     }
 

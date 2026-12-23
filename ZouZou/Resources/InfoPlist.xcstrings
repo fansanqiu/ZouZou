@@ -1,0 +1,47 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "NSLocationWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "走走使用当前位置规划路线，并在散步、跑步或骑行的导航期间持续提供转向提示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "走走使用目前位置規劃路線，並在散步、跑步或騎單車時持續提供轉向提示。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your current location is used to plan routes and give turn-by-turn directions as you walk, run, or cycle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在地を使ってルートを計画し、散歩、ランニング、サイクリング中に曲がる場所を案内します。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usamos tu ubicación actual para planear rutas e indicarte dónde girar mientras caminas, corres o vas en bicicleta."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usamos sua localização atual para planejar rotas e indicar onde virar enquanto você caminha, corre ou pedala."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

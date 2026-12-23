@@ -6,11 +6,13 @@ enum Activity: String, Codable, CaseIterable, Identifiable, Sendable {
     case cycling
 
     var id: Self { self }
-    var title: String {
+    var title: String { title(language: .simplifiedChinese) }
+
+    func title(language: AppLanguage) -> String {
         switch self {
-        case .walking: "散步"
-        case .running: "跑步"
-        case .cycling: "骑行"
+        case .walking: language.string("activity.walking", defaultValue: "散步", table: "Planning")
+        case .running: language.string("activity.running", defaultValue: "跑步", table: "Planning")
+        case .cycling: language.string("activity.cycling", defaultValue: "骑行", table: "Planning")
         }
     }
     var symbol: String {

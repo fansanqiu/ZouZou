@@ -221,9 +221,9 @@ enum HistoryDetail {
     }
 
     /// 图例只说明真的画出来的线，顺序与 `lines` 一致；一条线都没有时是空数组，视图不出图例。
-    static func legend(travelled: [Coordinate], planned: [Coordinate]) -> [LegendRow] {
+    static func legend(travelled: [Coordinate], planned: [Coordinate], language: AppLanguage = .simplifiedChinese) -> [LegendRow] {
         lines(travelled: travelled, planned: planned).map { drawn in
-            LegendRow(line: drawn.line, title: drawn.line.title)
+            LegendRow(line: drawn.line, title: drawn.line.title(in: language))
         }
     }
 
@@ -246,26 +246,29 @@ enum HistoryDetail {
     }
 
     /// 距离、时长两列，加一行平均速度（公里/时，一位小数）。格式化沿用结束卡片那一套，不另写。
-    static func readings(_ record: HistoryRecord) -> [Reading] {
+    static func readings(_ record: HistoryRecord, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> [Reading] {
         [
-            Reading(title: "距离", value: EndCardFormatting.distance(meters: record.meters)),
             Reading(
-                title: "时长",
-                value: EndCardFormatting.duration(seconds: record.elapsedSeconds, variant: .success)
+                title: language.historyAndEndCard("stat.distance", "距离"),
+                value: EndCardFormatting.distance(meters: record.meters, language: language, locale: locale)
             ),
             Reading(
-                title: "平均速度",
-                value: EndCardFormatting.speed(kilometersPerHour: record.averageKilometersPerHour)
+                title: language.historyAndEndCard("stat.duration", "时长"),
+                value: EndCardFormatting.duration(seconds: record.elapsedSeconds, variant: .success, language: language)
+            ),
+            Reading(
+                title: language.historyAndEndCard("stat.speed", "平均速度"),
+                value: EndCardFormatting.speed(kilometersPerHour: record.averageKilometersPerHour, language: language, locale: locale)
             ),
         ]
     }
 }
 
 private extension HistoryDetail.Line {
-    var title: String {
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .travelled: "实际轨迹"
-        case .planned: "规划路线"
+        case .travelled: language.historyAndEndCard("history.legend.travelled", "实际轨迹")
+        case .planned: language.historyAndEndCard("history.legend.planned", "规划路线")
         }
     }
 }
@@ -284,13 +287,14 @@ enum HistoryList {
     }
 
     /// 记录为 nil（还没读完）给 `.loading`，读完但一条没有给 `.empty`，其余按周分组。
-    static func content(_ records: [HistoryRecord]?, now: Date, calendar: Calendar) -> Content {
+    static func content(_ records: [HistoryRecord]?, now: Date, calendar: Calendar, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> Content {
         guard let records else { return .loading }
-        let sections = sections(records, now: now, calendar: calendar)
+        let sections = sections(records, now: now, calendar: calendar, language: language, locale: locale)
         return sections.isEmpty ? .empty : .list(sections)
     }
 
     struct Section: Equatable {
+        let isThisWeek: Bool
         /// 「本周」或「更早」。
         let title: String
         let rows: [Row]
@@ -302,33 +306,42 @@ enum HistoryList {
         let title: String
         /// 「3.7 公里 · 32 分钟」。
         let subtitle: String
+        let spokenLabel: String
 
         var id: HistoryRecord.ID { record.id }
     }
 
     /// 按出发时间分成本周（从 `calendar` 的一周第一天零点起，界面传周一）与更早；新的在前，空组不出现。
-    static func sections(_ records: [HistoryRecord], now: Date, calendar: Calendar) -> [Section] {
+    static func sections(_ records: [HistoryRecord], now: Date, calendar: Calendar, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> [Section] {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
-        let thisYear = calendar.component(.year, from: now)
         let rows = records
             .sorted { $0.startedAt > $1.startedAt }
-            .map { row($0, thisYear: thisYear, calendar: calendar) }
+            .map { row($0, now: now, calendar: calendar, language: language, locale: locale) }
         let thisWeek = rows.filter { $0.record.startedAt >= weekStart }
         let earlier = rows.filter { $0.record.startedAt < weekStart }
-        return [Section(title: "本周", rows: thisWeek), Section(title: "更早", rows: earlier)]
-            .filter { !$0.rows.isEmpty }
+        return [
+            Section(isThisWeek: true, title: language.historyAndEndCard("history.group.thisWeek", "本周"), rows: thisWeek),
+            Section(isThisWeek: false, title: language.historyAndEndCard("history.group.earlier", "更早"), rows: earlier),
+        ].filter { !$0.rows.isEmpty }
     }
 
-    private static func row(_ record: HistoryRecord, thisYear: Int, calendar: Calendar) -> Row {
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: record.startedAt)
-        let year = parts.year == thisYear ? "" : "\(parts.year ?? thisYear)年"
-        let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        let subtitle = EndCardFormatting.distance(meters: record.meters) + " · "
-            + EndCardFormatting.duration(seconds: record.elapsedSeconds, variant: .success)
+    static func title(for record: HistoryRecord, now: Date, calendar: Calendar, language: AppLanguage, locale: Locale? = nil) -> String {
+        let date = record.startedAt
+        let style = Date.FormatStyle(locale: locale ?? language.locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).day().hour().minute()
+        let isThisYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return date.formatted(isThisYear ? style : style.year())
+    }
+
+    private static func row(_ record: HistoryRecord, now: Date, calendar: Calendar, language: AppLanguage, locale: Locale?) -> Row {
+        let title = title(for: record, now: now, calendar: calendar, language: language, locale: locale)
+        let distance = EndCardFormatting.distance(meters: record.meters, language: language, locale: locale)
+        let duration = EndCardFormatting.duration(seconds: record.elapsedSeconds, variant: .success, language: language)
         return Row(
             record: record,
-            title: "\(year)\(parts.month ?? 1)月\(parts.day ?? 1)日 \(time)",
-            subtitle: subtitle
+            title: title,
+            subtitle: language.historyAndEndCard("history.row.subtitle", "\(distance) · \(duration)"),
+            spokenLabel: language.historyAndEndCard("history.row.accessibility", "\(title)，\(distance)，\(duration)")
         )
     }
 }

@@ -354,6 +354,61 @@ struct HistoryListTests {
         #expect(sections[0].rows.map(\.subtitle) == ["3.7 公里 · 32 分钟"])
     }
 
+    @MainActor
+    @Test func historyListAndDetailUseTheEffectiveRegionalDateFormat() throws {
+        let suite = "HistoryListTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = AppLanguagePreference(defaults: defaults, preferredLanguages: { ["es-MX"] })
+        let startedAt = date(2026, 12, 7, 17, 5)
+        let item = record(startedAt: startedAt)
+        let now = date(2026, 12, 8)
+        let language = preference.effectiveLanguage
+        let locale = preference.effectiveLocale
+        let expected = startedAt.formatted(Date.FormatStyle(
+            locale: Locale(identifier: "es-MX"), calendar: calendar, timeZone: calendar.timeZone
+        ).month(.abbreviated).day().hour().minute())
+
+        let content = HistoryList.content([item], now: now, calendar: calendar, language: language, locale: locale)
+        guard case .list(let sections) = content else {
+            Issue.record("Expected a history row")
+            return
+        }
+        #expect(sections.first?.rows.first?.title == expected)
+        #expect(HistoryList.title(for: item, now: now, calendar: calendar, language: language, locale: locale) == expected)
+
+        preference.selection = .spanish
+        #expect(HistoryList.title(for: item, now: now, calendar: calendar,
+                                  language: preference.effectiveLanguage, locale: preference.effectiveLocale) != expected)
+    }
+
+    @Test func sameStoredRecordUsesSelectedLanguageInListAndDetail() throws {
+        let startedAt = date(2026, 12, 7, 7, 5)
+        let original = HistoryRecord(
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(300),
+            activity: .walking,
+            elapsedSeconds: 300,
+            meters: 617,
+            plannedCoordinates: [],
+            destinationName: "東京駅"
+        )
+        let stored = try JSONDecoder().decode(HistoryRecord.self, from: JSONEncoder().encode(original))
+        let now = date(2026, 12, 7, 10)
+        let sections = HistoryList.sections([stored], now: now, calendar: calendar, language: .brazilianPortuguese)
+        let section = try #require(sections.first)
+        let row = try #require(section.rows.first)
+        #expect(section.title == "Esta semana")
+        #expect(row.title.contains("07:05"))
+        #expect(row.subtitle == "0,6 km · 5 minutos")
+        #expect(row.spokenLabel.contains("0,6 km, 5 minutos"))
+        #expect(row.record.destinationName == "東京駅")
+        #expect(HistoryDetail.readings(stored, language: .brazilianPortuguese).map(\.value)
+            == ["0,6 km", "5 minutos", "7,4 km/h"])
+        #expect(HistoryDetail.readings(stored, language: .traditionalChinese).map(\.title)
+            == ["距離", "時間", "平均速度"])
+    }
+
     /// 今天周一：周一零点算本周，前一天周日深夜算更早。
     @Test func weekStartsOnMonday() {
         let monday = record(startedAt: date(2026, 12, 7, 0, 0))

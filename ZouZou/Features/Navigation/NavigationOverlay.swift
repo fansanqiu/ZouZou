@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// 导航浮层顶部的转向卡：系统玻璃质感，大号距离加转向动作。
-/// 能可靠拆分的中文指令沿用动作短句，其余显示完整指令。
+/// 保留 Apple 当前指令与路名，供用户对照实地。
 /// 右侧三颗按钮不在这里，由地图层贴在面板上沿（见 `NavigationButtonColumnLayout`）。
 struct NavigationCard: View {
     let navigation: NavigationController
+    @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 字号跟随系统放大，但有上限：走的时候最该看清的是「往哪拐、还有多远」。
@@ -39,7 +41,7 @@ struct NavigationCard: View {
                 if navigation.state == .rerouting {
                     ProgressView()
                         .controlSize(.large)
-                        .accessibilityLabel("正在重算路线")
+                        .accessibilityLabel(language.navigationString("nav.state.rerouting", "正在重算路线"))
                 } else {
                     Image(systemName: turnSymbol)
                         .font(.system(size: scaledSymbolSize, weight: .semibold))
@@ -51,12 +53,12 @@ struct NavigationCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 if let distance = displayedDistance {
-                    Text(Formatting.distance(distance))
+                    Text(NavigationPanelMetrics.distanceLabel(meters: distance, language: language, locale: locale))
                         .font(.system(size: scaledDistanceSize, weight: .bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: distance))
                 }
-                Text(turnText.action)
+                Text(instruction)
                     .font(.system(size: scaledActionSize, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
@@ -77,21 +79,20 @@ struct NavigationCard: View {
 
     private var instruction: String {
         switch navigation.state {
-        case .guidingBack: "请返回原路线"
-        case .rerouting: "正在重算路线"
+        case .guidingBack: language.navigationString("nav.state.guidingBack", "请返回原路线")
+        case .rerouting: language.navigationString("nav.state.rerouting", "正在重算路线")
         default: navigation.currentInstruction
         }
     }
 
-    private var turnText: NavigationTurnText { NavigationTurnText(instruction: instruction) }
-
     private var accessibilityText: String {
-        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: turnText.action)
+        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: instruction, language: language, locale: locale)
     }
 
     private var turnSymbol: String {
         if navigation.state == .guidingBack { return "arrow.uturn.backward" }
-        return NavigationTurnText.symbol(for: instruction)
+        if navigation.state == .arrived { return "checkmark" }
+        return navigation.hasCurrentManeuver ? NavigationTurnText.symbol(for: instruction) : "arrow.up"
     }
 }
 
@@ -109,10 +110,14 @@ private struct GlassCardSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// 转向卡的读屏文本：距离和屏幕上的指令文字。
+/// 转向卡的读屏文本按界面语言读距离，并保留当前动作。
 enum NavigationCardCopy {
-    static func accessibilityText(distance: Double?, action: String) -> String {
-        [distance.map(Formatting.distance), action].compactMap { $0 }.joined(separator: "，")
+    static func accessibilityText(
+        distance: Double?, action: String, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil
+    ) -> String {
+        guard let distance else { return action }
+        let distanceText = NavigationPanelMetrics.distanceLabel(meters: distance, language: language, locale: locale)
+        return language.navigationString("nav.card.accessibility", "\(distanceText)，\(action)")
     }
 }
 
@@ -136,6 +141,7 @@ extension View {
 
 /// 回到当前位置：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
 struct NavigationLocateButton: View {
+    @Environment(\.appLanguage) private var language
     let mode: NavigationCameraMachine.Mode
     let action: () -> Void
 
@@ -147,8 +153,8 @@ struct NavigationLocateButton: View {
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
         .mapGlassCircleButton()
-        .accessibilityLabel("回到当前位置")
-        .accessibilityValue(mode.locateValue)
+        .accessibilityLabel(language.navigationString("nav.camera.locate", "回到当前位置"))
+        .accessibilityValue(mode.locateValue(in: language))
     }
 }
 
@@ -156,6 +162,8 @@ struct NavigationLocateButton: View {
 struct NavigationMapModeButton: View {
     let mode: NavigationPanelMode
     let action: () -> Void
+
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         Button(action: action) {
@@ -166,9 +174,13 @@ struct NavigationMapModeButton: View {
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
         .mapGlassCircleButton()
-        .accessibilityLabel("地图显示方式")
-        .accessibilityValue(mode.title)
-        .accessibilityHint("轻点切换")
+        .accessibilityLabel(language.string(
+            "hiddenMap.mode.label", defaultValue: "地图显示方式", table: "HiddenMap"
+        ))
+        .accessibilityValue(mode.title(language: language))
+        .accessibilityHint(language.string(
+            "hiddenMap.mode.hint", defaultValue: "切换地图显示方式。", table: "HiddenMap"
+        ))
     }
 }
 
@@ -195,7 +207,9 @@ struct NavigationPanelContent: View {
     static let topInset: CGFloat = NavigationPanelLayout.topPadding
     static let itemSpacing: CGFloat = NavigationPanelLayout.itemSpacing
 
+    @Environment(\.appLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var locale
     /// 读数区滚到底了没有：到底就不再提示「下面还有」。
     @State private var readingsAtBottom = false
 
@@ -320,19 +334,19 @@ struct NavigationPanelContent: View {
         let remainingSeconds = remainingSeconds()
         return VStack(spacing: 0) {
             row(
-                title: "到达时刻",
-                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds),
-                accessibility: "到达时刻 \(NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds))"
+                title: language.navigationString("nav.panel.arrival", "到达时刻"),
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
+                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
             row(
-                title: "分钟",
-                value: "\(NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds))",
-                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
+                title: language.navigationString("nav.panel.minutes", "分钟"),
+                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(locale)),
+                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds, language: language)
             )
             row(
-                title: "公里",
-                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
+                title: language.navigationString("nav.panel.kilometers", "公里"),
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language, locale: locale),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language, locale: locale)
             )
         }
     }
@@ -380,19 +394,19 @@ struct NavigationPanelContent: View {
 
         return HStack(spacing: 0) {
             stat(
-                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds),
-                title: "到达时刻",
-                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds)
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
+                title: language.navigationString("nav.panel.arrival", "到达时刻"),
+                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
             stat(
-                value: "\(NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds))",
-                title: "分钟",
-                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds)
+                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(locale)),
+                title: language.navigationString("nav.panel.minutes", "分钟"),
+                accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds, language: language)
             )
             stat(
-                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters),
-                title: "公里",
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters)
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language, locale: locale),
+                title: language.navigationString("nav.panel.kilometers", "公里"),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language, locale: locale)
             )
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -419,7 +433,7 @@ struct NavigationPanelContent: View {
                             } else {
                                 Image(systemName: "arrow.clockwise")
                             }
-                            Text("换一条")
+                            Text(language.navigationString("nav.refresh.action", "换一条"))
                         }
                         .font(.headline)
                         .frame(maxWidth: .infinity)
@@ -427,7 +441,7 @@ struct NavigationPanelContent: View {
                     .buttonStyle(.glass)
                     .controlSize(.large)
                     .disabled(navigation.isRefreshingRoute)
-                    .accessibilityHint("换一条新路线，起点在 200 米内")
+                    .accessibilityHint(language.navigationString("nav.refresh.hint", "换一条新路线，起点在 \(Int(NavigationGeometry.maximumStartDistance)) 米内"))
                 }
                 if let message = navigation.refreshMessage {
                     Text(message)
@@ -461,12 +475,19 @@ struct NavigationPanelContent: View {
 }
 
 /// 地图模式：显示地图 / 隐藏地图。图标跟着当前档换（一张地图 / 一只计时表）。
-enum NavigationPanelMode: String, CaseIterable, Identifiable {
-    case showsMap = "显示地图"
-    case hidesMap = "隐藏地图"
+enum NavigationPanelMode: CaseIterable, Identifiable {
+    case showsMap, hidesMap
 
     var id: Self { self }
-    var title: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .showsMap:
+            language.string("hiddenMap.mode.shown", defaultValue: "显示地图", table: "HiddenMap")
+        case .hidesMap:
+            language.string("hiddenMap.mode.hidden", defaultValue: "隐藏地图", table: "HiddenMap")
+        }
+    }
 
     /// 按钮图标画「现在是哪一档」：显示地图一张地图，隐藏地图一只计时表。
     var symbolName: String {
@@ -480,6 +501,7 @@ enum NavigationPanelMode: String, CaseIterable, Identifiable {
 }
 
 private struct EndWorkoutButton: View {
+    @Environment(\.appLanguage) private var language
     let action: () -> Void
     @State private var hasFinished = false
 
@@ -489,7 +511,7 @@ private struct EndWorkoutButton: View {
             hasFinished = true
             action()
         } label: {
-            Text("结束")
+            Text(language.navigationString("nav.end", "结束"))
                 .font(.headline)
                 .frame(maxWidth: .infinity)
         }

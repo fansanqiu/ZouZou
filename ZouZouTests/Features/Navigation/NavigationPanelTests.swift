@@ -59,6 +59,12 @@ struct NavigationPanelTests {
         #expect(NavigationPanelMetrics.kilometersLabel(meters: 3_740) == "3.7 公里")
     }
 
+    @Test func spokenMetricsUseSelectedLanguageAndMetricUnits() {
+        #expect(NavigationPanelMetrics.minutesLabel(seconds: 60, language: .english) == "1 minute")
+        #expect(NavigationPanelMetrics.minutesLabel(seconds: 120, language: .english) == "2 minutes")
+        #expect(NavigationPanelMetrics.kilometersLabel(meters: 3_740, language: .brazilianPortuguese) == "3,7 km")
+    }
+
     @Test func remainingTimeFollowsRemainingDistanceShare() {
         #expect(NavigationPanelMetrics.remainingSeconds(
             routeDuration: 1_200, distanceRemaining: 500, routeDistance: 1_000
@@ -491,11 +497,11 @@ struct NavigationPanelGrowthTests {
     }
 }
 
-/// 转向卡删掉「然后」那行之后的读屏文本：屏幕上和念白里都只剩距离与动作。
+/// 读屏保留距离和当前完整指令。
 struct NavigationCardCopyTests {
     // MARK: - 删「然后」行之后
 
-    @Test("屏幕上没有路名和「然后」，念白里也只念距离和动作")
+    @Test("读屏保留距离和当前指令，无后续步骤")
     func cardAccessibilityHasNoUpcomingStep() {
         #expect(NavigationCardCopy.accessibilityText(distance: 78, action: "右转") == "78 米，右转")
         #expect(NavigationCardCopy.accessibilityText(distance: 1200, action: "左转，进入南京东路") == "1.2 公里，左转，进入南京东路")
@@ -509,13 +515,10 @@ struct NavigationCardCopyTests {
         }
     }
 
-    @Test("路名不再进念白：拆出来的路名不出现在读屏里")
-    func cardAccessibilityDropsTheRoadName() {
-        let turn = NavigationTurnText(instruction: "右转进入福州路")
-        #expect(turn.road == "福州路")
-        let text = NavigationCardCopy.accessibilityText(distance: 20, action: turn.action)
-        #expect(text == "20 米，右转")
-        #expect(!text.contains("福州路"))
+    @Test("读屏保留当前指令中的路名")
+    func cardAccessibilityKeepsTheFullInstruction() {
+        let text = NavigationCardCopy.accessibilityText(distance: 20, action: "右转进入福州路")
+        #expect(text == "20 米，右转进入福州路")
     }
 
     @Test("没有距离时只念动作，不留前导逗号")

@@ -25,8 +25,32 @@ extension Place {
     /// 大头针所在位置现成的名字。
     static let pinName = "大头针这里"
 
+    static func unnamedPinTitle(language: AppLanguage) -> String {
+        language.string("place.unnamed_pin", defaultValue: "无名小路", table: "Planning")
+    }
+
+    func displayName(language: AppLanguage) -> String {
+        if isLoopRecord && name == Self.loopName {
+            return language.string("place.near_my_location", defaultValue: "我的位置附近", table: "Planning")
+        }
+        guard isPin else { return name }
+        switch name {
+        case Self.unnamedPinName: return Self.unnamedPinTitle(language: language)
+        case Self.pinName:
+            return language.string("place.dropped_pin", defaultValue: "大头针这里", table: "Planning")
+        default: return name
+        }
+    }
+
     /// 最近使用列表的副行：地址。地址为空时没有副行，只显示主行的地点名。
     var recentDetail: String? {
+        recentDetail(language: .simplifiedChinese)
+    }
+
+    func recentDetail(language: AppLanguage) -> String? {
+        if isLoopRecord && subtitle == "绕圈" {
+            return language.string("place.loop_detail", defaultValue: "绕圈", table: "Planning")
+        }
         let text = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }

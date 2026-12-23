@@ -14,13 +14,14 @@ enum VoiceVolume: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    /// 面板上的字：大 / 中 / 小 / 无。
-    var title: String {
+    var title: String { title(in: .simplifiedChinese) }
+
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .loud: "大"
-        case .medium: "中"
-        case .soft: "小"
-        case .off: "无"
+        case .loud: language.navigationString("nav.volume.loud", "大")
+        case .medium: language.navigationString("nav.volume.medium", "中")
+        case .soft: language.navigationString("nav.volume.soft", "小")
+        case .off: language.navigationString("nav.volume.off", "无")
         }
     }
 
@@ -56,22 +57,30 @@ enum VoiceVolume: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 换档确认：出声念的那一句（无档不出声）。
-    var confirmationText: String { "音量：\(title)" }
+    var confirmationText: String { confirmationText(in: .simplifiedChinese) }
+    var buttonAccessibilityValue: String { buttonAccessibilityValue(in: .simplifiedChinese) }
+    var accessibilityAnnouncementText: String { accessibilityAnnouncementText(in: .simplifiedChinese) }
+    static var accessibilityControlLabel: String { accessibilityControlLabel(in: .simplifiedChinese) }
+    static var accessibilityControlHint: String { accessibilityControlHint(in: .simplifiedChinese) }
 
-    // MARK: 读屏文案（Camo 定稿，一字不改）
-
-    static let accessibilityControlLabel = "音量"
-    static let accessibilityControlHint = "轻点两下切换"
-
-    /// 按钮读「音量，中。轻点两下切换。」：label + value + hint。
-    var buttonAccessibilityValue: String {
-        isSpeechEnabled ? title : "\(title)，播报已关闭，仍然会震动"
+    func confirmationText(in language: AppLanguage) -> String {
+        language.navigationString("nav.volume.confirmation", "音量：\(title(in: language))")
     }
 
-    /// 每次切档读屏主动念的这一句（Camo 定稿）。无档没有语音，全靠这句知道切成功了。
-    var accessibilityAnnouncementText: String {
-        "音量，\(buttonAccessibilityValue)"
+    static func accessibilityControlLabel(in language: AppLanguage) -> String {
+        language.navigationString("nav.volume.label", "音量")
+    }
+
+    static func accessibilityControlHint(in language: AppLanguage) -> String {
+        language.navigationString("nav.volume.hint", "轻点两下切换")
+    }
+
+    func buttonAccessibilityValue(in language: AppLanguage) -> String {
+        isSpeechEnabled ? title(in: language) : language.navigationString("nav.volume.muted", "无，播报已关闭，仍然会震动")
+    }
+
+    func accessibilityAnnouncementText(in language: AppLanguage) -> String {
+        language.navigationString("nav.volume.announcement", "音量，\(buttonAccessibilityValue(in: language))")
     }
 }
 
@@ -96,72 +105,12 @@ struct VoiceVolumeStore {
     }
 }
 
-/// 一条待播报的句子及其语音。标识符不可用时按语言请求系统语音。
+/// 一条待播报的句子：文本、音量比例、语音标识符和备用语言。
 struct SpeechUtterance: Equatable, Sendable {
     let text: String
     let volume: Float
     let voiceIdentifier: String?
     let voiceLanguage: String
-}
-
-enum NavigationSpeech {
-    case start, distance(Int), offRoute(Int), backOnRoute, rerouting, updated, fastest, rerouteFailed, arrived, refreshed
-
-    enum Language: String {
-        case zh, en, ja
-
-        init?(locale: String) {
-            self.init(rawValue: SystemSpeechVoice.languageCode(locale))
-        }
-    }
-
-    func text(in language: Language) -> String {
-        let copy: (zh: String, en: String, ja: String)
-        switch self {
-        case .start:
-            copy = ("开始导航", "Starting navigation.", "ナビを開始します。")
-        case .distance(let meters):
-            copy = ("前方 \(meters) 米", "In \(meters) meters", "\(meters)メートル先")
-        case .offRoute(let meters):
-            copy = ("已偏离路线，请返回，约 \(meters) 米", "Off route. Return to the route, about \(meters) meters away.",
-                    "ルートを外れました。約\(meters)メートル先のルートに戻ってください。")
-        case .backOnRoute:
-            copy = ("已回到路线", "Back on route.", "ルートに戻りました。")
-        case .rerouting:
-            copy = ("已偏离路线，正在重算路线", "Off route. Recalculating.", "ルートを外れました。再検索します。")
-        case .updated:
-            copy = ("路线已更新。", "Route updated.", "ルートを更新しました。")
-        case .fastest:
-            copy = ("已超出计划时长，改为最快路线", "Planned time exceeded. Taking the fastest route.",
-                    "予定時間を過ぎました。最速ルートに切り替えます。")
-        case .rerouteFailed:
-            copy = ("路线重算失败，请返回原路线", "Couldn't recalculate. Return to the original route.",
-                    "ルートを再検索できませんでした。元のルートに戻ってください。")
-        case .arrived:
-            copy = ("已到达目的地", "You've arrived at your destination.", "目的地に到着しました。")
-        case .refreshed:
-            copy = ("已换一条路线", "Switched to a different route.", "別のルートに切り替えました。")
-        }
-        return switch language {
-        case .zh: copy.zh
-        case .en: copy.en
-        case .ja: copy.ja
-        }
-    }
-
-    func text(in language: Language, then instruction: String?) -> String {
-        let prefix = text(in: language)
-        switch (self, language, instruction) {
-        case (.distance, .ja, let instruction): return prefix + "。" + (instruction ?? "")
-        case (.distance, .zh, let instruction?): return prefix + "，" + instruction
-        case (.distance, _, let instruction?): return prefix + ", " + instruction
-        case (.distance, _, nil): return prefix + "."
-        case (.updated, .zh, nil): return prefix + "继续沿路线前进"
-        case (_, _, nil): return prefix
-        case (_, .zh, let instruction?), (_, .ja, let instruction?): return prefix + instruction
-        case (_, _, let instruction?): return prefix + " " + instruction
-        }
-    }
 }
 
 /// 语音合成接缝：测试替身只记录真正开口的句子，不碰 AVFoundation。
@@ -208,11 +157,19 @@ enum SystemSpeechVoice {
     }
 
     static func language(of text: String) -> String? {
-        if let maneuver = NavigationTurnText.maneuver(for: text) { return maneuver.language }
+        let maneuver = NavigationTurnText.maneuver(for: text)
+        if let maneuver, maneuver.language != "zh" {
+            return maneuver.language
+        }
         let action = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if action.range(of: #"^(?:turn (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:onto|on|along|straight)|at the roundabout)\b"#,
+        if maneuver?.language == "zh"
+            || action.range(of: #"^(?:向?[左右][转轉]|(?:继续|繼續)?直行)"#, options: .regularExpression) != nil {
+            // 拆分动作和路名时会移除「進入」等能区分繁简的字。
+            let isTraditional = text.range(of: #"[轉繼]|進入|沿著|環島"#, options: .regularExpression) != nil
+            return isTraditional ? "zh-Hant" : "zh-Hans"
+        }
+        if action.range(of: #"^(?:(?:turn|keep) (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:onto|on|along|straight)|at the roundabout)\b"#,
                         options: .regularExpression) != nil { return "en" }
-        if action.range(of: #"^(?:向?[左右][转轉]|(?:继续|繼續)?直行)"#, options: .regularExpression) != nil { return "zh" }
         if action.range(of: #"[ぁ-ゖァ-ヺ]"#, options: .regularExpression) != nil { return "ja" }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
@@ -220,13 +177,18 @@ enum SystemSpeechVoice {
         return language.rawValue
     }
 
-    static func locale(for language: String, deviceLanguage: String) -> String {
+    static func locale(for language: String) -> String {
+        let tag = Locale.Language(identifier: language)
+        if tag.region != nil { return language }
+        if languageCode(language) == "zh" {
+            return tag.script == .hanTraditional ? "zh-TW" : "zh-CN"
+        }
         switch language {
-        case "zh-Hans", "zh-Hant", "zh": "zh-CN"
-        case languageCode(deviceLanguage): deviceLanguage
-        case "en": "en-US"
-        case "ja": "ja-JP"
-        default: language
+        case "en": return "en-US"
+        case "ja": return "ja-JP"
+        case "es": return "es-ES"
+        case "pt": return "pt-BR"
+        default: return language
         }
     }
 
@@ -234,18 +196,16 @@ enum SystemSpeechVoice {
         let code = languageCode(language)
         let matching = entries.filter { $0.isSystemBundled && languageCode($0.language) == code }
             .sorted { $0.identifier < $1.identifier }
-        func best(in voices: [Entry]) -> Entry? {
-            let exact = voices.first { $0.language.caseInsensitiveCompare(language) == .orderedSame }
-            if let exact { return exact }
-            if code == "zh" {
-                let script = Locale.Language(identifier: language).script
-                if let sameScript = voices.first(where: { Locale.Language(identifier: $0.language).script == script }) {
-                    return sameScript
-                }
+        let exact = matching.filter { $0.language.caseInsensitiveCompare(language) == .orderedSame }
+        let script = Locale.Language(identifier: language).script
+        let sameScript = matching.filter { Locale.Language(identifier: $0.language).script == script }
+        let candidateGroups = script == .hanTraditional ? [exact, sameScript] : [exact, sameScript, matching]
+        for candidates in candidateGroups {
+            if let voice = candidates.first(where: { $0.quality == .system }) ?? candidates.first {
+                return voice.identifier
             }
-            return voices.first
         }
-        return (best(in: matching.filter { $0.quality == .system }) ?? best(in: matching))?.identifier
+        return nil
     }
 
     /// 真机上的系统语音列表。
@@ -285,9 +245,9 @@ final class VoiceAnnouncer {
     @ObservationIgnored private let session: AudioSessionControlling
     @ObservationIgnored private let synthesizerFactory: () -> SpeechSynthesizing
     @ObservationIgnored private let voiceEntries: () -> [SystemSpeechVoice.Entry]
-    @ObservationIgnored private let deviceLanguage: () -> String
     @ObservationIgnored private var synthesizer: SpeechSynthesizing
     @ObservationIgnored private var isSessionActive = false
+    @ObservationIgnored private var isFinishingArrival = false
     /// 打断后置位：下一次播报前重建合成器、重新激活会话。
     @ObservationIgnored private var needsRecovery = false
     @ObservationIgnored private var interruptionObservers: [NSObjectProtocol] = []
@@ -296,8 +256,7 @@ final class VoiceAnnouncer {
         store: VoiceVolumeStore,
         session: AudioSessionControlling,
         synthesizerFactory: @escaping () -> SpeechSynthesizing,
-        voiceEntries: @escaping () -> [SystemSpeechVoice.Entry] = { SystemSpeechVoice.systemEntries() },
-        deviceLanguage: @escaping () -> String = { AVSpeechSynthesisVoice.currentLanguageCode() }
+        voiceEntries: @escaping () -> [SystemSpeechVoice.Entry] = { SystemSpeechVoice.systemEntries() }
     ) {
         self.store = store
         self.volume = store.volume
@@ -305,7 +264,6 @@ final class VoiceAnnouncer {
         self.synthesizerFactory = synthesizerFactory
         self.synthesizer = synthesizerFactory()
         self.voiceEntries = voiceEntries
-        self.deviceLanguage = deviceLanguage
         installSynthesizer(self.synthesizer)
     }
 
@@ -313,20 +271,19 @@ final class VoiceAnnouncer {
         store: VoiceVolumeStore,
         synthesizer: SpeechSynthesizing,
         session: AudioSessionControlling,
-        voiceEntries: @escaping () -> [SystemSpeechVoice.Entry] = { SystemSpeechVoice.systemEntries() },
-        deviceLanguage: @escaping () -> String = { AVSpeechSynthesisVoice.currentLanguageCode() }
+        voiceEntries: @escaping () -> [SystemSpeechVoice.Entry] = { SystemSpeechVoice.systemEntries() }
     ) {
         self.init(
             store: store,
             session: session,
             synthesizerFactory: { synthesizer },
-            voiceEntries: voiceEntries,
-            deviceLanguage: deviceLanguage
+            voiceEntries: voiceEntries
         )
     }
 
     /// 导航开始：备好音频会话。选「无」时不激活，免得白白压住别人的音乐。
     func prepareForAnnouncements() throws {
+        if isFinishingArrival { finish() }
         guard volume.isSpeechEnabled else { return }
         try session.activate()
         isSessionActive = true
@@ -343,63 +300,23 @@ final class VoiceAnnouncer {
 
     /// 点一下：切到下一档，并按新档念「音量：中」。无档不出声（震动由界面层负责）。
     @discardableResult
-    func cycleVolume() -> VoiceVolume {
+    func cycleVolume(language: AppLanguage = .simplifiedChinese) -> VoiceVolume {
         setVolume(volume.next)
-        announceConfirmation()
+        announceConfirmation(language: language)
         return volume
     }
 
     /// 按当前档念一遍档位确认。
-    func announceConfirmation() {
-        announce(volume.confirmationText, language: "zh-CN")
+    func announceConfirmation(language: AppLanguage = .simplifiedChinese) {
+        announce(volume.confirmationText(in: language), language: language.rawValue)
     }
 
-    /// 播一句。选「无」时什么都不做。
-    func announce(_ text: String, language: String? = nil) {
-        guard volume.isSpeechEnabled else { return }
-        let device = deviceLanguage()
-        let locale = SystemSpeechVoice.locale(for: language ?? SystemSpeechVoice.language(of: text) ?? device, deviceLanguage: device)
-        speak([utterance(text, locale: locale, voices: voiceEntries())])
+    func announce(_ text: String, language: String = "zh-CN") {
+        announce([(text, language)])
     }
 
-    func announce(_ prompt: NavigationSpeech, instruction: String? = nil, languageHint: String?) -> String {
-        let device = deviceLanguage()
-        let language = instruction.flatMap(SystemSpeechVoice.language) ?? languageHint ?? device
-        let instructionLocale = SystemSpeechVoice.locale(for: language, deviceLanguage: device)
-        let voices = volume.isSpeechEnabled ? voiceEntries() : []
-        let promptLocale = localizedPromptLocale(preferred: instructionLocale, device: device, voices: voices)
-        let copyLanguage = NavigationSpeech.Language(locale: promptLocale) ?? .en
-        if let instruction, copyLanguage != NavigationSpeech.Language(locale: instructionLocale) {
-            // 保留原指令的语言设置，让系统分别处理提示和路名。
-            let prefix = prompt.text(in: copyLanguage, then: nil)
-            speak([utterance(prefix, locale: promptLocale, voices: voices),
-                   utterance(instruction, locale: instructionLocale, voices: voices)])
-            return "\(prefix) \(instruction)"
-        }
-        let text = prompt.text(in: copyLanguage, then: instruction)
-        speak([utterance(text, locale: promptLocale, voices: voices)])
-        return text
-    }
-
-    private func localizedPromptLocale(preferred: String, device: String, voices: [SystemSpeechVoice.Entry]) -> String {
-        if NavigationSpeech.Language(locale: preferred) != nil { return preferred }
-        let supported = [device, "en-US", "zh-CN", "ja-JP"]
-            .filter { NavigationSpeech.Language(locale: $0) != nil }
-        if let available = supported.first(where: { SystemSpeechVoice.preferredIdentifier(from: voices, language: $0) != nil }) {
-            return available
-        }
-        return NavigationSpeech.Language(locale: device) != nil ? device : supported.first ?? "en-US"
-    }
-
-    private func utterance(_ text: String, locale: String, voices: [SystemSpeechVoice.Entry]) -> SpeechUtterance {
-        SpeechUtterance(text: text, volume: volume.ratio,
-                        voiceIdentifier: SystemSpeechVoice.preferredIdentifier(from: voices, language: locale),
-                        voiceLanguage: locale)
-    }
-
-    private func speak(_ utterances: [SpeechUtterance]) {
-        guard volume.isSpeechEnabled else { return }
-        guard recoverIfNeeded() else { return }
+    func announce(_ parts: [(text: String, language: String)]) {
+        guard !isFinishingArrival, volume.isSpeechEnabled, recoverIfNeeded() else { return }
         if !isSessionActive {
             do {
                 try session.activate()
@@ -408,19 +325,37 @@ final class VoiceAnnouncer {
                 return
             }
         }
-        for utterance in utterances { synthesizer.speak(utterance) }
+        let voices = voiceEntries()
+        for (text, language) in parts {
+            let locale = SystemSpeechVoice.locale(for: language)
+            synthesizer.speak(SpeechUtterance(
+                text: text,
+                volume: volume.ratio,
+                voiceIdentifier: SystemSpeechVoice.preferredIdentifier(from: voices, language: locale),
+                voiceLanguage: locale
+            ))
+        }
+    }
+
+    /// 到达提示替换尚未播完的导航指令，播完后释放会话。
+    func announceArrival(_ text: String, language: String) {
+        if synthesizer.isSpeaking { synthesizer.stop() }
+        announce(text, language: language)
+        isFinishingArrival = synthesizer.isSpeaking
+        releaseSessionWhenIdle()
     }
 
     /// 导航结束：停声、释放音频会话。
     func finish() {
-        synthesizer.stop()
-        isSessionActive = false
+        isFinishingArrival = false
         needsRecovery = false
-        session.deactivate()
+        synthesizer.stop()
+        releaseSessionWhenIdle()
     }
 
     /// 打断开始：停掉正在说的，记下需要恢复；被截断的句子不重播。
     func handleInterruptionBegan() {
+        isFinishingArrival = false
         if synthesizer.isSpeaking {
             synthesizer.stop()
         }
@@ -489,7 +424,8 @@ final class VoiceAnnouncer {
     }
 
     private func synthesizerDidFinish() {
-        guard !volume.isSpeechEnabled else { return }
+        guard !synthesizer.isSpeaking, isFinishingArrival || !volume.isSpeechEnabled else { return }
+        isFinishingArrival = false
         releaseSessionWhenIdle()
     }
 
@@ -517,8 +453,7 @@ extension VoiceAnnouncer {
             store: VoiceVolumeStore(preferences: UserDefaults(suiteName: "VoiceAnnouncer.silent.\(UUID().uuidString)") ?? .standard),
             session: SilentAudioSession(),
             synthesizerFactory: { SilentSpeechSynthesizer() },
-            voiceEntries: { [] },
-            deviceLanguage: { "zh-CN" }
+            voiceEntries: { [] }
         )
     }
 }
@@ -541,7 +476,7 @@ private final class SilentAudioSession: AudioSessionControlling {
 @MainActor
 final class SystemSpeechSynthesizer: NSObject, SpeechSynthesizing, @preconcurrency AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
-    private var pending = 0
+    private var pending: Set<ObjectIdentifier> = []
     var onFinishSpeaking: (() -> Void)?
 
     override init() {
@@ -549,7 +484,7 @@ final class SystemSpeechSynthesizer: NSObject, SpeechSynthesizing, @preconcurren
         synthesizer.delegate = self
     }
 
-    var isSpeaking: Bool { pending > 0 }
+    var isSpeaking: Bool { !pending.isEmpty }
 
     func speak(_ utterance: SpeechUtterance) {
         let speech = AVSpeechUtterance(string: utterance.text)
@@ -561,25 +496,25 @@ final class SystemSpeechSynthesizer: NSObject, SpeechSynthesizing, @preconcurren
         }
         speech.volume = utterance.volume
         speech.rate = 0.48
-        pending += 1
+        pending.insert(ObjectIdentifier(speech))
         synthesizer.speak(speech)
     }
 
     func stop() {
+        pending.removeAll()
         synthesizer.stopSpeaking(at: .immediate)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        utteranceEnded()
+        utteranceEnded(utterance)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        utteranceEnded()
+        utteranceEnded(utterance)
     }
 
-    private func utteranceEnded() {
-        pending = max(0, pending - 1)
-        if pending == 0 { onFinishSpeaking?() }
+    private func utteranceEnded(_ utterance: AVSpeechUtterance) {
+        if pending.remove(ObjectIdentifier(utterance)) != nil, pending.isEmpty { onFinishSpeaking?() }
     }
 }
 

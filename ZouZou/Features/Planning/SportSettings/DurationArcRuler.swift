@@ -22,6 +22,7 @@ struct DurationArcRuler: View {
     private static let deceleration = 0.996
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appLanguage) private var language
     /// 拖动、惯性或过渡动画期间的实时值；为 nil 时跟随 `minutes`。
     @State private var live: Double?
     @State private var dragStart: Double?
@@ -83,8 +84,8 @@ struct DurationArcRuler: View {
         }
         .onDisappear { stopMotion() }
         .accessibilityElement()
-        .accessibilityLabel("期望总耗时")
-        .accessibilityValue(TargetDuration.label(Int(shown.rounded())))
+        .accessibilityLabel(language.string("sport.target_duration", defaultValue: "期望总耗时", table: "Planning"))
+        .accessibilityValue(TargetDuration.label(Int(shown.rounded()), language: language))
         .accessibilityAdjustableAction { direction in adjust(direction) }
         .accessibilityIdentifier("duration-ruler")
     }
@@ -294,9 +295,9 @@ struct DurationLinearTickStyle: Equatable {
     let labelOpacity: Double
 
     /// 整十刻度的显示文案：整点标 `1h`、`2h`…，其余按当前小时内分钟数循环标 `10`–`50`。
-    static func label(for minute: Int) -> String {
+    static func label(for minute: Int, language: AppLanguage = .simplifiedChinese) -> String {
         if minute > 0, minute.isMultiple(of: 60) {
-            return "\(minute / 60)h"
+            return language.string("sport.ruler_hour", defaultValue: "\(minute / 60)h", table: "Planning")
         }
         return "\(minute % 60)"
     }
@@ -337,6 +338,7 @@ private struct LinearLensTicksCanvas: View {
     let value: Double
     let minimum: Int
     let upper: Double
+    @Environment(\.appLanguage) private var language
 
     /// 所有刻度共享的水平底线 Y 坐标（随热区顶部减少 16pt 上移；指针底部略微向下探出 3pt 至 y = 95）。
     private static let baselineY: Double = 92
@@ -350,6 +352,7 @@ private struct LinearLensTicksCanvas: View {
     private static let lensSigma: Double = 2.6
 
     var body: some View {
+        let language = language
         Canvas { context, size in
             let centerX = Double(size.width) / 2
             let halfSpan = (Double(size.width) / 2 + 28) / Self.baseSpacing
@@ -374,7 +377,7 @@ private struct LinearLensTicksCanvas: View {
                 )
 
                 if minute.isMultiple(of: 10) {
-                    let label = DurationLinearTickStyle.label(for: minute)
+                    let label = DurationLinearTickStyle.label(for: minute, language: language)
                     let text = context.resolve(
                         Text(label)
                             .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())

@@ -66,3 +66,17 @@ struct NavigationTurnText: Equatable, Sendable {
         text.range(of: pattern, options: .regularExpression) != nil
     }
 }
+
+extension AppLanguage {
+    func navigationString(_ key: StaticString, _ defaultValue: String.LocalizationValue) -> String {
+        string(key, defaultValue: defaultValue, table: "Navigation")
+    }
+
+    func navigationStart(for activity: Activity) -> String {
+        switch activity {
+        case .walking: navigationString("nav.start.walking", "开始散步导航，沿路线前进")
+        case .running: navigationString("nav.start.running", "开始跑步导航，沿路线前进")
+        case .cycling: navigationString("nav.start.cycling", "开始骑行导航，沿路线前进")
+        }
+    }
+}

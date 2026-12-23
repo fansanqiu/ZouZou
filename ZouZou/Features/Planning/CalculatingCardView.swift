@@ -6,7 +6,7 @@ struct CalculatingCardView: View {
     /// 取消（或失败后返回）：回到运动设置，地点、运动方式和时长都保留。
     let cancel: () -> Void
     let retry: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appLanguage) private var language
 
     var body: some View {
         VStack(spacing: 14) {
@@ -25,22 +25,23 @@ struct CalculatingCardView: View {
     }
 
     private var calculatingContent: some View {
-        Group {
+        let duration = Formatting.minutes(model.durationMinutes, language: language)
+        return Group {
             ProgressView()
                 .controlSize(.large)
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
-                Text("正在找一条 \(model.durationMinutes) 分钟的路线")
+                Text(language.string("plan.calculating", defaultValue: "正在找一条 \(duration)的路线", table: "Planning"))
                     .font(.headline)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("一般一两秒")
+                Text(language.string("plan.usual_wait", defaultValue: "一般一两秒", table: "Planning"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
             Button(action: cancel) {
-                Text("取消")
+                Text(language.string("plan.cancel", defaultValue: "取消", table: "Planning"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -58,9 +59,9 @@ struct CalculatingCardView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
-                Text("没算出路线")
+                Text(language.string("plan.failed", defaultValue: "没算出路线", table: "Planning"))
                     .font(.headline)
-                if let reason = model.errorMessage {
+                if let reason = model.errorMessage(language: language) {
                     Text(reason)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -71,7 +72,7 @@ struct CalculatingCardView: View {
             .accessibilityElement(children: .combine)
             if model.canRetryCalculation {
                 Button(action: retry) {
-                    Text("重试")
+                    Text(language.string("plan.retry", defaultValue: "重试", table: "Planning"))
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 54)
@@ -80,7 +81,7 @@ struct CalculatingCardView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button("返回设置", action: cancel)
+            Button(language.string("plan.back_to_settings", defaultValue: "返回设置", table: "Planning"), action: cancel)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(minHeight: 44)

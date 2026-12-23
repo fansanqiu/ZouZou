@@ -8,8 +8,28 @@ final class RouteMapDrawing {
     private var endpoints: [Endpoint] = []
     private var destinationPin: DestinationPin?
     private var lastSelection: UUID?
+    private var language: AppLanguage = .simplifiedChinese
     private(set) var geometry: PlannerMapPreviewFitKey.Geometry?
     private(set) var fitPoints: [Coordinate] = []
+
+    private var destinationTitle: String {
+        language.string("map.destination", defaultValue: "终点", table: "Planning")
+    }
+
+    func updateAccessibility(language: AppLanguage, on map: MKMapView) {
+        guard self.language != language else { return }
+        self.language = language
+        for annotation in endpoints {
+            annotation.title = destinationTitle
+            if let view = map.view(for: annotation) { labelDestination(view) }
+        }
+        if let destinationPin, let view = map.view(for: destinationPin) { labelDestination(view) }
+    }
+
+    private func labelDestination(_ view: MKAnnotationView) {
+        view.accessibilityLabel = destinationTitle
+        view.accessibilityLanguage = language.rawValue
+    }
 
     func update(routes: [RouteCandidate], selectedRouteID: UUID?, origin: Coordinate?, destination: Coordinate?,
                 destinationPin: Coordinate?, on map: MKMapView) -> Bool {
@@ -51,7 +71,7 @@ final class RouteMapDrawing {
                 guard let coordinate else { return nil }
                 let annotation = Endpoint()
                 annotation.coordinate = MapKitCoordinates.toMap(coordinate)
-                annotation.title = "终点"
+                annotation.title = destinationTitle
                 return annotation
             }
             map.addAnnotations(endpoints)
@@ -109,7 +129,7 @@ final class RouteMapDrawing {
             view.zPriority = .max
             view.displayPriority = .required
             view.isAccessibilityElement = true
-            view.accessibilityLabel = "终点"
+            labelDestination(view)
             return view
         }
         guard let endpoint = annotation as? Endpoint else { return nil }
@@ -130,7 +150,7 @@ final class RouteMapDrawing {
         // 终点圆点置于当前位置蓝点之下，绕圈起点/终点重合时不遮挡蓝点。
         view.zPriority = .min
         view.isAccessibilityElement = destinationPin == nil
-        view.accessibilityLabel = endpoint.title
+        labelDestination(view)
         return view
     }
 

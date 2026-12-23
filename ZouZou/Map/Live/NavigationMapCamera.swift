@@ -56,11 +56,11 @@ struct NavigationCameraMachine: Equatable, Sendable {
         }
 
         /// 旁白读当前状态（按钮名固定是「回到当前位置」，状态放 value）。
-        var locateValue: String {
+        func locateValue(in language: AppLanguage) -> String {
             switch self {
-            case .following: "跟随中"
-            case .overview: "总览中"
-            case .manual: "已调整视角"
+            case .following: language.navigationString("nav.camera.following", "跟随中")
+            case .overview: language.navigationString("nav.camera.overview", "总览中")
+            case .manual: language.navigationString("nav.camera.manual", "已调整视角")
             }
         }
 

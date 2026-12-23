@@ -40,10 +40,10 @@ enum HiddenMapReminderPlan {
         max(0, HiddenMapReminder.deadlineSeconds(durationSeconds: durationSeconds) - elapsed)
     }
 
-    static func content(durationSeconds: TimeInterval) -> ReminderNotificationContent {
+    static func content(durationSeconds: TimeInterval, language: AppLanguage) -> ReminderNotificationContent {
         ReminderNotificationContent(
-            title: HiddenMapReminder.bannerTitle,
-            body: HiddenMapReminder.bannerBody(durationSeconds: durationSeconds)
+            title: language.string("hiddenMap.reminder.title", defaultValue: "该往回走了", table: "HiddenMap"),
+            body: HiddenMapReminder.bannerBody(durationSeconds: durationSeconds, language: language)
         )
     }
 }

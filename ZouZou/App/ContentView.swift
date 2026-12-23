@@ -22,9 +22,9 @@ struct ContentView: View {
     @State private var centerTarget: PickerCameraTarget?
     /// 每次主动聚焦加一，即使目标坐标和上次一样也要响应。
     @State private var pickerFocusRequest = 0
-    @State private var pickerFocusAnnouncement: String?
+    @State private var pickerRecenterIsApproximate: Bool?
     @State private var isWaitingForRecenter = false
-    @State private var recenterError: String?
+    @State private var recenterError: AppError?
     @State private var recenterPlacement = RecenterButtonPlacement()
     @State private var isWideLayout = false
     @State private var showingUserCenter = false
@@ -64,10 +64,13 @@ struct ContentView: View {
     }
     /// 过场已在覆盖层底下挂载实时导航：到这一步才撤运动设置面板、清规划候选路线。
     @State private var startTransitionCovered = false
+    @Environment(\.appLanguage) private var navigationLanguage
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appLanguage) private var planningLanguage
+    @Environment(\.locale) private var locale
 
     init() {
         // 定位和地图读同一个 LocationService：这里建一次，两边共用。
@@ -140,12 +143,12 @@ struct ContentView: View {
     private var modelAlertMessage: String? {
         switch model.page {
         case .calculating, .failed: nil
-        case .home: model.errorMessage ?? picker.errorMessage
-        case .settings: model.errorMessage
+        case .home: model.errorMessage(language: planningLanguage) ?? picker.errorMessage(language: planningLanguage)
+        case .settings: model.errorMessage(language: planningLanguage)
         }
     }
     private var hasError: Bool {
-        recenterError != nil || modelAlertMessage != nil || location.errorMessage != nil || navigation.errorMessage != nil
+        recenterError != nil || modelAlertMessage != nil || location.error != nil || navigation.errorMessage != nil
     }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
@@ -183,9 +186,12 @@ struct ContentView: View {
 
     private var sensoryContent: some View {
         layoutContent
+        .onChange(of: navigationLanguage, initial: true) { _, language in
+            navigation.language = language
+        }
         // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
         .onChange(of: navigation.state) { _, state in
-            if state == .arrived { finishNavigation() }
+            if state == .arrived { finishNavigation(preservingArrivalAnnouncement: true) }
         }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: model.selectedPlace)
@@ -233,7 +239,7 @@ struct ContentView: View {
             do { try await Task.sleep(for: .seconds(9)) } catch { return }
             guard isWaitingForRecenter, canRecenter else { return }
             isWaitingForRecenter = false
-            recenterError = "暂时无法获取当前位置，请稍后再试。"
+            recenterError = .recenterLocationUnavailable
         }
         .onChange(of: location.authorizationStatus) { _, status in
             if status == .denied || status == .restricted { clearAwaitingAuthorization() }
@@ -479,7 +485,7 @@ struct ContentView: View {
                     navigation: navigation,
                     reminder: reminder,
                     reminderDurationSeconds: hiddenMapDurationSeconds,
-                    finish: finishNavigation,
+                    finish: { finishNavigation() },
                     sweepCoordinator: sweepCoordinator
                 )
             }
@@ -494,8 +500,10 @@ struct ContentView: View {
 
     private var mapLayer: some View {
         mapView
-        .accessibilityLabel("路线地图")
-        .accessibilityHint(isPickingDestination ? "拖动地图，把大头针移到终点" : "显示起点、终点和路线")
+        .accessibilityLabel(planningLanguage.string("map.route_map", defaultValue: "路线地图", table: "Planning"))
+        .accessibilityHint(isPickingDestination
+            ? planningLanguage.string("map.pick_destination_hint", defaultValue: "拖动地图，把大头针移到终点", table: "Planning")
+            : planningLanguage.string("map.route_hint", defaultValue: "显示起点、终点和路线", table: "Planning"))
         .ignoresSafeArea(.container, edges: isWideLayout ? [] : .all)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         // 隐藏地图：整屏用系统背景色盖住地图与路线，只留面板继续计时。
@@ -564,7 +572,7 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .top) {
-            if showsLocationNoticeButton, let notice = model.locationNotice {
+            if showsLocationNoticeButton, let notice = model.locationNotice(language: planningLanguage) {
                 locationNoticeButton(notice)
                     .padding(.top, isWideLayout ? 12 : geometry.topSafeInset + 8)
                     .transition(slide(from: .top))
@@ -599,10 +607,11 @@ struct ContentView: View {
             destinationPin: model.destinationPinCoordinate,
             showsUserLocation: LocationService.shouldUpdate(authorization: location.authorizationStatus),
             showsCenterPin: isPickingDestination,
-            centerPinAccessibilityName: isPickingDestination ? model.pinPlace.name : nil,
+            centerPinAccessibilityName: isPickingDestination ? picker.pinAddress.resolvedName : nil,
             centerTarget: centerTarget,
+            language: planningLanguage,
             pickerFocusRequest: pickerFocusRequest,
-            pickerFocusAnnouncement: pickerFocusAnnouncement,
+            pickerRecenterIsApproximate: pickerRecenterIsApproximate,
             followsUser: navigation.isActive, navigationCamera: navigationCamera.mode,
             navigationOverviewBox: navigation.route.flatMap {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
@@ -697,8 +706,8 @@ struct ContentView: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-        .accessibilityLabel(Text(verbatim: "\(notice.entryLabel)，\(notice.detail)"))
-        .accessibilityHint("查看开启定位服务的说明")
+        .accessibilityLabel(planningLanguage.string("location.notice_accessibility_label", defaultValue: "\(notice.entryLabel)，\(notice.detail)", table: "Planning"))
+        .accessibilityHint(planningLanguage.string("location.open_notice_hint", defaultValue: "查看开启定位服务的说明", table: "Planning"))
     }
 
     private func openAppSettings() {
@@ -709,13 +718,14 @@ struct ContentView: View {
     // MARK: - Actions
 
     private var errorText: String {
-        recenterError ?? modelAlertMessage ?? location.errorMessage ?? navigation.errorMessage ?? "未知错误"
+        recenterError?.description(language: planningLanguage) ?? modelAlertMessage ?? location.error?.description(language: planningLanguage)
+            ?? navigation.errorMessage ?? planningLanguage.string("error.unknown", defaultValue: "未知错误", table: "Planning")
     }
 
     private func clearErrors() {
         recenterError = nil
-        model.errorMessage = nil
-        picker.errorMessage = nil
+        model.clearError()
+        picker.clearError()
         location.clearError()
         navigation.clearError()
     }
@@ -813,8 +823,7 @@ struct ContentView: View {
             isWaitingForRecenter = false
             picker.mapWillMove()
             centerTarget = PickerCameraTarget(coordinate: coordinate)
-            pickerFocusAnnouncement = location.accuracyAuthorization == .reducedAccuracy
-                ? "已回到大致位置" : "已回到当前位置"
+            pickerRecenterIsApproximate = location.accuracyAuthorization == .reducedAccuracy
             pickerFocusRequest += 1
         case .denied, .restricted, .servicesOff:
             isWaitingForRecenter = false
@@ -851,7 +860,7 @@ struct ContentView: View {
 
     private func movePicker(to coordinate: Coordinate) {
         isWaitingForRecenter = false
-        pickerFocusAnnouncement = nil
+        pickerRecenterIsApproximate = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = Self.peekDetent }
         centerTarget = PickerCameraTarget(coordinate: coordinate)
@@ -866,7 +875,7 @@ struct ContentView: View {
             return
         }
         isWaitingForRecenter = false
-        pickerFocusAnnouncement = nil
+        pickerRecenterIsApproximate = nil
         isDestinationFocused = false
         centerTarget = PickerCameraTarget(coordinate: place.coordinate)
         pickerFocusRequest += 1
@@ -902,7 +911,11 @@ struct ContentView: View {
             fallbackSource: source,
             settleDelay: .zero,
             // 系统按钮留在快照里随画面一同聚拢，不再叠一层自定义保留按钮。
-            overlayOptions: LiquidGlassSweepOverlayOptions(cancelAnchorID: LiquidGlassSweepID.settingsBackCancel),
+            overlayOptions: LiquidGlassSweepOverlayOptions(
+                cancelAnchorID: LiquidGlassSweepID.settingsBackCancel,
+                language: planningLanguage,
+                locale: locale
+            ),
             prepareReveal: {
                 didMountNavigation = await prepareNavigationRevealUnderOverlay()
                 return didMountNavigation
@@ -1016,7 +1029,7 @@ struct ContentView: View {
     }
 
     /// 结束或到达：先记下小结（导航停止会清空这些状态），再停导航并显示小结。
-    private func finishNavigation() {
+    private func finishNavigation(preservingArrivalAnnouncement: Bool = false) {
         guard navigation.isActive else { return }
         // 若定位已判定到达，即使点按先于 onChange 被处理，也按到达记录。
         let arrived = navigation.state == .arrived
@@ -1046,7 +1059,7 @@ struct ContentView: View {
                 Task.detached(priority: .utility) { try? HistoryStore().append(summary) }
             }
         }
-        navigation.stop()
+        navigation.stop(preservingArrivalAnnouncement: preservingArrivalAnnouncement)
     }
 
     /// 抽文案、判断节日。
@@ -1072,4 +1085,13 @@ struct ContentView: View {
     }
 }
 
-#Preview { ContentView() }
+#Preview {
+    @Previewable @State var preference = AppLanguagePreference(
+        defaults: UserDefaults(suiteName: "ZouZou.Preview") ?? .standard
+    )
+    let language = preference.effectiveLanguage
+    ContentView()
+        .environment(preference)
+        .environment(\.appLanguage, language)
+        .environment(\.locale, preference.effectiveLocale)
+}

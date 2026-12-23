@@ -10,6 +10,7 @@ struct SportSettingsView: View {
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.appLanguage) private var language
     @State private var liveMinutes: Double?
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
@@ -34,8 +35,8 @@ struct SportSettingsView: View {
         // iOS 26 浮动玻璃弹窗底部已脱离屏幕边缘；忽略底部安全区并将内容底边锚定到弹窗底部，
         // 确保「开始」按钮底边距与左右边距同样保持精确 20pt。
         .ignoresSafeArea(.container, edges: .bottom)
-        .navigationTitle("运动设置")
-        .navigationSubtitle(model.settingsSubtitle ?? "")
+        .navigationTitle(language.string("sport.settings", defaultValue: "运动设置", table: "Planning"))
+        .navigationSubtitle(model.settingsSubtitle(language: language) ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
@@ -44,7 +45,7 @@ struct SportSettingsView: View {
                     close()
                 }
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
-                .accessibilityLabel("关闭运动设置")
+                .accessibilityLabel(language.string("sport.close_settings", defaultValue: "关闭运动设置", table: "Planning"))
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
@@ -70,7 +71,7 @@ struct SportSettingsView: View {
     private var confirmButton: some View {
         // 系统 primary 按钮：与其它页的主操作同一个样式，过场仍从这颗按钮起卷。
         Button(action: confirmDurationSettings) {
-            Text("开始")
+            Text(language.string("sport.start", defaultValue: "开始", table: "Planning"))
                 .font(.headline)
                 .frame(maxWidth: .infinity)
         }
@@ -84,11 +85,14 @@ struct SportSettingsView: View {
         .accessibilityHint(confirmHint)
     }
 
-    private var confirmHint: LocalizedStringKey {
-        if model.origin == nil { return "正在找你的位置" }
-        if model.settingsFloor == .loading { return "正在算最短时间" }
-        guard model.canConfirmSettings else { return "正在找你的位置" }
-        return "按这些设置找路线"
+    private var confirmHint: String {
+        if model.origin != nil, model.settingsFloor == .loading {
+            return language.string("sport.calculating_minimum_hint", defaultValue: "正在算最短时间", table: "Planning")
+        }
+        if model.canConfirmSettings {
+            return language.string("sport.start_hint", defaultValue: "按这些设置找路线", table: "Planning")
+        }
+        return language.string("location.finding_current_hint", defaultValue: "正在找你的位置", table: "Planning")
     }
 
     private func confirmDurationSettings() {
@@ -99,11 +103,11 @@ struct SportSettingsView: View {
 
     /// 散步 / 跑步 / 骑行：系统分段控制器，等宽一行。最大字号下不另做回退形态，接受截断（1.3 有意收窄）。
     private var sports: some View {
-        Picker("运动方式", selection: Binding(
+        Picker(language.string("sport.activity", defaultValue: "运动方式", table: "Planning"), selection: Binding(
             get: { model.activity },
             set: { model.chooseActivity($0) }
         )) {
-            ForEach(Activity.allCases) { Text($0.title).tag($0) }
+            ForEach(Activity.allCases) { Text($0.title(language: language)).tag($0) }
         }
         .pickerStyle(.segmented)
     }
@@ -126,7 +130,7 @@ struct SportSettingsView: View {
             .padding(.horizontal, -horizontalInset)
             .opacity(model.canAdjustDuration ? 1 : 0.4)
             .animation(.easeOut(duration: 0.2), value: model.canAdjustDuration)
-            if let rangeText = model.durationRangeText {
+            if let rangeText = model.durationRangeText(language: language) {
                 HStack(spacing: 6) {
                     if model.settingsFloor == .loading {
                         ProgressView().controlSize(.small)
