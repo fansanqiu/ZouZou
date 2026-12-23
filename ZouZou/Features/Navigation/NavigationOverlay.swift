@@ -6,6 +6,7 @@ import SwiftUI
 struct NavigationCard: View {
     let navigation: NavigationController
     @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 字号跟随系统放大，但有上限：走的时候最该看清的是「往哪拐、还有多远」。
@@ -52,7 +53,7 @@ struct NavigationCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 if let distance = displayedDistance {
-                    Text(NavigationPanelMetrics.distanceLabel(meters: distance, language: language))
+                    Text(NavigationPanelMetrics.distanceLabel(meters: distance, language: language, locale: locale))
                         .font(.system(size: scaledDistanceSize, weight: .bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: distance))
@@ -85,7 +86,7 @@ struct NavigationCard: View {
     }
 
     private var accessibilityText: String {
-        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: instruction, language: language)
+        NavigationCardCopy.accessibilityText(distance: displayedDistance, action: instruction, language: language, locale: locale)
     }
 
     private var turnSymbol: String {
@@ -112,10 +113,10 @@ private struct GlassCardSurface<S: Shape>: ViewModifier {
 /// 转向卡的读屏文本按界面语言读距离，并保留当前动作。
 enum NavigationCardCopy {
     static func accessibilityText(
-        distance: Double?, action: String, language: AppLanguage = .simplifiedChinese
+        distance: Double?, action: String, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil
     ) -> String {
         guard let distance else { return action }
-        let distanceText = NavigationPanelMetrics.distanceLabel(meters: distance, language: language)
+        let distanceText = NavigationPanelMetrics.distanceLabel(meters: distance, language: language, locale: locale)
         return language.navigationString("nav.card.accessibility", "\(distanceText)，\(action)")
     }
 }
@@ -208,6 +209,7 @@ struct NavigationPanelContent: View {
 
     @Environment(\.appLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var locale
     /// 读数区滚到底了没有：到底就不再提示「下面还有」。
     @State private var readingsAtBottom = false
 
@@ -333,18 +335,18 @@ struct NavigationPanelContent: View {
         return VStack(spacing: 0) {
             row(
                 title: language.navigationString("nav.panel.arrival", "到达时刻"),
-                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language),
-                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language)
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
+                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
             row(
                 title: language.navigationString("nav.panel.minutes", "分钟"),
-                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(language.locale)),
+                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(locale)),
                 accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds, language: language)
             )
             row(
                 title: language.navigationString("nav.panel.kilometers", "公里"),
-                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language),
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language)
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language, locale: locale),
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language, locale: locale)
             )
         }
     }
@@ -392,19 +394,19 @@ struct NavigationPanelContent: View {
 
         return HStack(spacing: 0) {
             stat(
-                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language),
+                value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
                 title: language.navigationString("nav.panel.arrival", "到达时刻"),
-                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language)
+                accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
             stat(
-                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(language.locale)),
+                value: NavigationPanelMetrics.remainingMinutes(seconds: remainingSeconds).formatted(.number.grouping(.never).locale(locale)),
                 title: language.navigationString("nav.panel.minutes", "分钟"),
                 accessibility: NavigationPanelMetrics.minutesLabel(seconds: remainingSeconds, language: language)
             )
             stat(
-                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language),
+                value: NavigationPanelMetrics.kilometersText(meters: remainingMeters, language: language, locale: locale),
                 title: language.navigationString("nav.panel.kilometers", "公里"),
-                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language)
+                accessibility: NavigationPanelMetrics.kilometersLabel(meters: remainingMeters, language: language, locale: locale)
             )
         }
         .frame(maxWidth: .infinity, alignment: .center)

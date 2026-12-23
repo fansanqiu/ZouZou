@@ -157,17 +157,19 @@ enum SystemSpeechVoice {
     }
 
     static func language(of text: String) -> String? {
-        if let maneuver = NavigationTurnText.maneuver(for: text) {
-            if maneuver.language == "zh" {
-                let action = NavigationTurnText(instruction: text).action
-                return action.range(of: #"[轉繼]"#, options: .regularExpression) == nil ? "zh-Hans" : "zh-Hant"
-            }
+        let maneuver = NavigationTurnText.maneuver(for: text)
+        if let maneuver, maneuver.language != "zh" {
             return maneuver.language
         }
         let action = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if action.range(of: #"^(?:turn (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:onto|on|along|straight)|at the roundabout)\b"#,
+        if maneuver?.language == "zh"
+            || action.range(of: #"^(?:向?[左右][转轉]|(?:继续|繼續)?直行)"#, options: .regularExpression) != nil {
+            // 拆分动作和路名时会移除「進入」等能区分繁简的字。
+            let isTraditional = text.range(of: #"[轉繼]|進入|沿著|環島"#, options: .regularExpression) != nil
+            return isTraditional ? "zh-Hant" : "zh-Hans"
+        }
+        if action.range(of: #"^(?:(?:turn|keep) (?:left|right)|take a (?:left|right)|head (?:north|south|east|west)|continue (?:onto|on|along|straight)|at the roundabout)\b"#,
                         options: .regularExpression) != nil { return "en" }
-        if action.range(of: #"^(?:向?[左右][转轉]|(?:继续|繼續)?直行)"#, options: .regularExpression) != nil { return "zh" }
         if action.range(of: #"[ぁ-ゖァ-ヺ]"#, options: .regularExpression) != nil { return "ja" }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
@@ -197,7 +199,8 @@ enum SystemSpeechVoice {
         let exact = matching.filter { $0.language.caseInsensitiveCompare(language) == .orderedSame }
         let script = Locale.Language(identifier: language).script
         let sameScript = matching.filter { Locale.Language(identifier: $0.language).script == script }
-        for candidates in [exact, sameScript, matching] {
+        let candidateGroups = script == .hanTraditional ? [exact, sameScript] : [exact, sameScript, matching]
+        for candidates in candidateGroups {
             if let voice = candidates.first(where: { $0.quality == .system }) ?? candidates.first {
                 return voice.identifier
             }
@@ -244,6 +247,7 @@ final class VoiceAnnouncer {
     @ObservationIgnored private let voiceEntries: () -> [SystemSpeechVoice.Entry]
     @ObservationIgnored private var synthesizer: SpeechSynthesizing
     @ObservationIgnored private var isSessionActive = false
+    @ObservationIgnored private var isFinishingArrival = false
     /// 打断后置位：下一次播报前重建合成器、重新激活会话。
     @ObservationIgnored private var needsRecovery = false
     @ObservationIgnored private var interruptionObservers: [NSObjectProtocol] = []
@@ -279,6 +283,7 @@ final class VoiceAnnouncer {
 
     /// 导航开始：备好音频会话。选「无」时不激活，免得白白压住别人的音乐。
     func prepareForAnnouncements() throws {
+        if isFinishingArrival { finish() }
         guard volume.isSpeechEnabled else { return }
         try session.activate()
         isSessionActive = true
@@ -311,7 +316,7 @@ final class VoiceAnnouncer {
     }
 
     func announce(_ parts: [(text: String, language: String)]) {
-        guard volume.isSpeechEnabled, recoverIfNeeded() else { return }
+        guard !isFinishingArrival, volume.isSpeechEnabled, recoverIfNeeded() else { return }
         if !isSessionActive {
             do {
                 try session.activate()
@@ -332,16 +337,25 @@ final class VoiceAnnouncer {
         }
     }
 
+    /// 到达提示替换尚未播完的导航指令，播完后释放会话。
+    func announceArrival(_ text: String, language: String) {
+        if synthesizer.isSpeaking { synthesizer.stop() }
+        announce(text, language: language)
+        isFinishingArrival = synthesizer.isSpeaking
+        releaseSessionWhenIdle()
+    }
+
     /// 导航结束：停声、释放音频会话。
     func finish() {
-        synthesizer.stop()
-        isSessionActive = false
+        isFinishingArrival = false
         needsRecovery = false
-        session.deactivate()
+        synthesizer.stop()
+        releaseSessionWhenIdle()
     }
 
     /// 打断开始：停掉正在说的，记下需要恢复；被截断的句子不重播。
     func handleInterruptionBegan() {
+        isFinishingArrival = false
         if synthesizer.isSpeaking {
             synthesizer.stop()
         }
@@ -410,7 +424,8 @@ final class VoiceAnnouncer {
     }
 
     private func synthesizerDidFinish() {
-        guard !volume.isSpeechEnabled else { return }
+        guard !synthesizer.isSpeaking, isFinishingArrival || !volume.isSpeechEnabled else { return }
+        isFinishingArrival = false
         releaseSessionWhenIdle()
     }
 

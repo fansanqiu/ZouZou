@@ -354,6 +354,34 @@ struct HistoryListTests {
         #expect(sections[0].rows.map(\.subtitle) == ["3.7 公里 · 32 分钟"])
     }
 
+    @MainActor
+    @Test func historyListAndDetailUseTheEffectiveRegionalDateFormat() throws {
+        let suite = "HistoryListTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = AppLanguagePreference(defaults: defaults, preferredLanguages: { ["es-MX"] })
+        let startedAt = date(2026, 12, 7, 17, 5)
+        let item = record(startedAt: startedAt)
+        let now = date(2026, 12, 8)
+        let language = preference.effectiveLanguage
+        let locale = preference.effectiveLocale
+        let expected = startedAt.formatted(Date.FormatStyle(
+            locale: Locale(identifier: "es-MX"), calendar: calendar, timeZone: calendar.timeZone
+        ).month(.abbreviated).day().hour().minute())
+
+        let content = HistoryList.content([item], now: now, calendar: calendar, language: language, locale: locale)
+        guard case .list(let sections) = content else {
+            Issue.record("Expected a history row")
+            return
+        }
+        #expect(sections.first?.rows.first?.title == expected)
+        #expect(HistoryList.title(for: item, now: now, calendar: calendar, language: language, locale: locale) == expected)
+
+        preference.selection = .spanish
+        #expect(HistoryList.title(for: item, now: now, calendar: calendar,
+                                  language: preference.effectiveLanguage, locale: preference.effectiveLocale) != expected)
+    }
+
     @Test func sameStoredRecordUsesSelectedLanguageInListAndDetail() throws {
         let startedAt = date(2026, 12, 7, 7, 5)
         let original = HistoryRecord(

@@ -22,11 +22,13 @@ enum NavigationPanelMetrics {
         now: Date,
         remainingSeconds: TimeInterval,
         calendar: Calendar = .current,
-        language: AppLanguage = .simplifiedChinese
+        language: AppLanguage = .simplifiedChinese,
+        locale: Locale? = nil
     ) -> String {
         let date = arrivalDate(now: now, remainingSeconds: remainingSeconds, calendar: calendar)
-        if language != .simplifiedChinese {
-            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: language.locale,
+        let locale = locale ?? language.locale
+        if language != .simplifiedChinese || locale != language.locale {
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
                                                    calendar: calendar, timeZone: calendar.timeZone))
         }
         return String(format: "%02d:%02d",
@@ -35,17 +37,18 @@ enum NavigationPanelMetrics {
     }
 
     /// 一位小数的公里数，如「3.7」，小数分隔符随所选语言。
-    static func kilometersText(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
-        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).grouping(.never).locale(language.locale))
+    static func kilometersText(meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).grouping(.never).locale(locale ?? language.locale))
     }
 
     static func arrivalLabel(
         now: Date,
         remainingSeconds: TimeInterval,
         calendar: Calendar = .current,
-        language: AppLanguage = .simplifiedChinese
+        language: AppLanguage = .simplifiedChinese,
+        locale: Locale? = nil
     ) -> String {
-        let time = arrivalText(now: now, remainingSeconds: remainingSeconds, calendar: calendar, language: language)
+        let time = arrivalText(now: now, remainingSeconds: remainingSeconds, calendar: calendar, language: language, locale: locale)
         return language.navigationString("nav.panel.arrivalExpected", "预计 \(time) 到达")
     }
 
@@ -53,12 +56,12 @@ enum NavigationPanelMetrics {
         language.navigationString("nav.panel.minutesValue", "\(remainingMinutes(seconds: seconds)) 分钟")
     }
 
-    static func kilometersLabel(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
-        language.navigationString("nav.panel.kilometersValue", "\(kilometersText(meters: meters, language: language)) 公里")
+    static func kilometersLabel(meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        language.navigationString("nav.panel.kilometersValue", "\(kilometersText(meters: meters, language: language, locale: locale)) 公里")
     }
 
-    static func distanceLabel(meters: Double, language: AppLanguage) -> String {
-        if meters >= 1_000 { return kilometersLabel(meters: meters, language: language) }
+    static func distanceLabel(meters: Double, language: AppLanguage, locale: Locale? = nil) -> String {
+        if meters >= 1_000 { return kilometersLabel(meters: meters, language: language, locale: locale) }
         return language.navigationString("nav.distance.meters", "\(Int(meters.rounded())) 米")
     }
 

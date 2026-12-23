@@ -71,6 +71,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appLanguage) private var planningLanguage
+    @Environment(\.locale) private var locale
 
     init() {
         // 定位和地图读同一个 LocationService：这里建一次，两边共用。
@@ -148,7 +149,7 @@ struct ContentView: View {
         }
     }
     private var hasError: Bool {
-        recenterError != nil || modelAlertMessage != nil || location.errorMessage != nil || navigation.errorMessage != nil
+        recenterError != nil || modelAlertMessage != nil || location.error != nil || navigation.errorMessage != nil
     }
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
@@ -191,7 +192,7 @@ struct ContentView: View {
         }
         // 到达终点（绕圈回到起点 30 米内）：自动进入小结。
         .onChange(of: navigation.state) { _, state in
-            if state == .arrived { finishNavigation() }
+            if state == .arrived { finishNavigation(preservingArrivalAnnouncement: true) }
         }
         .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: model.selectedPlace)
@@ -490,7 +491,7 @@ struct ContentView: View {
                     navigation: navigation,
                     reminder: reminder,
                     reminderDurationSeconds: hiddenMapDurationSeconds,
-                    finish: finishNavigation,
+                    finish: { finishNavigation() },
                     sweepCoordinator: sweepCoordinator
                 )
             }
@@ -720,7 +721,7 @@ struct ContentView: View {
     // MARK: - Actions
 
     private var errorText: String {
-        recenterError?.description(language: planningLanguage) ?? modelAlertMessage ?? location.errorMessage
+        recenterError?.description(language: planningLanguage) ?? modelAlertMessage ?? location.error?.description(language: planningLanguage)
             ?? navigation.errorMessage ?? planningLanguage.string("error.unknown", defaultValue: "未知错误", table: "Planning")
     }
 
@@ -915,7 +916,11 @@ struct ContentView: View {
             fallbackSource: source,
             settleDelay: .zero,
             // 系统按钮留在快照里随画面一同聚拢，不再叠一层自定义保留按钮。
-            overlayOptions: LiquidGlassSweepOverlayOptions(cancelAnchorID: LiquidGlassSweepID.settingsBackCancel),
+            overlayOptions: LiquidGlassSweepOverlayOptions(
+                cancelAnchorID: LiquidGlassSweepID.settingsBackCancel,
+                language: planningLanguage,
+                locale: locale
+            ),
             prepareReveal: {
                 didMountNavigation = await prepareNavigationRevealUnderOverlay()
                 return didMountNavigation
@@ -1029,7 +1034,7 @@ struct ContentView: View {
     }
 
     /// 结束或到达：先记下小结（导航停止会清空这些状态），再停导航并显示小结。
-    private func finishNavigation() {
+    private func finishNavigation(preservingArrivalAnnouncement: Bool = false) {
         guard navigation.isActive else { return }
         // 若定位已判定到达，即使点按先于 onChange 被处理，也按到达记录。
         let arrived = navigation.state == .arrived
@@ -1059,7 +1064,7 @@ struct ContentView: View {
                 Task.detached(priority: .utility) { try? HistoryStore().append(summary) }
             }
         }
-        navigation.stop()
+        navigation.stop(preservingArrivalAnnouncement: preservingArrivalAnnouncement)
     }
 
     /// 抽文案、判断节日。
@@ -1093,5 +1098,5 @@ struct ContentView: View {
     ContentView()
         .environment(preference)
         .environment(\.appLanguage, language)
-        .environment(\.locale, language.locale)
+        .environment(\.locale, preference.effectiveLocale)
 }

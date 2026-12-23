@@ -217,7 +217,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     private var failure: Failure?
 
     private enum Failure {
-        case locationUnavailable, startTooFar, noRoute, audioInitialization, reroute, location(String)
+        case locationUnavailable, startTooFar, noRoute, audioInitialization, reroute, locationUpdateFailed
     }
 
     var errorMessage: String? {
@@ -229,7 +229,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         case .noRoute: language.navigationString("nav.error.noRoute", "当前条件下没有可用路线。")
         case .audioInitialization: language.navigationString("nav.error.audio", "语音播放初始化失败。")
         case .reroute: language.navigationString("nav.error.reroute", "路线重算失败。")
-        case .location(let message): message
+        case .locationUpdateFailed: AppError.locationUpdateFailed.description(language: language)
         }
     }
 
@@ -355,14 +355,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         rememberRoute(context.route)
     }
 
-    func stop() {
+    func stop(preservingArrivalAnnouncement: Bool = false) {
         cancelReroute()
         resetRefresh()
         arrivalCount = 0
         if usesSystemServices {
             locationManager.stopUpdatingLocation()
         }
-        announcer.finish()
+        if !preservingArrivalAnnouncement || state != .arrived { announcer.finish() }
         state = .idle
         startedAt = nil
         route = nil
@@ -407,7 +407,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if (error as? CLError)?.code == .locationUnknown { return }
-        failure = .location(error.localizedDescription)
+        failure = .locationUpdateFailed
     }
 
     func update(location: Coordinate, now: Date = .now) {
@@ -604,7 +604,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceRemaining = 0
         distanceToNextStep = nil
         if usesSystemServices { locationManager.stopUpdatingLocation() }
-        speak(arrivalInstruction)
+        lastSpokenText = arrivalInstruction
+        announcer.announceArrival(lastSpokenText, language: language.rawValue)
     }
 
     /// 已运动时长：开始导航至今的实际时间，未开始时为 0。

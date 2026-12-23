@@ -58,7 +58,6 @@ enum SecondaryPage {
     case privacy
     case language
     case about
-    case search
     case history
     /// 历史详情：从历史列表 push 进来，关闭后回到列表。
     case historyDetail
@@ -70,9 +69,6 @@ enum SecondaryPage {
         }
     }
 
-    /// 供尚未接入语言环境的搜索页使用。
-    var closeLabel: String { closeLabel(in: .simplifiedChinese) }
-
     func closeLabel(in language: AppLanguage) -> String {
         switch self {
         case .userCenter: language.string("settings.close", defaultValue: "关闭设置", table: "Settings")
@@ -80,7 +76,6 @@ enum SecondaryPage {
         case .privacy: language.string("settings.close.privacy", defaultValue: "关闭隐私政策", table: "Settings")
         case .language: language.string("settings.close.language", defaultValue: "关闭语言设置", table: "Settings")
         case .about: language.string("settings.close.about", defaultValue: "关闭关于页", table: "Settings")
-        case .search: language.string("settings.close.search", defaultValue: "关闭搜索", table: "Settings")
         case .history: language.string("settings.close.history", defaultValue: "关闭历史", table: "Settings")
         case .historyDetail: language.string("settings.close.historyDetail", defaultValue: "关闭历史详情", table: "Settings")
         }

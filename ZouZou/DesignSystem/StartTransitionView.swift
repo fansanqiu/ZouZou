@@ -16,7 +16,7 @@ final class StartTransitionPresentation {
     let buttonDriver: LiquidGlassButtonDriver?
     let customKeptOverlay: (@MainActor () -> AnyView)?
     let onWavePulse: (@MainActor (Date) -> Void)?
-    let reducedMotionTitle: String
+    let reducedMotionTitle: String?
 
     init(
         transition: StartTransition,
@@ -25,7 +25,7 @@ final class StartTransitionPresentation {
         buttonDriver: LiquidGlassButtonDriver? = nil,
         customKeptOverlay: (@MainActor () -> AnyView)? = nil,
         onWavePulse: (@MainActor (Date) -> Void)? = nil,
-        reducedMotionTitle: String = "规划中"
+        reducedMotionTitle: String? = nil
     ) {
         self.transition = transition
         self.capture = capture
@@ -64,8 +64,21 @@ final class StartTransitionPresentation {
 
 /// 独立覆盖窗口中的过场视图：底层为 120Hz Metal 全屏聚拢与蓝色粒子折射波浪，上层为保持清晰的液态玻璃按钮与返回取消热区。
 struct StartTransitionView: View {
+    @Environment(\.appLanguage) private var language
     let presentation: StartTransitionPresentation
     let cancel: () -> Void
+
+    static func planningTitle(in language: AppLanguage) -> String {
+        language.string("sport.transition.planning", defaultValue: "规划中", table: "Planning")
+    }
+
+    private var cancelLabel: String {
+        language.string("sport.transition.back", defaultValue: "返回运动设置", table: "Planning")
+    }
+
+    private var cancelHint: String {
+        language.string("sport.transition.cancel_hint", defaultValue: "取消路线规划", table: "Planning")
+    }
 
     var body: some View {
         GeometryReader { _ in
@@ -170,8 +183,8 @@ struct StartTransitionView: View {
                     .position(x: back.midX, y: back.midY)
                     .allowsHitTesting(isWaiting)
                     .accessibilityHidden(!isWaiting)
-                    .accessibilityLabel("返回运动设置")
-                    .accessibilityHint("取消路线规划")
+                    .accessibilityLabel(cancelLabel)
+                    .accessibilityHint(cancelHint)
                 }
             }
         }
@@ -213,7 +226,7 @@ struct StartTransitionView: View {
                 Color(uiColor: .systemBackground)
                     .opacity(0.88 * frame.fadeOpacity)
                     .ignoresSafeArea()
-                Text(presentation.reducedMotionTitle)
+                Text(presentation.reducedMotionTitle ?? Self.planningTitle(in: language))
                     .font(.title3.weight(.semibold))
                     .opacity(frame.fadeOpacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -228,8 +241,8 @@ struct StartTransitionView: View {
                     .buttonStyle(.plain)
                     .padding(.leading, 20)
                     .padding(.top, 60)
-                    .accessibilityLabel("返回运动设置")
-                    .accessibilityHint("取消路线规划")
+                    .accessibilityLabel(cancelLabel)
+                    .accessibilityHint(cancelHint)
                 }
             }
         }

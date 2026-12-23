@@ -453,13 +453,13 @@ struct EndCardSession: Equatable {
     }
 
     /// 卡片上的日期行：出发那天加时段，不按结束时间。
-    func dateLine(calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese) -> String {
-        EndCardFormatting.dateLine(departure: summary.startedAt, calendar: calendar, language: language)
+    func dateLine(calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        EndCardFormatting.dateLine(departure: summary.startedAt, calendar: calendar, language: language, locale: locale)
     }
 
     /// 旁白读的日期行：「12月7日傍晚出发」。
-    func dateSpoken(calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese) -> String {
-        EndCardFormatting.dateSpoken(departure: summary.startedAt, calendar: calendar, language: language)
+    func dateSpoken(calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        EndCardFormatting.dateSpoken(departure: summary.startedAt, calendar: calendar, language: language, locale: locale)
     }
 }
 
@@ -468,21 +468,21 @@ struct EndCardSession: Equatable {
 enum EndCardFormatting {
 
     /// 「12月7日 清晨」：出发那天的日期加时段，不写年份、星期和钟点。
-    static func dateLine(departure: Date, calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese) -> String {
-        let date = formattedDate(departure, calendar: calendar, language: language)
+    static func dateLine(departure: Date, calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        let date = formattedDate(departure, calendar: calendar, locale: locale ?? language.locale)
         let timeOfDay = period(hour: calendar.component(.hour, from: departure), language: language)
         return language.historyAndEndCard("endCard.date.line", "\(date) \(timeOfDay)")
     }
 
     /// 旁白读的日期行包含「出发」。
-    static func dateSpoken(departure: Date, calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese) -> String {
-        let date = formattedDate(departure, calendar: calendar, language: language)
+    static func dateSpoken(departure: Date, calendar: Calendar = .current, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        let date = formattedDate(departure, calendar: calendar, locale: locale ?? language.locale)
         let timeOfDay = period(hour: calendar.component(.hour, from: departure), language: language)
         return language.historyAndEndCard("endCard.date.spoken", "\(date)\(timeOfDay)出发")
     }
 
-    private static func formattedDate(_ date: Date, calendar: Calendar, language: AppLanguage) -> String {
-        date.formatted(Date.FormatStyle(locale: language.locale, calendar: calendar, timeZone: calendar.timeZone)
+    private static func formattedDate(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
             .month(.abbreviated).day())
     }
 
@@ -520,8 +520,8 @@ enum EndCardFormatting {
     }
 
     /// 「3.7 公里」，一位小数。
-    static func distance(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
-        distanceStat(meters: meters, language: language).text
+    static func distance(meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        distanceStat(meters: meters, language: language, locale: locale).text
     }
 
     /// 「7.4 公里/时」：这一次的距离除以用时，一位小数；距离不到 50 米时不算。
@@ -530,8 +530,8 @@ enum EndCardFormatting {
     }
 
     /// 历史记录直接使用存下来的平均速度。
-    static func speed(kilometersPerHour: Double?, language: AppLanguage = .simplifiedChinese) -> String {
-        speedStat(kilometersPerHour: kilometersPerHour, language: language).text
+    static func speed(kilometersPerHour: Double?, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        speedStat(kilometersPerHour: kilometersPerHour, language: language, locale: locale).text
     }
 
     /// 数据卡上的一格：数值和单位分开，放不下时换行。
@@ -545,8 +545,8 @@ enum EndCardFormatting {
         }
     }
 
-    static func distanceStat(meters: Double, language: AppLanguage = .simplifiedChinese) -> Stat {
-        Stat(value: decimal(max(0, meters) / 1_000, language: language), unit: language.historyAndEndCard("unit.kilometers", "公里"))
+    static func distanceStat(meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> Stat {
+        Stat(value: decimal(max(0, meters) / 1_000, locale: locale ?? language.locale), unit: language.historyAndEndCard("unit.kilometers", "公里"))
     }
 
     static func durationStat(seconds: TimeInterval, variant: EndCardVariant, language: AppLanguage = .simplifiedChinese) -> Stat {
@@ -560,27 +560,27 @@ enum EndCardFormatting {
         )
     }
 
-    static func speedStat(seconds: TimeInterval, meters: Double, language: AppLanguage = .simplifiedChinese) -> Stat {
-        speedStat(kilometersPerHour: kilometersPerHour(seconds: seconds, meters: meters), language: language)
+    static func speedStat(seconds: TimeInterval, meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> Stat {
+        speedStat(kilometersPerHour: kilometersPerHour(seconds: seconds, meters: meters), language: language, locale: locale)
     }
 
-    private static func speedStat(kilometersPerHour: Double?, language: AppLanguage) -> Stat {
+    private static func speedStat(kilometersPerHour: Double?, language: AppLanguage, locale: Locale?) -> Stat {
         guard let kilometersPerHour else { return Stat(value: "—", unit: nil) }
-        return Stat(value: decimal(kilometersPerHour, language: language), unit: language.historyAndEndCard("unit.speed", "公里/时"))
+        return Stat(value: decimal(kilometersPerHour, locale: locale ?? language.locale), unit: language.historyAndEndCard("unit.speed", "公里/时"))
     }
 
-    static func speedSpoken(seconds: TimeInterval, meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
-        speedSpoken(kilometersPerHour: kilometersPerHour(seconds: seconds, meters: meters), language: language)
+    static func speedSpoken(seconds: TimeInterval, meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        speedSpoken(kilometersPerHour: kilometersPerHour(seconds: seconds, meters: meters), language: language, locale: locale)
     }
 
-    static func speedSpoken(kilometersPerHour: Double?, language: AppLanguage) -> String {
+    static func speedSpoken(kilometersPerHour: Double?, language: AppLanguage, locale: Locale? = nil) -> String {
         guard let kilometersPerHour else { return language.historyAndEndCard("speed.unavailable", "暂无数据") }
-        let speed = decimal(kilometersPerHour, language: language)
+        let speed = decimal(kilometersPerHour, locale: locale ?? language.locale)
         return language.historyAndEndCard("speed.spoken", "\(speed) 公里每小时")
     }
 
-    private static func decimal(_ value: Double, language: AppLanguage) -> String {
-        value.formatted(.number.precision(.fractionLength(1)).grouping(.never).locale(language.locale))
+    private static func decimal(_ value: Double, locale: Locale) -> String {
+        value.formatted(.number.precision(.fractionLength(1)).grouping(.never).locale(locale))
     }
 
     /// 平均速度（公里/时）；距离不到 50 米时算不出。历史记录也按这条规则存。

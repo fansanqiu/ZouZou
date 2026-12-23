@@ -35,6 +35,22 @@ struct AppLanguagePreferenceTests {
         }
     }
 
+    @Test func followingSystemKeepsTheRegionAndExplicitChoiceUsesTheLanguageLocale() throws {
+        try withDefaults { defaults in
+            let preference = AppLanguagePreference(defaults: defaults, preferredLanguages: { ["fr-CA", "es-MX"] })
+            #expect(preference.effectiveLanguage == .spanish)
+            #expect(preference.effectiveLocale == Locale(identifier: "es-MX"))
+            #expect(NavigationPanelMetrics.kilometersText(meters: 1_500, language: .spanish, locale: preference.effectiveLocale) == "1.5")
+
+            preference.selection = .spanish
+            #expect(preference.effectiveLocale == AppLanguage.spanish.locale)
+            #expect(NavigationPanelMetrics.kilometersText(meters: 1_500, language: .spanish, locale: preference.effectiveLocale) == "1,5")
+
+            preference.selection = nil
+            #expect(preference.effectiveLocale == Locale(identifier: "es-MX"))
+        }
+    }
+
     @Test func explicitSelectionAppliesImmediatelyAndSurvivesRelaunch() throws {
         try withDefaults { defaults in
             let preference = AppLanguagePreference(defaults: defaults, preferredLanguages: { ["en"] })

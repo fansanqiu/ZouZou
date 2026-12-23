@@ -179,6 +179,7 @@ struct VoiceAnnouncerTests {
         #expect(SystemSpeechVoice.preferredIdentifier(from: entries, language: "zh-CN") == "cn")
         #expect(SystemSpeechVoice.preferredIdentifier(from: [], language: "zh-CN") == nil)
         #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[1]], language: "zh-CN") == "tw")
+        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[2]], language: "zh-TW") == nil)
         #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[4]], language: "zh-CN") == nil)
     }
 
@@ -415,6 +416,72 @@ struct VoiceAnnouncerTests {
         #expect(controller.currentInstruction == turn)
         #expect(synth.spoken.map(\.text) == ["Start walking navigation. Follow the route.", "In 200 meters", turn])
         #expect(synth.spoken.map(\.voiceLanguage) == ["en-US", "en-US", "ja-JP"])
+    }
+
+    @Test(arguments: ["Keep left", "Keep right"])
+    func englishKeepManeuverUsesEnglishForAJapaneseRoadName(_ prefix: String) {
+        #expect(SystemSpeechVoice.language(of: "\(prefix) to stay on 首都高速都心環状線外回り") == "en")
+    }
+
+    @Test(arguments: [("直行進入中山路", "zh-TW"), ("直行进入中山路", "zh-CN")])
+    func chineseManeuverVoiceUsesScriptFromTheOriginalInstruction(_ instruction: String, _ expectedVoice: String) {
+        let synth = FakeSpeechSynthesizer()
+        let controller = NavigationController(usesSystemServices: false, announcer: makeAnnouncer(synthesizer: synth))
+        let context = makeContext(steps: [NavigationStep(shapeIndex: 0, instruction: instruction)])
+
+        controller.start(context: context, currentLocation: context.origin)
+
+        #expect(synth.spoken.first?.text == instruction)
+        #expect(synth.spoken.first?.voiceLanguage == expectedVoice)
+    }
+
+    @Test func automaticSummaryKeepsOnlyArrivalSpeechUntilTheAudioSessionCanRelease() {
+        let synth = FakeSpeechSynthesizer()
+        let session = FakeAudioSession()
+        let announcer = makeAnnouncer(synthesizer: synth, session: session)
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let context = makeContext()
+        let now = Date.now
+
+        controller.start(context: context, currentLocation: context.origin, now: now)
+        controller.update(location: context.destination.coordinate, now: now.addingTimeInterval(30))
+        #expect(controller.state == .arrived)
+        #expect(synth.stopCount == 1)
+        #expect(synth.spoken.map(\.text) == ["开始导航", "已到达目的地"])
+
+        controller.stop(preservingArrivalAnnouncement: true)
+        #expect(controller.state == .idle)
+        #expect(synth.isSpeaking)
+        #expect(session.deactivateCount == 0)
+
+        synth.finishSpeaking()
+        #expect(session.deactivateCount == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func manualStopAndNewNavigationInterruptArrivalSpeech(_ startsNewNavigation: Bool) {
+        let synth = FakeSpeechSynthesizer()
+        let session = FakeAudioSession()
+        let controller = NavigationController(usesSystemServices: false, announcer: makeAnnouncer(synthesizer: synth, session: session))
+        let context = makeContext()
+        let now = Date.now
+
+        controller.start(context: context, currentLocation: context.origin, now: now)
+        controller.update(location: context.destination.coordinate, now: now.addingTimeInterval(30))
+        #expect(controller.state == .arrived)
+
+        if startsNewNavigation {
+            controller.stop(preservingArrivalAnnouncement: true)
+            controller.start(context: context, currentLocation: context.origin)
+            #expect(synth.spoken.last?.text == "开始导航")
+            #expect(session.activateCount == 2)
+            synth.finishSpeaking()
+        } else {
+            controller.stop()
+            #expect(!synth.isSpeaking)
+        }
+        #expect(synth.stopCount == 2)
+        #expect(session.deactivateCount == 1)
     }
 
     // MARK: - 工具

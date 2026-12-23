@@ -34,6 +34,8 @@ struct LiquidGlassSweepOverlayOptions {
     var cancelAnchorID: AnyHashable? = nil
     var reducedMotionTitle: String? = nil
     var onWaveStart: (@MainActor (Date) -> Void)? = nil
+    var language: AppLanguage = .system
+    var locale: Locale? = nil
 
     static var standard: LiquidGlassSweepOverlayOptions {
         LiquidGlassSweepOverlayOptions()
@@ -42,16 +44,18 @@ struct LiquidGlassSweepOverlayOptions {
     static func heroActionButton(
         driver: LiquidGlassButtonDriver,
         cancelAnchorID: AnyHashable? = nil,
-        reducedMotionTitle: String = "规划中",
-        onWaveStart: (@MainActor (Date) -> Void)? = nil
+        reducedMotionTitle: String? = nil,
+        onWaveStart: (@MainActor (Date) -> Void)? = nil,
+        language: AppLanguage = .simplifiedChinese
     ) -> LiquidGlassSweepOverlayOptions {
         LiquidGlassSweepOverlayOptions(
             buttonDriver: driver,
             erasesSourceFromSnapshot: true,
             holdsSourceClearOfWave: true,
             cancelAnchorID: cancelAnchorID,
-            reducedMotionTitle: reducedMotionTitle,
-            onWaveStart: onWaveStart
+            reducedMotionTitle: reducedMotionTitle ?? StartTransitionView.planningTitle(in: language),
+            onWaveStart: onWaveStart,
+            language: language
         )
     }
 }
@@ -146,7 +150,7 @@ final class LiquidGlassSweepCoordinator {
             renderer: renderer,
             buttonDriver: overlayOptions.buttonDriver,
             onWavePulse: overlayOptions.onWaveStart,
-            reducedMotionTitle: overlayOptions.reducedMotionTitle ?? "规划中"
+            reducedMotionTitle: overlayOptions.reducedMotionTitle
         )
 
         let didPresent = surface.present(
@@ -164,6 +168,8 @@ final class LiquidGlassSweepCoordinator {
                 StartTransitionView(presentation: presentation) { [weak self] in
                     self?.cancel()
                 }
+                .environment(\.appLanguage, overlayOptions.language)
+                .environment(\.locale, overlayOptions.locale ?? overlayOptions.language.locale)
             }
         )
 
@@ -311,6 +317,8 @@ final class LiquidGlassSweepCoordinator {
 /// 完全保留调用方传入的 `label`、尺寸与 `.buttonStyle(...)`（例如 `.buttonStyle(.glass)`），
 /// 点击后以按钮自身为中心触发全屏液态向内吸入与蓝色粒子折射波浪揭开新画面。
 struct LiquidGlassSweepButton<Label: View>: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
     let coordinator: LiquidGlassSweepCoordinator?
     let id: AnyHashable
     var settleDelay: Duration = .milliseconds(32)
@@ -343,6 +351,7 @@ struct LiquidGlassSweepButton<Label: View>: View {
                 coordinator.trigger(
                     from: id,
                     settleDelay: settleDelay,
+                    overlayOptions: LiquidGlassSweepOverlayOptions(language: language, locale: locale),
                     prepareReveal: prepareReveal,
                     onComplete: onComplete,
                     work: action

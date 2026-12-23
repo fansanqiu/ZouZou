@@ -30,7 +30,7 @@ private struct RootView: View {
             }
         }
         .environment(\.appLanguage, language)
-        .environment(\.locale, language.locale)
+        .environment(\.locale, languagePreference.effectiveLocale)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { languagePreference.refreshSystemLanguage() }
         }

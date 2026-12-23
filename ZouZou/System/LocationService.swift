@@ -10,7 +10,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     private(set) var authorizationStatus: CLAuthorizationStatus
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
     private(set) var locationServicesEnabled = true
-    private(set) var errorMessage: String?
+    private(set) var error: AppError?
     @ObservationIgnored private let queryLocationServicesEnabled: @Sendable () -> Bool
     /// 最近一次后台查询；测试等它完成。
     @ObservationIgnored private(set) var locationServicesTask: Task<Void, Never>?
@@ -75,7 +75,7 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
     }
 
     func clearError() {
-        errorMessage = nil
+        error = nil
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -89,11 +89,11 @@ final class LocationService: NSObject, @preconcurrency CLLocationManagerDelegate
         guard Self.shouldUpdate(authorization: manager.authorizationStatus),
               let value = locations.last else { return }
         coordinate = Coordinate(latitude: value.coordinate.latitude, longitude: value.coordinate.longitude)
-        errorMessage = nil
+        error = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard (error as? CLError)?.code != .locationUnknown else { return }
-        errorMessage = error.localizedDescription
+        self.error = .locationUpdateFailed
     }
 }

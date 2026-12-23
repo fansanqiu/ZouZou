@@ -58,7 +58,6 @@ struct UserCenterTests {
         #expect(SecondaryPage.privacy.closeLabel(in: .simplifiedChinese) == "关闭隐私政策")
         #expect(SecondaryPage.language.closeLabel(in: .simplifiedChinese) == "关闭语言设置")
         #expect(SecondaryPage.about.closeLabel(in: .simplifiedChinese) == "关闭关于页")
-        #expect(SecondaryPage.search.closeLabel(in: .simplifiedChinese) == "关闭搜索")
         #expect(SecondaryPage.history.closeLabel(in: .simplifiedChinese) == "关闭历史")
         #expect(SecondaryPage.historyDetail.closeLabel(in: .simplifiedChinese) == "关闭历史详情")
     }

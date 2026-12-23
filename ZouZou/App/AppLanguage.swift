@@ -15,19 +15,26 @@ enum AppLanguage: String, CaseIterable, Sendable {
     static var system: AppLanguage { resolve(preferredLanguages: Locale.preferredLanguages) }
 
     static func resolve(preferredLanguages: [String]) -> AppLanguage {
+        resolveSystem(preferredLanguages: preferredLanguages).language
+    }
+
+    fileprivate static func resolveSystem(preferredLanguages: [String]) -> (language: AppLanguage, locale: Locale) {
         for identifier in preferredLanguages {
             let language = Locale.Language(identifier: identifier)
-            switch language.languageCode?.identifier {
-            case "zh":
-                return language.script == .hanTraditional ? .traditionalChinese : .simplifiedChinese
-            case "en": return .english
-            case "ja": return .japanese
-            case "es": return .spanish
-            case "pt": return .brazilianPortuguese
-            default: continue
+            let supported: AppLanguage? = switch language.languageCode?.identifier {
+            case "zh": language.script == .hanTraditional ? .traditionalChinese : .simplifiedChinese
+            case "en": .english
+            case "ja": .japanese
+            case "es": .spanish
+            case "pt": .brazilianPortuguese
+            default: nil
+            }
+            if let supported {
+                let locale = language.region == nil ? supported.locale : Locale(identifier: identifier)
+                return (supported, locale)
             }
         }
-        return .english
+        return (.english, AppLanguage.english.locale)
     }
 
     func string(
@@ -55,7 +62,7 @@ final class AppLanguagePreference {
     private static let key = "appLanguage"
     private let defaults: UserDefaults
     private let preferredLanguages: () -> [String]
-    private var systemLanguage: AppLanguage
+    private var system: (language: AppLanguage, locale: Locale)
 
     /// A missing selection follows the system; an explicit selection survives relaunch.
     var selection: AppLanguage? {
@@ -65,16 +72,17 @@ final class AppLanguagePreference {
         }
     }
 
-    var effectiveLanguage: AppLanguage { selection ?? systemLanguage }
+    var effectiveLanguage: AppLanguage { selection ?? system.language }
+    var effectiveLocale: Locale { selection?.locale ?? system.locale }
 
     init(defaults: UserDefaults = .standard, preferredLanguages: @escaping () -> [String] = { Locale.preferredLanguages }) {
         self.defaults = defaults
         self.preferredLanguages = preferredLanguages
         selection = defaults.string(forKey: Self.key).flatMap(AppLanguage.init(rawValue:))
-        systemLanguage = AppLanguage.resolve(preferredLanguages: preferredLanguages())
+        system = AppLanguage.resolveSystem(preferredLanguages: preferredLanguages())
     }
 
     func refreshSystemLanguage() {
-        systemLanguage = AppLanguage.resolve(preferredLanguages: preferredLanguages())
+        system = AppLanguage.resolveSystem(preferredLanguages: preferredLanguages())
     }
 }

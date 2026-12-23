@@ -18,8 +18,8 @@ enum Formatting {
     }
 
     /// 一位小数的公里数，不带单位：「3.7」。不足一米按 0 算。
-    static func kilometers(meters: Double, language: AppLanguage = .simplifiedChinese) -> String {
-        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).locale(language.locale))
+    static func kilometers(meters: Double, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String {
+        (max(0, meters) / 1_000).formatted(.number.precision(.fractionLength(1)).locale(locale ?? language.locale))
     }
 
     /// 不到 1 公里显示整数米，否则显示一位小数的公里。
@@ -27,12 +27,12 @@ enum Formatting {
         distance(meters, language: .simplifiedChinese)
     }
 
-    static func distance(_ meters: Double, language: AppLanguage) -> String {
+    static func distance(_ meters: Double, language: AppLanguage, locale: Locale? = nil) -> String {
         if meters < 1_000 {
             let value = Int(meters.rounded())
             return language.string("format.meters", defaultValue: "\(value) 米", table: "Planning")
         }
-        let value = kilometers(meters: meters, language: language)
+        let value = kilometers(meters: meters, language: language, locale: locale)
         return language.string("format.kilometers", defaultValue: "\(value) 公里", table: "Planning")
     }
 

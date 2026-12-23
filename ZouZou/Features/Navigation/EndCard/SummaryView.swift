@@ -11,6 +11,7 @@ struct SummaryView: View {
     @State private var showsDetails = false
 
     @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -62,17 +63,17 @@ struct SummaryView: View {
                             }
                             stat(
                                 language.historyAndEndCard("stat.speed", "平均速度"),
-                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.meters, language: language),
-                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.meters, language: language)
+                                EndCardFormatting.speedStat(seconds: summary.elapsedSeconds, meters: summary.meters, language: language, locale: locale),
+                                spoken: EndCardFormatting.speedSpoken(seconds: summary.elapsedSeconds, meters: summary.meters, language: language, locale: locale)
                             )
                         }
 
-                        Text(session.dateLine(language: language))
+                        Text(session.dateLine(language: language, locale: locale))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.top, 8)
-                            .accessibilityLabel(session.dateSpoken(language: language))
+                            .accessibilityLabel(session.dateSpoken(language: language, locale: locale))
                     }
                     .opacity(showsDetailsOrUnsuccessful ? 1 : 0)
                 }
@@ -120,7 +121,7 @@ struct SummaryView: View {
 
     @ViewBuilder
     private var distanceAndDuration: some View {
-        stat(language.historyAndEndCard("stat.distance", "距离"), EndCardFormatting.distanceStat(meters: summary.meters, language: language))
+        stat(language.historyAndEndCard("stat.distance", "距离"), EndCardFormatting.distanceStat(meters: summary.meters, language: language, locale: locale))
         stat(
             language.historyAndEndCard("stat.duration", "时长"),
             EndCardFormatting.durationStat(seconds: summary.elapsedSeconds, variant: variant, language: language),

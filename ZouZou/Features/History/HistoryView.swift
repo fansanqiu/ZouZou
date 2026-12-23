@@ -17,6 +17,7 @@ struct HistoryView: View {
     /// nil：还在读文件。
     @State private var records: [HistoryRecord]?
     @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
 
     /// 公历、本机时区、周一起算；不跟随系统的一周首日设置。
     fileprivate static var calendar: Calendar {
@@ -28,7 +29,7 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            switch HistoryList.content(records, now: .now, calendar: Self.calendar, language: language) {
+            switch HistoryList.content(records, now: .now, calendar: Self.calendar, language: language, locale: locale) {
             case .loading:
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,6 +101,7 @@ struct HistoryDetailView: View {
     let record: HistoryRecord
 
     @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -125,7 +127,7 @@ struct HistoryDetailView: View {
                 .accessibilityHidden(true)
             readings
         }
-        .navigationTitle(HistoryList.title(for: record, now: .now, calendar: HistoryView.calendar, language: language))
+        .navigationTitle(HistoryList.title(for: record, now: .now, calendar: HistoryView.calendar, language: language, locale: locale))
         .navigationBarTitleDisplayMode(.inline)
         .secondaryPage(.historyDetail)
     }
@@ -154,7 +156,7 @@ struct HistoryDetailView: View {
 
     /// 距离、时长两列，平均速度一行。读数的文案与顺序由 `HistoryDetail.readings` 定。
     private var readings: some View {
-        let readings = HistoryDetail.readings(record, language: language)
+        let readings = HistoryDetail.readings(record, language: language, locale: locale)
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 12))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
@@ -200,7 +202,7 @@ struct HistoryDetailView: View {
         .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reading.title)
-        .accessibilityValue(EndCardFormatting.speedSpoken(kilometersPerHour: record.averageKilometersPerHour, language: language))
+        .accessibilityValue(EndCardFormatting.speedSpoken(kilometersPerHour: record.averageKilometersPerHour, language: language, locale: locale))
     }
 }
 

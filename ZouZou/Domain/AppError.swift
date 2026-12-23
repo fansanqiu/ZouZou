@@ -8,6 +8,7 @@ enum AppError: LocalizedError, Equatable {
     /// 地图服务正常，但附近找不到回头路可接受的绕圈路线。
     case loopUnavailable
     case locationUnavailable
+    case locationUpdateFailed
     /// 算路超过 8 秒还没有结果。
     case planTimedOut
     case preciseLocationRequired
@@ -30,6 +31,8 @@ enum AppError: LocalizedError, Equatable {
             language.string("error.no_loop", defaultValue: "这附近不好绕圈。", table: "Planning")
         case .locationUnavailable:
             language.string("error.waiting_for_location", defaultValue: "正在等待当前位置。", table: "Planning")
+        case .locationUpdateFailed:
+            language.string("error.location_update_failed", defaultValue: "暂时无法更新你的位置。请检查定位服务，然后重试。", table: "Planning")
         case .planTimedOut:
             language.string("error.plan_timeout", defaultValue: "算得太久了，网络可能不太好。", table: "Planning")
         case .preciseLocationRequired:

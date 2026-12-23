@@ -162,9 +162,9 @@ final class PlannerModel {
     }
 
     /// 列表项离起点的距离文案，如"离你 1.2 公里"；没有起点时为 nil。
-    func distanceDescription(to place: Place, language: AppLanguage = .simplifiedChinese) -> String? {
+    func distanceDescription(to place: Place, language: AppLanguage = .simplifiedChinese, locale: Locale? = nil) -> String? {
         guard let origin else { return nil }
-        let distance = Formatting.distance(place.coordinate.distance(to: origin), language: language)
+        let distance = Formatting.distance(place.coordinate.distance(to: origin), language: language, locale: locale)
         return language.string("picker.distance_away", defaultValue: "离你 \(distance)", table: "Planning")
     }
 

@@ -22,6 +22,7 @@ struct DestinationPickerView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appLanguage) private var language
+    @Environment(\.locale) private var locale
 
     private var motion: Animation { .standard(reduceMotion: reduceMotion) }
 
@@ -214,7 +215,7 @@ struct DestinationPickerView: View {
     }
 
     private func searchResultRow(_ place: Place) -> some View {
-        let distance = model.distanceDescription(to: place, language: language)
+        let distance = model.distanceDescription(to: place, language: language, locale: locale)
         let address = place.subtitle.isEmpty ? nil : place.subtitle
         return Button {
             focus(place)
