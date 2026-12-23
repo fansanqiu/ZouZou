@@ -8,7 +8,7 @@ final class PickerMapCamera: NSObject {
     private let shadow = UIView()
     private let feedback = UIImpactFeedbackGenerator(style: .light)
     private var pickerCoordinate: CLLocationCoordinate2D?
-    private var appliedCenter: Coordinate?
+    private var appliedCenter: PickerCameraTarget?
     private var appliedFocusRequest = 0
     private var pendingRecenter: (coordinate: CLLocationCoordinate2D, isApproximate: Bool)?
     private var userClaimedPickerCamera = false
@@ -19,6 +19,7 @@ final class PickerMapCamera: NSObject {
     private var cameraRevision = 0
     private var idleTask: Task<Void, Never>?
     private var needsInitialCamera = true
+    private var isShowingDefaultViewport = true
     private var needsPickerCenter = false
     /// While animating back from Sport Settings to Home, keep the map-anchored destination pin visible
     /// so it glides smoothly back to `pickerAnchor` alongside the camera, then hand off to `pin`.
@@ -126,7 +127,11 @@ final class PickerMapCamera: NSObject {
             needsPickerCenter = false
             appliedFocusRequest = input.pickerFocusRequest
             if focusRequested, !needsInitialCamera, let target = input.centerTarget {
-                focusPicker(on: target, recenterIsApproximate: input.pickerRecenterIsApproximate, on: map)
+                if isShowingDefaultViewport && input.pickerRecenterIsApproximate == nil {
+                    applyPickerCenter(target, in: viewport, on: map)
+                } else {
+                    focusPicker(on: target, recenterIsApproximate: input.pickerRecenterIsApproximate, on: map)
+                }
             } else if !userClaimedPickerCamera {
                 applyPickerCenter(input.centerTarget, in: viewport, on: map)
             } else {
@@ -144,6 +149,7 @@ final class PickerMapCamera: NSObject {
         finishReturnTransition()
         pendingRecenter = nil
         userClaimedPickerCamera = true
+        if input.showsCenterPin { isShowingDefaultViewport = false }
         input.onUserCameraGesture()
     }
 
@@ -168,8 +174,8 @@ final class PickerMapCamera: NSObject {
             recognizer.delegate = delegate
             recognizer.cancelsTouchesInView = false
             recognizer.isEnabled = false
-            // Same observer as MapKit's own recognizers: a user gesture claims the picker camera.
-            observe(recognizer)
+            // The zoom drag claims the camera only when it changes the zoom.
+            if recognizer !== zoomDrag { observe(recognizer) }
             map.addGestureRecognizer(recognizer)
         }
         // The tap is handled once, when it ends: it stops a running camera move and zooms out about the pin.
@@ -233,7 +239,7 @@ final class PickerMapCamera: NSObject {
         pickerMode = mode
         if mode != .idle {
             stopPickerLink()
-            beginPickerSession()
+            if mode != .zoomDrag { beginPickerSession() }
         }
         switch mode {
         case .pan:
@@ -296,13 +302,20 @@ final class PickerMapCamera: NSObject {
     private func updateZoomDrag(previous: PickerGestureMode, anchor: CGPoint, on map: MKMapView) {
         guard let drag = pickerZoomDrag else { return }
         let y = drag.location(in: map).y
-        if previous != .zoomDrag {
+        if previous != .zoomDrag { pickerZoomDragStartY = y }
+        if previous != .zoomDrag || !pickerSessionActive {
             pickerPin = validCoordinate(at: anchor, on: map)
             pickerBaseDistance = map.camera.centerCoordinateDistance
-            pickerZoomDragStartY = y
         }
-        guard let coordinate = pickerPin else { return }
-        let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: pickerZoomDragStartY - y)
+        guard previous == .zoomDrag, let coordinate = pickerPin else { return }
+        let dragUp = pickerZoomDragStartY - y
+        guard dragUp != 0 || pickerSessionActive else { return }
+        let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: dragUp)
+        guard distance != map.camera.centerCoordinateDistance else { return }
+        if !pickerSessionActive {
+            claimForUserGesture()
+            beginPickerSession()
+        }
         applyPickerCamera(distance: distance, heading: nil, pinning: coordinate, at: anchor, on: map)
     }
 
@@ -509,16 +522,15 @@ final class PickerMapCamera: NSObject {
         return heading < 0 ? heading + 360 : heading
     }
 
-    private func applyPickerCenter(_ target: Coordinate?, in viewport: PlannerMapViewport, on map: MKMapView) {
+    private func applyPickerCenter(_ target: PickerCameraTarget?, in viewport: PlannerMapViewport, on map: MKMapView) {
         appliedCenter = target
         let initial = needsInitialCamera
         needsInitialCamera = false
         let animated = !initial && input?.reduceMotion == false
-        // Fixed default region when the system location is unavailable; not a guessed prior location.
-        let fallback = Coordinate(latitude: 31.2304, longitude: 121.4737)
         if initial || target != nil {
-            let point = MapKitCoordinates.toMap(target ?? fallback)
-            let span = target == nil ? 6_000.0 : 1_000.0
+            isShowingDefaultViewport = target == nil
+            let point = target.map { MapKitCoordinates.toMap($0.coordinate) } ?? CLLocationCoordinate2D(latitude: 0, longitude: 0)
+            let span = target?.spanMeters ?? 8_000_000.0
             let safeHeight = map.bounds.height - viewport.safeArea.top - viewport.safeArea.bottom
             let width = span * max(1, map.bounds.width / max(1, safeHeight))
             let height = width * max(1, map.bounds.height) / max(1, map.bounds.width)
@@ -578,14 +590,15 @@ final class PickerMapCamera: NSObject {
     }
 
     /// An explicit focus wins over an earlier gesture and the launch center.
-    private func focusPicker(on target: Coordinate, recenterIsApproximate: Bool?, on map: MKMapView) {
+    private func focusPicker(on target: PickerCameraTarget, recenterIsApproximate: Bool?, on map: MKMapView) {
         appliedCenter = target
         needsInitialCamera = false
+        isShowingDefaultViewport = false
         pendingRecenter = nil
         interruptMotion(on: map)
         userClaimedPickerCamera = true
         let animated = input?.reduceMotion == false
-        let coordinate = MapKitCoordinates.toMap(target)
+        let coordinate = MapKitCoordinates.toMap(target.coordinate)
         guard let anchor = pickerAnchor(), !anyPickerGestureActive else { return }
         if let recenterIsApproximate { pendingRecenter = (coordinate, recenterIsApproximate) }
         let point = map.convert(coordinate, toPointTo: map)
@@ -651,7 +664,7 @@ final class PickerMapCamera: NSObject {
                   let anchor = self.pickerAnchor(),
                   let point = self.validCoordinate(at: anchor, on: map) else { return }
             self.pickerCoordinate = point
-            input.onCameraIdle(MapKitCoordinates.fromMap(point))
+            input.onCameraIdle(self.isShowingDefaultViewport ? nil : MapKitCoordinates.fromMap(point))
             if let recenter = self.pendingRecenter {
                 self.pendingRecenter = nil
                 let landed = map.convert(recenter.coordinate, toPointTo: map)
@@ -682,7 +695,8 @@ final class PickerMapCamera: NSObject {
         // UIKit can also call this synchronously while SwiftUI is updating the representable.
         let token = cameraRevision
         Task { @MainActor [weak self] in
-            guard let self, self.cameraRevision == token, self.moving, self.input?.showsCenterPin == true else { return }
+            guard let self, self.cameraRevision == token, self.moving,
+                  !self.isShowingDefaultViewport, self.input?.showsCenterPin == true else { return }
             self.input?.onCameraMove()
         }
     }

@@ -19,7 +19,7 @@ struct ContentView: View {
     /// 选点页地图最近一次停下时的中心（大头针所在位置）。
     @State private var mapCenter: Coordinate?
     /// 选点页的镜头目标：首次定位到当前位置，从路线页返回时回到终点。
-    @State private var centerTarget: Coordinate?
+    @State private var centerTarget: PickerCameraTarget?
     /// 每次主动聚焦加一，即使目标坐标和上次一样也要响应。
     @State private var pickerFocusRequest = 0
     @State private var pickerRecenterIsApproximate: Bool?
@@ -52,7 +52,6 @@ struct ContentView: View {
     /// 大头针记的是「哪个大头针」而不是那一刻的坐标：授权期间地图可能被移到新位置。
     @State private var choiceAwaitingAuthorization: AwaitingChoice?
     @State private var awaitingAuthorizationTask: Task<Void, Never>?
-    @State private var didClaimInitialCamera = false
     /// 点一条最近使用后等镜头先动的那一拍；连点只算后一次。
     @State private var recentChoiceTask: Task<Void, Never>?
     /// 通用液态聚拢与蓝色粒子波浪协调器（供运动设置「开始」、导航「换一条」及任意按钮复用）。
@@ -229,6 +228,7 @@ struct ContentView: View {
         // 首次启动直接显示首页；定位授权只在实际需要当前位置时请求。
         .onChange(of: location.state, initial: true) { _, state in
             model.locationState = state
+            if let target = picker.takeInitialCameraTarget(for: state) { centerTarget = target }
             resumeRecenter()
         }
         .onChange(of: canRecenter) { _, available in
@@ -256,23 +256,16 @@ struct ContentView: View {
                 isWaitingForRecenter = false
             }
         }
-        // Keep the pre-authorized launch camera, unless the user has claimed it.
-        .onChange(of: origin, initial: true) { _, origin in
-            guard !didClaimInitialCamera, let origin, model.page == .home else { return }
-            didClaimInitialCamera = true
-            centerTarget = origin
-        }
         .task(id: PinGeocodeKey(center: picker.lastMapCenter, isMoving: picker.isPinMoving,
                                 enabled: picker.isActive, pointOfInterestRevision: picker.pointOfInterestRevision)) {
             await picker.updatePinName()
         }
         .onChange(of: model.page) { _, page in
-            didClaimInitialCamera = true
             if page == .home { location.refreshLocationServicesEnabled() }
         }
-        // 每次搜索使用当时的位置。无可用起点时，改用停稳的大头针。
+        // 搜索可用模糊位置。无定位时，按用户浏览后停稳的大头针偏置。
         .task(id: model.searchKey) {
-            await picker.search(near: origin)
+            await picker.search(near: model.pickerSearchOrigin)
         }
         .onChange(of: navigation.isActive) { _, isActive in
             if isActive {
@@ -406,7 +399,8 @@ struct ContentView: View {
         .modifier(ErrorAlert(isPresented: isSportSettingsPresented && model.page == .settings && hasError,
                              message: errorText, dismiss: clearErrors,
                              plannerError: locationBlockedError, dismissPlannerError: { locationBlockedError = nil },
-                             settings: openAppSettings))
+                             settings: openAppSettings,
+                             retry: model.canRetryFromSettings ? { withAnimation(motion) { model.retry() } } : nil))
     }
 
     private var calculatingCard: some View {
@@ -630,11 +624,14 @@ struct ContentView: View {
             navigationObscuredBottom: navigationObscuredBottom,
             reduceMotion: reduceMotion,
             onUserCameraGesture: {
-                didClaimInitialCamera = true
+                picker.claimInitialCamera()
                 isWaitingForRecenter = false
             },
             onCameraMove: { picker.mapWillMove() },
-            onCameraIdle: { center in mapCenter = center; picker.mapDidStop(at: center) },
+            onCameraIdle: { center in
+                if let center { mapCenter = center }
+                picker.mapDidStop(at: center)
+            },
             onSelectPointOfInterest: selectPointOfInterest,
             onSelectRoute: selectRouteOnMap,
             onNavigationGesture: navigationGesture
@@ -793,7 +790,7 @@ struct ContentView: View {
     private func awaitAuthorization(for choice: AwaitingChoice) {
         choiceAwaitingAuthorization = choice
         // 位置一到，地图不要自己跳走：用户点的是眼前这根大头针。
-        didClaimInitialCamera = true
+        picker.claimInitialCamera()
         awaitingAuthorizationTask?.cancel()
         // 用户一直不答、或只给了模糊位置：不无限挂着，到点丢弃。
         awaitingAuthorizationTask = Task {
@@ -813,7 +810,7 @@ struct ContentView: View {
         guard canRecenter, scenePhase == .active, !isWaitingForRecenter else { return }
         clearAwaitingAuthorization()
         recentChoiceTask?.cancel()
-        didClaimInitialCamera = true
+        picker.claimInitialCamera()
         isWaitingForRecenter = true
         resumeRecenter()
         if isWaitingForRecenter { location.requestAuthorizationIfNeeded() }
@@ -825,7 +822,7 @@ struct ContentView: View {
         case .precise(let coordinate?), .approximate(let coordinate?):
             isWaitingForRecenter = false
             picker.mapWillMove()
-            centerTarget = coordinate
+            centerTarget = PickerCameraTarget(coordinate: coordinate)
             pickerRecenterIsApproximate = location.accuracyAuthorization == .reducedAccuracy
             pickerFocusRequest += 1
         case .denied, .restricted, .servicesOff:
@@ -866,8 +863,7 @@ struct ContentView: View {
         pickerRecenterIsApproximate = nil
         isDestinationFocused = false
         if sheetDetent == .large { sheetDetent = Self.peekDetent }
-        didClaimInitialCamera = true
-        centerTarget = coordinate
+        centerTarget = PickerCameraTarget(coordinate: coordinate)
         pickerFocusRequest += 1
     }
 
@@ -881,8 +877,7 @@ struct ContentView: View {
         isWaitingForRecenter = false
         pickerRecenterIsApproximate = nil
         isDestinationFocused = false
-        didClaimInitialCamera = true
-        centerTarget = place.coordinate
+        centerTarget = PickerCameraTarget(coordinate: place.coordinate)
         pickerFocusRequest += 1
         withAnimation(motion) { picker.focus(place) }
         // 镜头先动，进设置晚一拍，让人看清地点落在哪。
@@ -901,7 +896,7 @@ struct ContentView: View {
 
     /// 运动设置里点返回：回到首页，已选地点和时长保留。地图停在刚才的地点。
     private func closeSportSettings() {
-        if let place = model.selectedPlace?.coordinate { centerTarget = place }
+        if let coordinate = model.selectedPlace?.coordinate { centerTarget = PickerCameraTarget(coordinate: coordinate) }
         withAnimation(motion) { model.backToHome() }
     }
 
@@ -1086,7 +1081,7 @@ struct ContentView: View {
         activeContext = nil
         // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。
         withAnimation(motion) { model.closeRoutePage() }
-        if let origin { centerTarget = origin } else if let mapCenter { centerTarget = mapCenter }
+        if let coordinate = origin ?? mapCenter { centerTarget = PickerCameraTarget(coordinate: coordinate) }
     }
 }
 

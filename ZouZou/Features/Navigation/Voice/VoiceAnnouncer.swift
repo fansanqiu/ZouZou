@@ -438,7 +438,7 @@ final class VoiceAnnouncer {
 }
 
 extension VoiceAnnouncer {
-    /// 真机：系统中文语音 + 系统音频会话；档位存在标准偏好里。
+    /// 真机：系统语音 + 系统音频会话；档位存在标准偏好里。
     static func system() -> VoiceAnnouncer {
         VoiceAnnouncer(
             store: VoiceVolumeStore(),
@@ -471,7 +471,7 @@ private final class SilentAudioSession: AudioSessionControlling {
     func deactivate() {}
 }
 
-/// 真机语音合成器：AVSpeechSynthesizer 的薄壳，只认系统中文语音。
+/// 真机语音合成器：AVSpeechSynthesizer 的薄壳。
 /// 句子排队说；排队的全部说完或取消后才通知 onFinishSpeaking。
 @MainActor
 final class SystemSpeechSynthesizer: NSObject, SpeechSynthesizing, @preconcurrency AVSpeechSynthesizerDelegate {

@@ -329,6 +329,47 @@
         }
       }
     },
+    "error.no_cycling_route": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段路线暂无可用骑行路线"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這段路線暫無可用的騎乘路線"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No cycling route is available for this trip."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この区間では自転車用のルートが見つかりません。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay una ruta disponible en bicicleta para este trayecto."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não há rota de bicicleta disponível para este trajeto."
+          }
+        }
+      }
+    },
     "error.no_loop": {
       "extractionState": "manual",
       "localizations": {

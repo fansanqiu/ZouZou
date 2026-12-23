@@ -237,7 +237,9 @@ extension RouteMapView {
                 reportNavigationGesture(gesture)
                 return
             }
-            if gesture.state == .began || (gesture is UITapGestureRecognizer && gesture.state == .ended) {
+            // The picker disables native tap zoom and handles its own two-finger tap.
+            let nativeZoomTap = input?.showsCenterPin != true && gesture is UITapGestureRecognizer && gesture.state == .ended
+            if gesture.state == .began || nativeZoomTap {
                 picker.claimForUserGesture()
             }
         }

@@ -26,8 +26,7 @@ struct NavigationTurnText: Equatable, Sendable {
     }
 
     static func symbol(for instruction: String) -> String {
-        if instruction == "沿路线继续" || instruction == "Continue along the route" { return "arrow.up" }
-        return maneuver(for: instruction)?.symbol ?? "info.circle"
+        maneuver(for: instruction)?.symbol ?? "info.circle"
     }
 
     static func maneuver(for instruction: String) -> (symbol: String, language: String)? {

@@ -151,6 +151,25 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.map(\.volume) == [0.35])
     }
 
+    @Test func originalInstructionUsesTheSystemFallbackForItsLanguage() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = VoiceAnnouncer(
+            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+            synthesizer: synth,
+            session: FakeAudioSession(),
+            voiceEntries: { [.init(identifier: "ja", language: "ja-JP", quality: .system, isSystemBundled: true)] }
+        )
+        let instruction = "Continue onto 新宿通り"
+        let controller = NavigationController(usesSystemServices: false, announcer: announcer)
+        let context = makeContext(steps: [.init(shapeIndex: 0, instruction: instruction)])
+
+        controller.start(context: context, currentLocation: context.origin)
+
+        #expect(synth.spoken.first?.text == instruction)
+        #expect(synth.spoken.first?.voiceIdentifier == nil)
+        #expect(synth.spoken.first?.voiceLanguage == "en-US")
+    }
+
     @Test func chineseSystemVoiceIsUsed() {
         let synth = FakeSpeechSynthesizer()
         let announcer = VoiceAnnouncer(

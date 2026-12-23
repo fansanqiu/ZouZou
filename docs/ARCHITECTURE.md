@@ -31,7 +31,7 @@ Xcode 导航栏与磁盘使用相同的目录层级。`ZouZou/Info.plist` 由 Ap
 
 ## 搜索与算路
 
-- 地点搜索使用 `MKLocalSearch`，按起点或上次停稳的大头针坐标偏置并按距离排序。落针使用 `MKReverseGeocodingRequest` 命名，未具名的底图兴趣点先用 `MKMapItemRequest` 查详情。
+- 地点搜索使用 `MKLocalSearch`，可按可用位置或主动浏览后停稳的大头针坐标偏置。保留 MapKit 返回顺序，让明确的跨城查询仍按相关性呈现。落针使用 `MKReverseGeocodingRequest` 命名，未具名的底图兴趣点先用 `MKMapItemRequest` 查详情。
 - 领域模型与 Core Location 使用 WGS-84。MapKit 坐标适配根据上海实测处理 GCJ-02。现有判定使用经纬度矩形及部分排除范围，判定范围外原样传递 WGS-84。矩形可覆盖中国大陆以外的地点，使用范围和坐标是否对齐须按地区真机验证。相关实现与回归见 [坐标适配](../ZouZou/Map/Services/CoordinateConversion.swift)和 [MapKit 真机验收](mapkit-validation.md)。
 - 每段 `MKDirections.Request` 显式指定 `.walking` 或 `.cycling`。跑步和步行都请求 `.walking`。路线方式以本次请求为准，服务返回的交通方式标签不是显示依据。没有驾车或其他服务的自动回退。
 - 直达是单段路线，使用 Apple 返回的首条路线作为基线，不保证全局最快。步行和骑行直达优先用 Apple 返回的有效预计用时，否则按配速估算；跑步直达、绕行和绕圈按距离与用户配速换算。路线几何和距离来自服务响应。

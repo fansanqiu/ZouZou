@@ -4,6 +4,7 @@ struct SearchKey: Equatable {
     let query: String
     let manualOrigin: Coordinate?
     let enabled: Bool
+    let usesApproximateLocation: Bool
     let pinRevision: Int?
 }
 

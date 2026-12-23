@@ -37,7 +37,18 @@ struct MapKitRouteService: RouteProvider {
         var legs: [RawRoute] = []
         for (start, end) in zip(points, points.dropFirst()) {
             try Task.checkCancellation()
-            let leg = try await calculate(start, end, mode)
+            let leg: Leg
+            do {
+                leg = try await calculate(start, end, mode)
+            } catch {
+                try Task.checkCancellation()
+                switch error {
+                case AppError.noRoute, is CancellationError: throw error
+                case let error as MKError where error.code == .directionsNotFound || error.code == .placemarkNotFound:
+                    throw AppError.noRoute
+                default: throw AppError.mapServiceUnavailable
+                }
+            }
             try Task.checkCancellation()
             legs.append(try Self.translate(leg, from: start, to: end))
         }
@@ -52,16 +63,7 @@ struct MapKitRouteService: RouteProvider {
         request.transportType = mode
         request.requestsAlternateRoutes = false
         let directions = MKDirections(request: request)
-        do {
-            return try await DirectionsCall(directions).run()
-        } catch AppError.noRoute {
-            throw AppError.noRoute
-        } catch let error as MKError where error.code == .directionsNotFound || error.code == .placemarkNotFound {
-            throw AppError.noRoute
-        } catch {
-            try Task.checkCancellation()
-            throw AppError.mapServiceUnavailable
-        }
+        return try await DirectionsCall(directions).run()
     }
 
     private static func translate(_ leg: Leg, from start: Coordinate, to end: Coordinate) throws -> RawRoute {

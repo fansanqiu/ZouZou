@@ -212,20 +212,29 @@ struct NavigationPanelTests {
                 == NavigationTurnText(action: "右转进入", road: nil))
     }
 
-    @Test func turnSymbolFollowsTheDirection() {
+    @Test(arguments: ["通过路口进入福州路", "Turn right onto Orchard Road", "右转后沿 Broadway 前进", "環状交差点に入り、2番目の出口から青山通りに入ります"])
+    func turnCardKeepsTheCompleteInstructionWhenRoadSplittingIsUnreliable(instruction: String) {
+        #expect(NavigationTurnText(instruction: instruction) == NavigationTurnText(action: instruction, road: nil))
+    }
+
+    @Test func turnSymbolFollowsRecognizedDirections() {
         #expect(NavigationTurnText.symbol(for: "右转进入福州路") == "arrow.turn.up.right")
-        #expect(NavigationTurnText.symbol(for: "左转") == "arrow.turn.up.left")
-        #expect(NavigationTurnText.symbol(for: "沿路线继续") == "arrow.up")
-        #expect(NavigationTurnText.symbol(for: "Take a left onto Ninghai East Road")
-                == "arrow.turn.up.left")
-        #expect(NavigationTurnText.symbol(for: "Turn right onto Fuzhou Road")
-                == "arrow.turn.up.right")
-        #expect(NavigationTurnText.symbol(for: "Continue along the route") == "arrow.up")
-        // 每个分支返回的都必须是真能画出来的符号。
-        for instruction in ["右转进入福州路", "左转", "沿路线继续",
-                            "Take a left onto Ninghai East Road", "Turn right onto Fuzhou Road"] {
-            #expect(UIImage(systemName: NavigationTurnText.symbol(for: instruction)) != nil)
+        #expect(NavigationTurnText.symbol(for: "右转后沿 Broadway 前进") == "arrow.turn.up.right")
+        #expect(NavigationTurnText.symbol(for: "左转，进入南京东路。") == "arrow.turn.up.left")
+        #expect(NavigationTurnText.symbol(for: "继续直行") == "arrow.up")
+        #expect(NavigationTurnText.symbol(for: "Take a left onto Ninghai East Road") == "arrow.turn.up.left")
+        #expect(NavigationTurnText.symbol(for: "Turn right onto Fuzhou Road") == "arrow.turn.up.right")
+        #expect(NavigationTurnText.symbol(for: "右方向に曲がって、青山通りに入ります") == "arrow.turn.up.right")
+        for symbol in ["arrow.turn.up.right", "arrow.turn.up.left", "arrow.up"] {
+            #expect(UIImage(systemName: symbol) != nil)
         }
+    }
+
+    @Test(arguments: ["沿路线继续", "通过路口进入左安路", "Continue on Left Bank Road", "Turn right or left at the fork", "At the roundabout, take the second exit"])
+    func ambiguousTurnHasANonDirectionalSymbol(instruction: String) {
+        let symbol = NavigationTurnText.symbol(for: instruction)
+        #expect(symbol == "info.circle")
+        #expect(UIImage(systemName: symbol) != nil)
     }
 
     @Test func overviewPaddingUsesUniformFortyPoints() {

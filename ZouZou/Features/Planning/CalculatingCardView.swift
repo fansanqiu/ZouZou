@@ -70,15 +70,17 @@ struct CalculatingCardView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button(action: retry) {
-                Text(language.string("plan.retry", defaultValue: "重试", table: "Planning"))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.onAccent)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Color.accentColor, in: .capsule)
-                    .contentShape(.capsule)
+            if model.canRetryCalculation {
+                Button(action: retry) {
+                    Text(language.string("plan.retry", defaultValue: "重试", table: "Planning"))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Color.accentColor, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Button(language.string("plan.back_to_settings", defaultValue: "返回设置", table: "Planning"), action: cancel)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
