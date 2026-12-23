@@ -197,6 +197,10 @@ enum SystemSpeechVoice {
         let matching = entries.filter { $0.isSystemBundled && languageCode($0.language) == code }
             .sorted { $0.identifier < $1.identifier }
         let exact = matching.filter { $0.language.caseInsensitiveCompare(language) == .orderedSame }
+        if language.caseInsensitiveCompare("zh-CN") == .orderedSame,
+           let voice = exact.first(where: { $0.quality == .premium }) ?? exact.first(where: { $0.quality == .enhanced }) {
+            return voice.identifier
+        }
         let script = Locale.Language(identifier: language).script
         let sameScript = matching.filter { Locale.Language(identifier: $0.language).script == script }
         let candidateGroups = script == .hanTraditional ? [exact, sameScript] : [exact, sameScript, matching]
