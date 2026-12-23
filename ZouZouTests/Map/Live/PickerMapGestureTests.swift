@@ -168,6 +168,39 @@ struct PickerMapGestureTests {
 
     // MARK: The solve on a real map view
 
+    @Test @MainActor func focusingSearchResultFromDefaultViewportShowsItUnderThePin() {
+        let map = RouteMapView.LayoutMap(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let coordinator = RouteMapView.Coordinator()
+        coordinator.install(on: map)
+        map.delegate = coordinator
+        defer { RouteMapView.dismantleUIView(map, coordinator: coordinator) }
+
+        func update(target: PickerCameraTarget?, focusRequest: Int) {
+            coordinator.update(RouteMapView(
+                routes: [], selectedRouteID: nil, origin: nil, destination: nil, destinationPin: nil,
+                showsUserLocation: false, showsCenterPin: true, centerPinAccessibilityName: nil,
+                centerTarget: target, pickerFocusRequest: focusRequest, followsUser: false,
+                navigationCamera: .overview, navigationOverviewBox: nil, plannerPage: .home,
+                isWideLayout: false, plannerSheetHeight: 200, plannerMapInteractive: true,
+                navigationObscuredTop: 0, navigationObscuredBottom: 0, reduceMotion: true,
+                onUserCameraGesture: {}, onCameraMove: {}, onCameraIdle: { _ in },
+                onSelectRoute: { _ in }, onNavigationGesture: { _ in }
+            ), on: map)
+            map.layoutIfNeeded()
+        }
+
+        update(target: nil, focusRequest: 0)
+        #expect(map.region.span.longitudeDelta > 10)
+
+        let station = Coordinate(latitude: 35.6812, longitude: 139.7671)
+        update(target: PickerCameraTarget(coordinate: station), focusRequest: 1)
+
+        #expect(map.region.span.longitudeDelta < 1)
+        let anchor = PlannerMapViewport(bounds: map.bounds, safeArea: .zero, isWideLayout: false).pickerAnchor
+        let landed = map.convert(MapKitCoordinates.toMap(station), toPointTo: map)
+        #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 2)
+    }
+
     /// Writes the solved camera once and measures where the pin actually lands.
     @Test @MainActor func pinnedCameraPutsThePinOnTheAnchorOnAMapView() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
