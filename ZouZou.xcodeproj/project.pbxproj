@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3B04A12B4EF8C8F3E15C1E92 /* Planning.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 71972BE38BCE52DBF849CEBE /* Planning.xcstrings */; };
+		5D13099257A52FC48E9CD0CB /* Onboarding.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D856EEE1175EE9FA105CF03A /* Onboarding.xcstrings */; };
+		ED728CDE1CCA199BC676FDCB /* Navigation.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E63B00F835F36C22AD4125D1 /* Navigation.xcstrings */; };
+		EA9631BED2466EE543DD3743 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CF8CE2BECB8431314670A83A /* InfoPlist.xcstrings */; };
+		522DE56B4AF24C46F08BA49B /* HistoryAndEndCard.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 6D16C99B061CD37495764050 /* HistoryAndEndCard.xcstrings */; };
+		FB43F1D55E6A520508DD02A4 /* HiddenMap.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 85D7B762363F038892321606 /* HiddenMap.xcstrings */; };
 		100000000000000000000130 /* PlannerMapViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000130 /* PlannerMapViewport.swift */; };
 		100000000000000000000132 /* PlannerMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000132 /* PlannerMapCamera.swift */; };
 		100000000000000000000133 /* PickerInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000133 /* PickerInput.swift */; };
@@ -120,6 +126,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		71972BE38BCE52DBF849CEBE /* Planning.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Planning.xcstrings; sourceTree = "<group>"; };
+		D856EEE1175EE9FA105CF03A /* Onboarding.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Onboarding.xcstrings; sourceTree = "<group>"; };
+		E63B00F835F36C22AD4125D1 /* Navigation.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Navigation.xcstrings; sourceTree = "<group>"; };
+		CF8CE2BECB8431314670A83A /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		6D16C99B061CD37495764050 /* HistoryAndEndCard.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = HistoryAndEndCard.xcstrings; sourceTree = "<group>"; };
+		85D7B762363F038892321606 /* HiddenMap.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = HiddenMap.xcstrings; sourceTree = "<group>"; };
 		200000000000000000000130 /* PlannerMapViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapViewport.swift; sourceTree = "<group>"; };
 		200000000000000000000132 /* PlannerMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapCamera.swift; sourceTree = "<group>"; };
 		200000000000000000000133 /* PickerInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerInput.swift; sourceTree = "<group>"; };
@@ -507,6 +519,12 @@
 			children = (
 				200000000000000000000060 /* Assets.xcassets */,
 				200000000000000000000046 /* PrivacyInfo.xcprivacy */,
+				71972BE38BCE52DBF849CEBE /* Planning.xcstrings */,
+				D856EEE1175EE9FA105CF03A /* Onboarding.xcstrings */,
+				E63B00F835F36C22AD4125D1 /* Navigation.xcstrings */,
+				CF8CE2BECB8431314670A83A /* InfoPlist.xcstrings */,
+				6D16C99B061CD37495764050 /* HistoryAndEndCard.xcstrings */,
+				85D7B762363F038892321606 /* HiddenMap.xcstrings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -784,6 +802,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */,
+				3B04A12B4EF8C8F3E15C1E92 /* Planning.xcstrings in Resources */,
+				5D13099257A52FC48E9CD0CB /* Onboarding.xcstrings in Resources */,
+				ED728CDE1CCA199BC676FDCB /* Navigation.xcstrings in Resources */,
+				EA9631BED2466EE543DD3743 /* InfoPlist.xcstrings in Resources */,
+				522DE56B4AF24C46F08BA49B /* HistoryAndEndCard.xcstrings in Resources */,
+				FB43F1D55E6A520508DD02A4 /* HiddenMap.xcstrings in Resources */,
 				5F01A73146BD4309B6A8D46D /* Settings.xcstrings in Resources */,
 				100000000000000000000060 /* Assets.xcassets in Resources */,
 			);
