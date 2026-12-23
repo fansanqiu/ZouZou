@@ -393,7 +393,8 @@ struct ContentView: View {
         .modifier(ErrorAlert(isPresented: isSportSettingsPresented && model.page == .settings && hasError,
                              message: errorText, dismiss: clearErrors,
                              plannerError: locationBlockedError, dismissPlannerError: { locationBlockedError = nil },
-                             settings: openAppSettings))
+                             settings: openAppSettings,
+                             retry: model.canRetryFromSettings ? { withAnimation(motion) { model.retry() } } : nil))
     }
 
     private var calculatingCard: some View {

@@ -174,10 +174,18 @@ final class PlannerModel {
     private var plannedLoop = false
     var isPlanning = false
     var errorMessage: String? {
-        didSet { if errorMessage == nil { isLoopUnavailable = false } }
+        didSet {
+            if errorMessage == nil {
+                isLoopUnavailable = false
+                isRetryablePlanningFailure = false
+            }
+        }
     }
     /// 当前失败是「服务正常、但附近绕不出合适的圈」（区别于网络或服务出错）。
     private(set) var isLoopUnavailable = false
+    private var isRetryablePlanningFailure = false
+
+    var canRetryFromSettings: Bool { page == .settings && isRetryablePlanningFailure }
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
@@ -641,17 +649,23 @@ final class PlannerModel {
 
     /// 算路失败后重试：回到算路中，用相同参数做一次普通规划，不避开最近的路线签名。
     func retry() {
-        guard page == .failed else { return }
+        guard page == .failed || canRetryFromSettings else { return }
+        if page == .settings { stopSettingsFloor() }
+        durationFloor = nil
+        reusableBasis = nil
         page = .calculating
         startPlanning()
     }
 
-    /// 参数变化：清空旧批次；算路中时取消旧规划并再次规划。
+    /// 参数变化：清空旧结果；算路中时取消旧规划并再次规划。
     private func parametersChanged() {
         if page == .calculating {
             startPlanning()
+        } else if page == .failed {
+            cancelCalculation()
         } else {
             clearPlan()
+            errorMessage = nil
         }
     }
 
@@ -679,6 +693,7 @@ final class PlannerModel {
             cancelPlanning()
             clearPlan()
             errorMessage = AppError.planTimedOut.localizedDescription
+            isRetryablePlanningFailure = true
             page = .failed
         }
     }
@@ -736,7 +751,12 @@ final class PlannerModel {
             isPlanning = false
             cancelPlanTimeout()
             // 失败时保留参数和终点，只给出原因（不弹窗）。
-            errorMessage = error.localizedDescription
+            if case AppError.noRoute = error, activity == .cycling {
+                errorMessage = "这段路线暂无可用骑行路线"
+            } else {
+                errorMessage = error.localizedDescription
+            }
+            isRetryablePlanningFailure = RoutePlanner.isServiceFailure(error)
             if case AppError.loopUnavailable = error { isLoopUnavailable = true } else { isLoopUnavailable = false }
             if page == .calculating { page = .failed }
         }
