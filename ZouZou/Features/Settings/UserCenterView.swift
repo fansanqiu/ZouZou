@@ -54,6 +54,7 @@ struct UserCenterView: View {
     @Environment(\.appLanguage) private var language
     @Environment(AppLanguagePreference.self) private var preference
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var about: AppAbout { .current }
 
@@ -75,6 +76,7 @@ struct UserCenterView: View {
                     // 分隔线从标题左沿开始（v2 §2.2）：系统默认起点已经对齐到标题，不再加偏移（实测加 42 会偏到标题右边约 38pt）。
                 }
             }
+            .listRowBackground(Color.listCardBackground(reduceTransparency: reduceTransparency))
         }
         // 行高最短 52，系统行内边距不覆盖（v2 §2.2）。
         .environment(\.defaultMinListRowHeight, 52)
@@ -114,11 +116,11 @@ struct UserCenterView: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.accentSoft)
+                .fill(row.iconBackground.gradient)
                 .overlay {
                     Image(systemName: row.symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: Theme.accent))
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
                 .frame(width: 30, height: 30)
                 .accessibilityHidden(true)
@@ -129,7 +131,7 @@ struct UserCenterView: View {
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if let value {
                     Text(value)
-                        .font(.footnote)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -141,6 +143,19 @@ struct UserCenterView: View {
                 .accessibilityHidden(true)
         }
         .contentShape(.rect)
+    }
+}
+
+private extension UserCenterRow {
+    /// 参照 iOS 原生「设置」的语义配色，使用系统自带彩色随深浅色自动适配。
+    var iconBackground: Color {
+        switch self {
+        case .history: .orange
+        case .terms: .indigo
+        case .privacy: .blue
+        case .language: .teal
+        case .about: .gray
+        }
     }
 }
 

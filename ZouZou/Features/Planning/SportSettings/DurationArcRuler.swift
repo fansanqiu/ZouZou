@@ -12,8 +12,10 @@ struct DurationArcRuler: View {
     let onPreview: (Double?) -> Void
     let onCommit: (Int) -> Void
 
-    /// 在 192pt 基础上，上下各减少 16pt（共减少 32pt）。
+    /// 滚动容器（辅助功能大字号）下使用的默认高度。
     static let height: CGFloat = 160
+    /// 占满剩余高度时的最小保底高度（整组视觉内容总高约 68pt）。
+    static let minHeight: CGFloat = 88
     /// 拖动映射间距（pt/分），匹配中心透镜放大后的视觉步幅以保持跟手。
     private static let spacing: Double = 11.5
     /// 越界时橡皮筋最多拉出的分钟数。
@@ -40,7 +42,7 @@ struct DurationArcRuler: View {
     private var upper: Double { Double(max(minimum, maximum)) }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             LinearLensTicksCanvas(
                 value: shown,
                 minimum: minimum,
@@ -53,11 +55,11 @@ struct DurationArcRuler: View {
                     startPoint: .leading, endPoint: .trailing
                 )
             }
-            // 深色高对比中性指针，上下两端均略微超出相邻刻度与基线。
+            // 深色高对比中性指针，上下两端均略微超出相邻刻度与基线，随整组刻度垂直居中。
             Capsule()
                 .fill(Color(uiColor: .label))
                 .frame(width: 3, height: 44)
-                .padding(.top, 51)
+                .offset(y: -12)
                 .allowsHitTesting(false)
         }
         .overlay {
@@ -340,10 +342,10 @@ private struct LinearLensTicksCanvas: View {
     let upper: Double
     @Environment(\.appLanguage) private var language
 
-    /// 所有刻度共享的水平底线 Y 坐标（随热区顶部减少 16pt 上移；指针底部略微向下探出 3pt 至 y = 95）。
-    private static let baselineY: Double = 92
-    /// 下方水平正立标签的中心 Y 坐标。
-    private static let labelY: Double = 112
+    /// 刻度底线相对容器垂直中心的偏移（指针 + 刻度 + 标签视觉总高约 68pt，整体垂直居中）。
+    private static let baselineOffsetFromCenter: Double = 7
+    /// 下方水平正立标签相对刻度底线的垂直偏移。
+    private static let labelOffsetFromBaseline: Double = 20
     /// 远离中心时的紧凑基础间距（pt/分）。
     private static let baseSpacing: Double = 7.5
     /// 中心透镜处额外撑开的局部间距增量（中心处总间距约 16pt/分）。
@@ -355,6 +357,8 @@ private struct LinearLensTicksCanvas: View {
         let language = language
         Canvas { context, size in
             let centerX = Double(size.width) / 2
+            let baselineY = Double(size.height) / 2 + Self.baselineOffsetFromCenter
+            let labelY = baselineY + Self.labelOffsetFromBaseline
             let halfSpan = (Double(size.width) / 2 + 28) / Self.baseSpacing
             let first = max(minimum, Int((value - halfSpan).rounded(.down)))
             let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
@@ -368,8 +372,8 @@ private struct LinearLensTicksCanvas: View {
 
                 let style = DurationLinearTickStyle.resolve(minute: minute, delta: delta)
                 var tick = Path()
-                tick.move(to: CGPoint(x: x, y: Self.baselineY))
-                tick.addLine(to: CGPoint(x: x, y: Self.baselineY - style.height))
+                tick.move(to: CGPoint(x: x, y: baselineY))
+                tick.addLine(to: CGPoint(x: x, y: baselineY - style.height))
                 context.stroke(
                     tick,
                     with: .color(ink.opacity(style.opacity)),
@@ -383,7 +387,7 @@ private struct LinearLensTicksCanvas: View {
                             .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(ink.opacity(style.labelOpacity))
                     )
-                    context.draw(text, at: CGPoint(x: x, y: Self.labelY))
+                    context.draw(text, at: CGPoint(x: x, y: labelY))
                 }
             }
         }

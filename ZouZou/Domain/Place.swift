@@ -9,12 +9,21 @@ struct Place: Codable, Identifiable, Hashable, Sendable {
     var category: PlaceCategory? = nil
 }
 
-/// 地点类别：附近地点按查找所用的类别词得到，搜索结果按地图服务给出的兴趣点类别得到。
+/// 地点类别：由地图服务返回的兴趣点类别（MKPointOfInterestCategory）映射得到。
 enum PlaceCategory: String, Codable, Hashable, Sendable {
     case subway
     case residential
     case office
     case restaurant
+    case cafe
+    case park
+    case shopping
+    case culture
+    case fitness
+    case school
+    case hospital
+    case hotel
+    case parking
 }
 
 extension Place {
@@ -68,9 +77,14 @@ extension Place {
     /// 只有「大头针这里」和最近使用里的绕圈记录才可能绕圈；其他地点再近也按「去某地」。
     var canBeLoop: Bool { isPin || isLoopRecord }
 
-    /// 大头针所在位置：坐标保持原值，名称来自反向地理编码。
-    static func pin(at coordinate: Coordinate, name: String = unnamedPinName, subtitle: String = "") -> Place {
-        Place(id: pinID, name: name, subtitle: subtitle, coordinate: coordinate)
+    /// 大头针所在位置：坐标保持原值，名称、详细地址与类别来自反向地理编码。
+    static func pin(
+        at coordinate: Coordinate,
+        name: String = unnamedPinName,
+        subtitle: String = "",
+        category: PlaceCategory? = nil
+    ) -> Place {
+        Place(id: pinID, name: name, subtitle: subtitle, coordinate: coordinate, category: category)
     }
 
     /// 是否为大头针所在位置。

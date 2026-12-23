@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 选点与绕圈共用的运动设置。
 /// 版面与「设置」sheet 一致：不铺底色，露出 sheet 自带的玻璃；左上角只有关闭。
@@ -29,7 +30,7 @@ struct SportSettingsView: View {
                 .scrollBounceBehavior(.basedOnSize)
             } else {
                 settingsContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // iOS 26 浮动玻璃弹窗底部已脱离屏幕边缘；忽略底部安全区并将内容底边锚定到弹窗底部，
@@ -101,15 +102,28 @@ struct SportSettingsView: View {
         confirm(confirmSource)
     }
 
+    /// SwiftUI 分段控制器会忽略子 Text 的 `.font`，需通过 UISegmentedControl appearance 设置为系统「副标题」（15pt，支持动态字体）。
+    @MainActor
+    private static let configureSegmentedFontOnce: Void = {
+        let normalFont = UIFont.preferredFont(forTextStyle: .subheadline)
+        let selectedFont = UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
+        let appearance = UISegmentedControl.appearance()
+        appearance.setTitleTextAttributes([.font: normalFont], for: .normal)
+        appearance.setTitleTextAttributes([.font: selectedFont], for: .selected)
+    }()
+
     /// 散步 / 跑步 / 骑行：系统分段控制器，等宽一行。最大字号下不另做回退形态，接受截断（1.3 有意收窄）。
     private var sports: some View {
-        Picker(language.string("sport.activity", defaultValue: "运动方式", table: "Planning"), selection: Binding(
+        let _ = Self.configureSegmentedFontOnce
+        return Picker(language.string("sport.activity", defaultValue: "运动方式", table: "Planning"), selection: Binding(
             get: { model.activity },
             set: { model.chooseActivity($0) }
         )) {
             ForEach(Activity.allCases) { Text($0.title(language: language)).tag($0) }
         }
         .pickerStyle(.segmented)
+        .controlSize(.regular)
     }
 
     /// 上方大数字，下方弧形刻度尺（参考 @rohitcreates_ 的「Select weight」），只能拖动调整。
@@ -126,7 +140,10 @@ struct SportSettingsView: View {
                 onPreview: { liveMinutes = $0 },
                 onCommit: { model.chooseDuration($0) }
             )
-            .frame(height: DurationArcRuler.height)
+            .frame(
+                minHeight: typeSize.isAccessibilitySize ? DurationArcRuler.height : DurationArcRuler.minHeight,
+                maxHeight: typeSize.isAccessibilitySize ? DurationArcRuler.height : .infinity
+            )
             .padding(.horizontal, -horizontalInset)
             .opacity(model.canAdjustDuration ? 1 : 0.4)
             .animation(.easeOut(duration: 0.2), value: model.canAdjustDuration)
@@ -144,7 +161,7 @@ struct SportSettingsView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: typeSize.isAccessibilitySize ? nil : .infinity)
     }
 
     private var durationReadout: some View {

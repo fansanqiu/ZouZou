@@ -27,7 +27,7 @@ struct UserCenterTests {
     // MARK: - 行内图标与值（v2 §2.3）
 
     @Test func rowSymbolsMatchTheSpec() {
-        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text", "hand.raised", "globe", "info.circle"])
+        #expect(UserCenterRow.allCases.map(\.symbol) == ["clock.arrow.circlepath", "doc.text.fill", "hand.raised.fill", "globe", "info.circle.fill"])
     }
 
     @Test func historyAndLegalRowsHaveNoValueAndAboutShowsTheVersion() {

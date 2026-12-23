@@ -86,13 +86,12 @@ final class PreferenceStore {
 /// 最近使用的地点：只从 MapKit 版本的偏好存储读取。
 enum RecentPlaces {
     static let key = "mapKitRecentPlaces"
-    static let limit = 8
-    /// 首页「最近使用」最多显示几条。暂定 3，等真机手感确认后再改。
-    static let homeLimit = 3
+    /// 最近使用的统一上限（存储与首页展示共用）。
+    static let limit = 20
 
-    /// 首页「最近使用」：最新在前，不含绕圈记录和没有具体名称的旧记录。
+    /// 首页「最近使用」：最新在前，最多 `limit` 条，不含绕圈记录和没有具体名称的旧记录。
     static func home(_ places: [Place]) -> [Place] {
-        Array(places.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(homeLimit))
+        Array(places.filter { !$0.isLoopRecord && $0.name != Place.unnamedPinName }.prefix(limit))
     }
 
     static func load(from preferences: UserDefaults) -> [Place] {
@@ -106,7 +105,7 @@ enum RecentPlaces {
         preferences.set(data, forKey: key)
     }
 
-    /// 放到最前；去掉同一个地方的旧记录，超出 8 个时丢掉最旧的。大头针位置换成按坐标的编号，避免互相冲突。
+    /// 放到最前；去掉同一个地方的旧记录，超出上限时丢掉最旧的。大头针位置换成按坐标的编号，避免互相冲突。
     static func inserting(_ place: Place, into places: [Place]) -> [Place] {
         let entry = place.isPin
             ? Place(id: "recent-\(place.coordinate.latitude),\(place.coordinate.longitude)", name: place.name,
