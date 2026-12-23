@@ -170,6 +170,33 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.first?.voiceLanguage == "en-US")
     }
 
+    @Test(arguments: [
+        (SystemSpeechVoice.Quality.premium, "b-mandarin"),
+        (.enhanced, "a-enhanced")
+    ])
+    func mandarinPrefersHigherQualityAppleVoicesInItsRegion(
+        _ quality: SystemSpeechVoice.Quality,
+        _ expectedIdentifier: String
+    ) {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = VoiceAnnouncer(
+            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+            synthesizer: synth,
+            session: FakeAudioSession(),
+            voiceEntries: { [
+                .init(identifier: "c-mandarin", language: "zh-CN", quality: quality, isSystemBundled: true),
+                .init(identifier: "b-mandarin", language: "zh-CN", quality: quality, isSystemBundled: true),
+                .init(identifier: "a-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
+                .init(identifier: "system", language: "zh-CN", quality: .system, isSystemBundled: true),
+                .init(identifier: "0-third-party", language: "zh-CN", quality: .premium, isSystemBundled: false)
+            ] }
+        )
+
+        announcer.announce("前方 200 米，右转", language: "zh-Hans")
+
+        #expect(synth.spoken.map(\.voiceIdentifier) == [expectedIdentifier])
+    }
+
     @Test func chineseSystemVoiceIsUsed() {
         let synth = FakeSpeechSynthesizer()
         let announcer = VoiceAnnouncer(
@@ -186,20 +213,57 @@ struct VoiceAnnouncerTests {
         #expect(synth.spoken.first?.voiceIdentifier == "com.apple.voice.compact.zh-CN.Tingting")
     }
 
-    @Test func voiceCatalogOnlyPicksBundledMainlandChineseSystemVoices() {
-        let entries = [
-            SystemSpeechVoice.Entry(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
-            SystemSpeechVoice.Entry(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true),
+    @Test(arguments: [
+        ("zh-CN", [
             SystemSpeechVoice.Entry(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true),
-            SystemSpeechVoice.Entry(identifier: "cn-enhanced", language: "zh-CN", quality: .enhanced, isSystemBundled: true),
-            SystemSpeechVoice.Entry(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
-        ]
+            .init(identifier: "tw-premium", language: "zh-TW", quality: .premium, isSystemBundled: true)
+        ], "cn"),
+        ("zh-CN", [
+            .init(identifier: "a-tw-premium", language: "zh-TW", quality: .premium, isSystemBundled: true),
+            .init(identifier: "tw", language: "zh-TW", quality: .system, isSystemBundled: true)
+        ], "tw"),
+        ("zh-TW", [
+            .init(identifier: "cn", language: "zh-CN", quality: .system, isSystemBundled: true)
+        ], nil),
+        ("zh-CN", [
+            .init(identifier: "third-party", language: "zh-CN", quality: .system, isSystemBundled: false)
+        ], nil),
+        ("zh-CN", [], nil)
+    ])
+    func chineseAnnouncementsKeepExistingVoiceFallbacks(
+        _ language: String,
+        _ entries: [SystemSpeechVoice.Entry],
+        _ expectedIdentifier: String?
+    ) {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = VoiceAnnouncer(
+            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+            synthesizer: synth,
+            session: FakeAudioSession(),
+            voiceEntries: { entries }
+        )
 
-        #expect(SystemSpeechVoice.preferredIdentifier(from: entries, language: "zh-CN") == "cn")
-        #expect(SystemSpeechVoice.preferredIdentifier(from: [], language: "zh-CN") == nil)
-        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[1]], language: "zh-CN") == "tw")
-        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[2]], language: "zh-TW") == nil)
-        #expect(SystemSpeechVoice.preferredIdentifier(from: [entries[4]], language: "zh-CN") == nil)
+        announcer.announce("右转", language: language)
+
+        #expect(synth.spoken.map(\.voiceIdentifier) == [expectedIdentifier])
+    }
+
+    @Test func englishAnnouncementStillPrefersItsSystemVoice() {
+        let synth = FakeSpeechSynthesizer()
+        let announcer = VoiceAnnouncer(
+            store: VoiceVolumeStore(preferences: isolatedPreferences()),
+            synthesizer: synth,
+            session: FakeAudioSession(),
+            voiceEntries: { [
+                .init(identifier: "a-en-premium", language: "en-US", quality: .premium, isSystemBundled: true),
+                .init(identifier: "en", language: "en-US", quality: .system, isSystemBundled: true),
+                .init(identifier: "cn-premium", language: "zh-CN", quality: .premium, isSystemBundled: true)
+            ] }
+        )
+
+        announcer.announce("Continue onto Main Street", language: "en")
+
+        #expect(synth.spoken.map(\.voiceIdentifier) == ["en"])
     }
 
     // MARK: - 换档不打断当前句
