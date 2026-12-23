@@ -3,22 +3,40 @@ import SwiftUI
 
 @main
 struct ZouZouApp: App {
+    @State private var languagePreference = AppLanguagePreference()
+
     init() { LegacyFavorites.remove() }
 
     var body: some Scene {
-        WindowGroup { RootView() }
+        WindowGroup {
+            RootView().environment(languagePreference)
+        }
     }
 }
 
 /// 根视图：持有引导完成标记，决定进引导还是主界面。
 private struct RootView: View {
     @State private var onboarding = OnboardingState()
+    @Environment(AppLanguagePreference.self) private var languagePreference
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        if onboarding.isComplete {
-            ContentView()
-        } else {
-            OnboardingView(onboarding: onboarding)
+        let language = languagePreference.effectiveLanguage
+        Group {
+            if onboarding.isComplete {
+                ContentView()
+            } else {
+                OnboardingView(onboarding: onboarding)
+            }
+        }
+        .environment(\.appLanguage, language)
+        .environment(\.locale, language.locale)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { languagePreference.refreshSystemLanguage() }
         }
     }
+}
+
+extension EnvironmentValues {
+    @Entry var appLanguage: AppLanguage = .system
 }

@@ -13,6 +13,11 @@
     <key>CFBundleLocalizations</key>
     <array>
         <string>zh-Hans</string>
+        <string>zh-Hant</string>
+        <string>en</string>
+        <string>ja</string>
+        <string>es</string>
+        <string>pt-BR</string>
     </array>
     <key>CFBundleName</key>
     <string>$(PRODUCT_NAME)</string>
