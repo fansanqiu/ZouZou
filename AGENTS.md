@@ -18,7 +18,7 @@
 由 agent 执行 Git 操作。变更超出任务范围时先确认，需要需求方决定时用中文说明影响和选项。具体命令见 [Git 工作流](docs/agents/git-workflow.md)。仓库协作以本节为准，发现其他说明有冲突时指出差异。
 
 1. **开工。** 用 `git status --short --branch` 核对目录、分支及改动。仅在未配置 `core.hooksPath` 时运行 `git config --local core.hooksPath .githooks`。执行 `git fetch origin --prune`。`main` 是唯一干线，新任务从最新 `origin/main` 在独立工作目录开一条短分支。接手已有任务时沿用其分支，一次只由一方编辑；遇到草稿或分叉则保留现状并说明，仅在目录干净且只落后时快进。
-2. **验证。** App 代码、依赖或构建配置变更必须先在 Mac 上通过本地构建及单元测试，再开 PR（含草稿）。缺少 Xcode 或模拟器时，交给能运行命令的 Mac 验证。纯文档改动免跑这组测试。GitHub Actions 负责分支策略检查，失败时读日志并修复原因，保留工作流、钩子和仓库门禁。
+2. **验证。** App 代码、依赖或构建配置变更必须先在 Mac 上通过本地构建及单元测试，再开 PR（含草稿）。使用带 iOS 26 SDK 的 Xcode，先用 `xcodebuild -project ZouZou.xcodeproj -scheme ZouZou -showdestinations` 查看可用目标。以下命令以已安装的 iPhone 17 模拟器为例；按本机目标替换设备名或 ID。纯文档改动检查文档差异与链接即可。分支检查及 Actions 暂停期间的处理见 [Git 工作流](docs/agents/git-workflow.md#main-的合并门禁)。
 
    ```sh
    xcodebuild test -project ZouZou.xcodeproj -scheme ZouZou -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ZouZouTests CODE_SIGNING_ALLOWED=NO
@@ -32,4 +32,4 @@
 
 - **合并。** 等必需检查通过、适用的真机验收完成，并取得三球对当前 PR 最新提交的明确批准，再 squash 合入 `main`。跳过真机验收须经三球明确同意。合入后确认 PR 状态为 `MERGED` 并执行 `git fetch origin --prune`；只提示可收尾的工作目录，本地分支及工作目录留给使用者清理。
 - **回滚。** 从最新 `origin/main` 创建 `revert/<PR 编号>`，用 `git revert` 提交新改动，以 `fix: 回滚 #<PR 编号> <摘要>` 提交常规 PR。
-- **发布。** TestFlight 和正式发布各由明确指令触发。只有维护者发起的 `release/<version>` PR 更新版本字段，标题用 `release:`。合入后自动创建 tag 和 GitHub Release，步骤见[发版流程](docs/agents/git-workflow.md#发版)。
+- **发布。** TestFlight 和正式发布各由明确指令触发。只有维护者发起的 `release/<version>` PR 更新版本字段，标题用 `release:`。发版前核对 Actions 状态，合并后的 tag 与 GitHub Release 步骤见[发版流程](docs/agents/git-workflow.md#发版)。

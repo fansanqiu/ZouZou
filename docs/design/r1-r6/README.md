@@ -2,7 +2,7 @@
 
 这些是 2026-12-06 到 12-08 那一轮改版的 SwiftUI 实施稿。原来的位置在设计的团队工作区里，接手的人看不见，所以整批搬进了仓库。
 
-**先读这份，再读别的。** 下面第一节说哪些作数、哪些作废；走错到作废的那份，会照着一个已经推翻的样子写代码。
+> 历史设计存档。下表的定稿状态和实施提示均指 2026-12-08 交接。#117 清理的稿件与配图可在[清理前的 R1–R6 目录](https://github.com/fansanqiu/ZouZou/tree/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design/r1-r6)按原相对路径查阅。同期仓库的 [v24](https://github.com/fansanqiu/ZouZou/tree/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design/flow-v24) 和 [v25](https://github.com/fansanqiu/ZouZou/tree/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design/flow-v25) 稿件也可在该版本查看。现行实现见[架构速查表](../../ARCHITECTURE.md#架构速查表)。
 
 ## 零、总原则（范三球 12-06 定，每份规格开头都写着）
 

@@ -16,7 +16,7 @@ supersedes: 0001-amap-default-with-personal-backup.md
 - 底图、地点搜索、逆地理编码、步行和骑行算路统一用系统 MapKit。不保留供应商切换、备用地图、第三方地图 SDK 或地图 Key。
 - 跑步使用步行请求；骑行使用骑行请求，不以驾车代替，也不把 Apple 返回的交通方式标签当作实际可骑的证据。
 - 不设地图服务同意流程：启动即加载地图。系统定位权限只在需要当前位置的动作里请求；允许手动指定起点规划，实时导航仍需精确定位。
-- 2026-12-08 修订：原决策第三条要求「Apple 地图服务须单独取得同意，旧服务同意不能代替」，该同意流程连同旧方案的同意一起被移除，见 [首启与权限解耦](0005-onboarding-completion-independent-of-permissions.md) 与 [同意卡移除记录](../design/r1-r6/r1-home/consent-removal-1208.md)。
+- 2026-12-08 修订：原决策第三条要求「Apple 地图服务须单独取得同意，旧服务同意不能代替」，该同意流程连同旧方案的同意一起被移除，见 [首启与权限解耦](0005-onboarding-completion-independent-of-permissions.md) 与 [同意卡移除记录](https://github.com/fansanqiu/ZouZou/blob/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design/r1-r6/r1-home/consent-removal-1208.md)。
 
 ## 影响与限制
 

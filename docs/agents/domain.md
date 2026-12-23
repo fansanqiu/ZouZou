@@ -5,7 +5,7 @@
 ## 开工前先读
 
 - **`GLOSSARY.md`**：产品术语与各自的避免用语。
-- **`docs/adr/`**：读与本次改动相关的决策。已被取代的 ADR 保留原文，按 `supersedes` / `superseded_by` 判断哪份生效。
+- **`docs/adr/`**：读与本次改动相关的决策。已被取代的 ADR 保留原文，按 `supersedes` / `superseded_by` 判断哪份生效。同一份 ADR 如有修订，读对应的修订节，例如 [ADR-0006](../adr/0006-no-recenter-button.md) 的选点页归位和运动设置弹层。
 
 ## 使用词表里的说法
 

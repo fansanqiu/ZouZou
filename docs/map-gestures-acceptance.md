@@ -1,6 +1,8 @@
 # 地图手势逐条验收结论（#58）
 
-依据：[地图手势设计](design/r1-r6/map-gestures/design.md)第一节到第七节，以及文末「验收（真机，按这个顺序走）」1–11。
+> 下文是 #58 的代码核对记录，结论和编号对应当时的基线。现行选点手势入口是 [PickerMapCamera.swift](../ZouZou/Map/Live/PickerMapCamera.swift)，测试见 [PickerMapGestureTests.swift](../ZouZouTests/Map/Live/PickerMapGestureTests.swift)。现在可点按地图兴趣点，移动与查址期间统一显示「定位中…」。归位将当前位置对准针尖并保留缩放和朝向。真机回归见 [MapKit 真机验收](mapkit-validation.md)。
+
+依据：[地图手势设计存档](https://github.com/fansanqiu/ZouZou/blob/ebfd5d9fecfc473d28f151e5a2923228a92d2987/docs/design/r1-r6/map-gestures/design.md)第一节到第七节，以及文末「验收（真机，按这个顺序走）」1–11。
 核对对象：`ZouZou/MapView.swift` 的 `RouteMapView.Coordinator`、`PlannerMapCamera`、文件末尾的三个手势识别器；单元测试在 `ZouZouTests/PickerMapGestureTests.swift`。核对基线为分支 `feat/1.2`（起点 `dc0a4e2`）。
 
 文中的行号都相对该基线。`MapView.swift` 之后又改动过，行号已经偏移，定位时以符号名（`installPickerGestures`、`PickerPanRecognizer`、`writePinnedCamera` 等）为准。
