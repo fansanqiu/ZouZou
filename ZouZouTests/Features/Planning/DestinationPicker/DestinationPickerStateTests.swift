@@ -165,6 +165,76 @@ struct DestinationPickerStateTests {
         #expect(model.picker.searchResults == [destination])
     }
 
+    @Test(arguments: [LocationState.precise(nil), .servicesOff])
+    func defaultViewportAllowsImmediateUnbiasedSearch(locationState: LocationState) async {
+        let search = RecordingPlaceSearch(places: [destination])
+        let model = makeModel(search: search, locationState: locationState)
+        model.picker.mapDidStop(at: nil)
+        model.picker.destinationQuery = "東京駅"
+        await model.picker.search(near: model.origin)
+
+        #expect(search.queries == ["東京駅"])
+        #expect(search.lastNear == nil)
+        #expect(model.picker.searchResults == [destination])
+        #expect(!model.picker.canAimAtDestination)
+        let card = PinCardCopy.content(isPinMoving: model.picker.isPinMoving, address: model.picker.pinAddress)
+        #expect(card.title == "拖动地图选点")
+        #expect(!card.isTappable)
+    }
+
+    @Test(arguments: [false, true])
+    func firstLocationKeepsTheBrowsedOrFocusedPlace(focusesPlace: Bool) {
+        let model = makeModel(locationState: .precise(nil))
+        let picker = model.picker
+        if focusesPlace {
+            picker.focus(destination)
+        } else {
+            picker.claimInitialCamera()
+            picker.mapWillMove()
+        }
+
+        model.locationState = .precise(origin)
+        #expect(picker.takeInitialCameraTarget(for: model.locationState) == nil)
+        picker.mapDidStop(at: destination.coordinate)
+
+        #expect(model.pinPlace.coordinate == destination.coordinate)
+        if focusesPlace { #expect(model.pinPlace == destination) }
+    }
+
+    @Test(arguments: [false, true])
+    func firstUsableLocationSetsTheViewportAtItsAccuracy(approximate: Bool) throws {
+        let model = makeModel(locationState: .precise(nil))
+        #expect(model.picker.takeInitialCameraTarget(for: model.locationState) == nil)
+        model.locationState = approximate ? .approximate(origin) : .precise(origin)
+
+        let target = try #require(model.picker.takeInitialCameraTarget(for: model.locationState))
+
+        #expect(target.coordinate == origin)
+        #expect(approximate ? target.spanMeters >= 10_000 : target.spanMeters == 1_000)
+        #expect(model.origin == (approximate ? nil : origin))
+        #expect(model.canChooseDestination == !approximate)
+        #expect(model.picker.takeInitialCameraTarget(for: .precise(destination.coordinate)) == nil)
+    }
+
+    @Test func aNewApproximateFixBiasesSearchWithoutBlockingACrossRegionResult() async {
+        let singapore = Coordinate(latitude: 1.29, longitude: 103.85)
+        let tokyo = Place(id: "tower", name: "東京タワー", subtitle: "東京", coordinate: Coordinate(latitude: 35.66, longitude: 139.75))
+        let search = RecordingPlaceSearch(places: [tokyo])
+        let model = makeModel(search: search, locationState: .approximate(nil))
+        model.picker.destinationQuery = "  東京 タワー\n"
+        let unbiasedKey = model.searchKey
+        model.locationState = .approximate(singapore)
+        #expect(model.searchKey != unbiasedKey)
+
+        await model.picker.search(near: model.pickerSearchOrigin)
+
+        #expect(search.queries == ["東京 タワー"])
+        #expect(search.lastNear == singapore)
+        #expect(model.picker.searchResults == [tokyo])
+        #expect(model.origin == nil)
+        #expect(!model.canChooseDestination)
+    }
+
     // MARK: - 大头针取址
 
     @Test func pinAddressResolvesToTheReverseGeocodedName() async {

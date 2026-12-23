@@ -69,15 +69,17 @@ struct CalculatingCardView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button(action: retry) {
-                Text("重试")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.onAccent)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Color.accentColor, in: .capsule)
-                    .contentShape(.capsule)
+            if model.canRetryCalculation {
+                Button(action: retry) {
+                    Text("重试")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Color.accentColor, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Button("返回设置", action: cancel)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

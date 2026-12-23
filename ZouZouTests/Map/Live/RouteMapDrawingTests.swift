@@ -44,7 +44,7 @@ struct RouteMapDrawingTests {
                 origin: picking ? nil : origin, destination: picking ? nil : destination,
                 destinationPin: pin ? destination : nil, showsUserLocation: false,
                 showsCenterPin: picking, centerPinAccessibilityName: picking ? "人民广场" : nil,
-                centerTarget: picking ? destination : nil, followsUser: navigating,
+                centerTarget: picking ? PickerCameraTarget(coordinate: destination) : nil, followsUser: navigating,
                 navigationCamera: .overview, navigationOverviewBox: nil,
                 plannerPage: pin ? .settings : .home, isWideLayout: false,
                 plannerSheetHeight: 0, plannerMapInteractive: !navigating,

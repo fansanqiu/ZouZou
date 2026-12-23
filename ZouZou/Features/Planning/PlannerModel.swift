@@ -92,9 +92,12 @@ final class PlannerModel {
         didSet { if oldValue != manualOrigin { picker.originDidChange() } }
     }
 
+    var pickerSearchOrigin: Coordinate? { manualOrigin ?? locationState.availableCoordinate }
+
     var searchKey: SearchKey {
         SearchKey(query: picker.destinationQuery, manualOrigin: manualOrigin, enabled: picker.isActive,
-                  pinRevision: picker.hasSearchQuery && origin == nil ? picker.pinSearchRevision : nil)
+                  usesApproximateLocation: manualOrigin == nil && locationState.hasApproximateCoordinate,
+                  pinRevision: picker.hasSearchQuery && pickerSearchOrigin == nil ? picker.pinSearchRevision : nil)
     }
 
     var pinPlace: Place { picker.pinPlace(near: origin) }
@@ -171,15 +174,26 @@ final class PlannerModel {
     private var plannedLoop = false
     var isPlanning = false
     var errorMessage: String? {
-        didSet { if errorMessage == nil { isLoopUnavailable = false } }
+        didSet {
+            if errorMessage == nil {
+                isLoopUnavailable = false
+                isRetryablePlanningFailure = false
+            }
+        }
     }
     /// 当前失败是「服务正常、但附近绕不出合适的圈」（区别于网络或服务出错）。
     private(set) var isLoopUnavailable = false
+    private var isRetryablePlanningFailure = false
+
+    private var hasPlanningInputs: Bool { origin != nil && selectedPlace != nil && !isAwaitingOrigin }
+    var canRetryFromSettings: Bool { page == .settings && isRetryablePlanningFailure && hasPlanningInputs }
+    var canRetryCalculation: Bool { page == .failed && hasPlanningInputs }
 
     /// 定位状态作为输入，由视图层根据定位适配器写入。授权种类变化时清空批次；精确位置下的坐标更新不算变化。
     var locationState: LocationState {
         didSet {
-            if manualOrigin == nil && (oldValue.preciseCoordinate == nil) != (preciseOrigin == nil) {
+            if manualOrigin == nil && ((oldValue.preciseCoordinate == nil) != (preciseOrigin == nil)
+                || oldValue.hasApproximateCoordinate != locationState.hasApproximateCoordinate) {
                 picker.originDidChange()
             }
             if manualOrigin == nil && !locationState.isSameCase(as: oldValue) {
@@ -565,8 +579,7 @@ final class PlannerModel {
 
     /// 运动设置里「好」可点：要有终点且有用户的位置。
     var canConfirmSettings: Bool {
-        guard page == .settings, origin != nil, !isAwaitingOrigin, settingsFloor != .loading else { return false }
-        return selectedPlace != nil
+        page == .settings && hasPlanningInputs && settingsFloor != .loading
     }
 
     /// 运动设置标题下的小字：只在等位置时出现，正常选点和绕圈均不显示。
@@ -637,17 +650,23 @@ final class PlannerModel {
 
     /// 算路失败后重试：回到算路中，用相同参数做一次普通规划，不避开最近的路线签名。
     func retry() {
-        guard page == .failed else { return }
+        guard canRetryCalculation || canRetryFromSettings else { return }
+        if page == .settings { stopSettingsFloor() }
+        durationFloor = nil
+        reusableBasis = nil
         page = .calculating
         startPlanning()
     }
 
-    /// 参数变化：清空旧批次；算路中时取消旧规划并再次规划。
+    /// 参数变化：清空旧结果；算路中时取消旧规划并再次规划。
     private func parametersChanged() {
         if page == .calculating {
             startPlanning()
+        } else if page == .failed {
+            cancelCalculation()
         } else {
             clearPlan()
+            errorMessage = nil
         }
     }
 
@@ -675,6 +694,7 @@ final class PlannerModel {
             cancelPlanning()
             clearPlan()
             errorMessage = AppError.planTimedOut.localizedDescription
+            isRetryablePlanningFailure = true
             page = .failed
         }
     }
@@ -732,7 +752,12 @@ final class PlannerModel {
             isPlanning = false
             cancelPlanTimeout()
             // 失败时保留参数和终点，只给出原因（不弹窗）。
-            errorMessage = error.localizedDescription
+            if case AppError.noRoute = error, activity == .cycling {
+                errorMessage = "这段路线暂无可用骑行路线"
+            } else {
+                errorMessage = error.localizedDescription
+            }
+            isRetryablePlanningFailure = RoutePlanner.isServiceFailure(error)
             if case AppError.loopUnavailable = error { isLoopUnavailable = true } else { isLoopUnavailable = false }
             if page == .calculating { page = .failed }
         }
@@ -819,6 +844,11 @@ final class PlannerModel {
 }
 
 private extension LocationState {
+    var hasApproximateCoordinate: Bool {
+        if case .approximate(.some) = self { return true }
+        return false
+    }
+
     var preciseCoordinate: Coordinate? {
         if case .precise(let coordinate) = self { return coordinate }
         return nil

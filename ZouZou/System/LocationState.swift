@@ -9,4 +9,11 @@ enum LocationState: Equatable, Sendable {
     case servicesOff
     case approximate(Coordinate?)
     case precise(Coordinate?)
+
+    var availableCoordinate: Coordinate? {
+        switch self {
+        case .approximate(let coordinate), .precise(let coordinate): coordinate
+        default: nil
+        }
+    }
 }

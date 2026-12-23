@@ -14,9 +14,7 @@ struct MapKitPlaceService: PlaceSearching {
                 longitudinalMeters: 20_000
             )
         }
-        let places = try await Self.localSearch(query: query, region: region, resultTypes: [.pointOfInterest, .address])
-        guard let coordinate else { return places }
-        return places.sorted { $0.coordinate.distance(to: coordinate) < $1.coordinate.distance(to: coordinate) }
+        return try await Self.localSearch(query: query, region: region, resultTypes: [.pointOfInterest, .address])
     }
 
     /// 反向地理编码结果中与命名有关的字段。
@@ -106,6 +104,7 @@ struct MapKitPlaceService: PlaceSearching {
         request.naturalLanguageQuery = query
         request.resultTypes = resultTypes
         if let region { request.region = region }
+        request.regionPriority = .default
         let search = MKLocalSearch(request: request)
         let response: MKLocalSearch.Response
         do {
