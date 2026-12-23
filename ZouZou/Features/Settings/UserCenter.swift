@@ -1,22 +1,22 @@
 import Foundation
-import Observation
 
-/// 设置页的四行：顺序固定，测试里锁死。
+/// 设置页各入口的显示顺序。
 enum UserCenterRow: CaseIterable, Identifiable {
     case history
     case terms
     case privacy
+    case language
     case about
 
     var id: Self { self }
 
-    /// 行标题：「历史」「用户条款」「隐私政策」「关于」。
-    var title: String {
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .history: "历史"
-        case .terms: "用户条款"
-        case .privacy: "隐私政策"
-        case .about: "关于"
+        case .history: language.string("settings.history", defaultValue: "历史", table: "Settings")
+        case .terms: LegalPage.terms.title(in: language)
+        case .privacy: LegalPage.privacy.title(in: language)
+        case .language: language.string("settings.language", defaultValue: "语言", table: "Settings")
+        case .about: language.string("settings.about", defaultValue: "关于", table: "Settings")
         }
     }
 
@@ -26,22 +26,26 @@ enum UserCenterRow: CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         case .terms: "doc.text"
         case .privacy: "hand.raised"
+        case .language: "globe"
         case .about: "info.circle"
         }
     }
 
-    /// 行右侧的值：只有「关于」显示版本号（读 `AppAbout`），其余三行没有（v2 §2.3）。
-    func value(about: AppAbout) -> String? {
-        self == .about ? about.versionValue : nil
+    func value(about: AppAbout, selection: AppLanguage?, in language: AppLanguage) -> String? {
+        switch self {
+        case .language: LanguageSettings.title(for: selection, in: language)
+        case .about: about.versionValue(in: language)
+        default: nil
+        }
     }
 
-    // 1.3 评审遗留：这个属性没有调用方（打开哪一页由 UserCenterView 自己映射），确认后可删。
     /// 点这一行以 sheet 打开的页面。
     var page: SecondaryPage {
         switch self {
         case .history: .history
         case .terms: .terms
         case .privacy: .privacy
+        case .language: .language
         case .about: .about
         }
     }
@@ -52,6 +56,7 @@ enum SecondaryPage {
     case userCenter
     case terms
     case privacy
+    case language
     case about
     case search
     case history
@@ -65,16 +70,36 @@ enum SecondaryPage {
         }
     }
 
-    /// 关闭按钮的读屏标签：「关闭」加页名。
-    var closeLabel: String {
+    /// 供尚未接入语言环境的搜索页使用。
+    var closeLabel: String { closeLabel(in: .simplifiedChinese) }
+
+    func closeLabel(in language: AppLanguage) -> String {
         switch self {
-        case .userCenter: "关闭设置"
-        case .terms: "关闭用户条款"
-        case .privacy: "关闭隐私政策"
-        case .about: "关闭关于页"
-        case .search: "关闭搜索"
-        case .history: "关闭历史"
-        case .historyDetail: "关闭历史详情"
+        case .userCenter: language.string("settings.close", defaultValue: "关闭设置", table: "Settings")
+        case .terms: language.string("settings.close.terms", defaultValue: "关闭用户条款", table: "Settings")
+        case .privacy: language.string("settings.close.privacy", defaultValue: "关闭隐私政策", table: "Settings")
+        case .language: language.string("settings.close.language", defaultValue: "关闭语言设置", table: "Settings")
+        case .about: language.string("settings.close.about", defaultValue: "关闭关于页", table: "Settings")
+        case .search: language.string("settings.close.search", defaultValue: "关闭搜索", table: "Settings")
+        case .history: language.string("settings.close.history", defaultValue: "关闭历史", table: "Settings")
+        case .historyDetail: language.string("settings.close.historyDetail", defaultValue: "关闭历史详情", table: "Settings")
+        }
+    }
+}
+
+/// nil 对应「跟随系统」，语言自称在所有界面语言下相同。
+enum LanguageSettings {
+    static let options: [AppLanguage?] = [nil] + AppLanguage.allCases.map(Optional.some)
+
+    static func title(for option: AppLanguage?, in language: AppLanguage) -> String {
+        switch option {
+        case nil: language.string("settings.language.followSystem", defaultValue: "跟随系统", table: "Settings")
+        case .simplifiedChinese: "简体中文"
+        case .traditionalChinese: "繁體中文"
+        case .english: "English"
+        case .japanese: "日本語"
+        case .spanish: "Español"
+        case .brazilianPortuguese: "Português (Brasil)"
         }
     }
 }
@@ -85,9 +110,18 @@ enum LegalLinks {
     static let siteRoot: URL? = URL(string: "https://zouzou.airhost.site")
     /// 网页加载超时（秒）：不得短于 15。同时用作 URLRequest 超时和自己的总时长计时。
     static let loadTimeout: TimeInterval = 15
-    /// 失败页的标题与按钮（占位文案，改这一处）。
-    static let failureTitle = "页面打不开"
-    static let retryTitle = "再试一次"
+
+    static func loadingTitle(in language: AppLanguage) -> String {
+        language.string("settings.legal.loading", defaultValue: "正在打开", table: "Settings")
+    }
+
+    static func failureTitle(in language: AppLanguage) -> String {
+        language.string("settings.legal.failure", defaultValue: "页面打不开", table: "Settings")
+    }
+
+    static func retryTitle(in language: AppLanguage) -> String {
+        language.string("settings.legal.retry", defaultValue: "再试一次", table: "Settings")
+    }
 }
 
 /// 条款类网页。路径与 web/ 目录一致。
@@ -98,11 +132,15 @@ enum LegalPage: String, Identifiable {
     var id: Self { self }
 
     /// 行标题，与设置页里的行一致。
-    var title: String {
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .terms: "用户条款"
-        case .privacy: "隐私政策"
+        case .terms: language.string("settings.terms", defaultValue: "用户条款", table: "Settings")
+        case .privacy: language.string("settings.privacy", defaultValue: "隐私政策", table: "Settings")
         }
+    }
+
+    func failureLabel(in language: AppLanguage) -> String {
+        language.string("settings.legal.failureLabel", defaultValue: "\(title(in: language))打不开", table: "Settings")
     }
 
     /// 网站里的路径；web/terms/index.html、web/privacy/index.html。
@@ -161,11 +199,14 @@ struct AppAbout {
     /// 当前 App 的版本信息。
     static var current: AppAbout { AppAbout(infoDictionary: Bundle.main.infoDictionary) }
 
-    /// 「1.1（2）」：设置页「关于」行右侧的值。
-    var versionValue: String { "\(version)（\(build)）" }
+    func versionValue(in language: AppLanguage) -> String {
+        language.string("settings.about.versionValue", defaultValue: "\(version)（\(build)）", table: "Settings")
+    }
 
-    /// 「版本 1.1（2）」。
-    var versionLine: String { "版本 \(version)（\(build)）" }
+    func versionLine(in language: AppLanguage) -> String {
+        let value = versionValue(in: language)
+        return language.string("settings.about.versionLine", defaultValue: "版本 \(value)", table: "Settings")
+    }
 
     private static func text(_ value: Any?) -> String? {
         guard let text = value as? String else { return nil }

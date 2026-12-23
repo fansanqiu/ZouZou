@@ -1077,4 +1077,13 @@ struct ContentView: View {
     }
 }
 
-#Preview { ContentView() }
+#Preview {
+    @Previewable @State var preference = AppLanguagePreference(
+        defaults: UserDefaults(suiteName: "ZouZou.Preview") ?? .standard
+    )
+    let language = preference.effectiveLanguage
+    ContentView()
+        .environment(preference)
+        .environment(\.appLanguage, language)
+        .environment(\.locale, language.locale)
+}

@@ -29,6 +29,7 @@
 		1000000000000000000AE0B1 /* EndCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000AE0F1 /* EndCard.swift */; };
 		100000000000000000000060 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000060 /* Assets.xcassets */; };
 		100000000000000000000001 /* ZouZouApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* ZouZouApp.swift */; };
+		588D7F13388E4CE797B78356 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF876533F61345DAB5F78E99 /* AppLanguage.swift */; };
 		100000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* ContentView.swift */; };
 		100000000000000000000003 /* Coordinate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* Coordinate.swift */; };
 		2FD4B49BEBD341C9A98572E2 /* Activity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2EF7CE37CF432CBFEB2DAD /* Activity.swift */; };
@@ -87,6 +88,7 @@
 		10000000000000000000000C /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* Formatting.swift */; };
 		100000000000000000000034 /* MapKitRouteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000034; };
 		100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000046; };
+		5F01A73146BD4309B6A8D46D /* Settings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 6CBF5AF5E5354AE38E23D629 /* Settings.xcstrings */; };
 		100000000000000000000A02 /* RouteRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000A02 /* RouteRefreshTests.swift */; };
 		100000000000000000000035 /* PlannerMapViewportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000035 /* PlannerMapViewportTests.swift */; };
 		6F2B1C1E8A924785B94976BD /* RouteMapDrawingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD6F892AB117457E9BE25EFA /* RouteMapDrawingTests.swift */; };
@@ -95,6 +97,7 @@
 		100000000000000000000070 /* VoiceAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000070 /* VoiceAnnouncer.swift */; };
 		100000000000000000000047 /* PickerMapGestureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000047 /* PickerMapGestureTests.swift */; };
 		100000000000000000000090 /* UserCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000090 /* UserCenterTests.swift */; };
+		80F05417FA27486B9D224FC4 /* AppLanguagePreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80829D28FE784F2B95491E6E /* AppLanguagePreferenceTests.swift */; };
 		100000000000000000000091 /* UserCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000091 /* UserCenter.swift */; };
 		100000000000000000000092 /* UserCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000092 /* UserCenterView.swift */; };
 		100000000000000000000120 /* OnboardingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000120 /* OnboardingTests.swift */; };
@@ -139,6 +142,7 @@
 		2000000000000000000AE0F1 /* EndCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndCard.swift; sourceTree = "<group>"; };
 		200000000000000000000060 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000000000000000000001 /* ZouZouApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZouZouApp.swift; sourceTree = "<group>"; };
+		CF876533F61345DAB5F78E99 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		200000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		200000000000000000000003 /* Coordinate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Coordinate.swift; sourceTree = "<group>"; };
 		7C2EF7CE37CF432CBFEB2DAD /* Activity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activity.swift; sourceTree = "<group>"; };
@@ -194,6 +198,7 @@
 		20000000000000000000000E /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 		200000000000000000000034 /* MapKitRouteServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitRouteServiceTests.swift; sourceTree = "<group>"; };
 		200000000000000000000046 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6CBF5AF5E5354AE38E23D629 /* Settings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Settings.xcstrings; sourceTree = "<group>"; };
 		200000000000000000000A02 /* RouteRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRefreshTests.swift; sourceTree = "<group>"; };
 		200000000000000000000035 /* PlannerMapViewportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerMapViewportTests.swift; sourceTree = "<group>"; };
 		BD6F892AB117457E9BE25EFA /* RouteMapDrawingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteMapDrawingTests.swift; sourceTree = "<group>"; };
@@ -202,6 +207,7 @@
 		200000000000000000000070 /* VoiceAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAnnouncer.swift; sourceTree = "<group>"; };
 		200000000000000000000047 /* PickerMapGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerMapGestureTests.swift; sourceTree = "<group>"; };
 		200000000000000000000090 /* UserCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterTests.swift; sourceTree = "<group>"; };
+		80829D28FE784F2B95491E6E /* AppLanguagePreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguagePreferenceTests.swift; sourceTree = "<group>"; };
 		200000000000000000000091 /* UserCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenter.swift; sourceTree = "<group>"; };
 		200000000000000000000092 /* UserCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserCenterView.swift; sourceTree = "<group>"; };
 		200000000000000000000110 /* LiquidGlassShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = LiquidGlassShaders.metal; sourceTree = "<group>"; };
@@ -290,6 +296,7 @@
 				2000000000000000000000B9 /* SheetTopReporter.swift */,
 				97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */,
 				200000000000000000000001 /* ZouZouApp.swift */,
+				CF876533F61345DAB5F78E99 /* AppLanguage.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -452,6 +459,7 @@
 			children = (
 				200000000000000000000091 /* UserCenter.swift */,
 				200000000000000000000092 /* UserCenterView.swift */,
+				6CBF5AF5E5354AE38E23D629 /* Settings.xcstrings */,
 				200000000000000000000143 /* WebPageModel.swift */,
 			);
 			path = Settings;
@@ -632,6 +640,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000090 /* UserCenterTests.swift */,
+				80829D28FE784F2B95491E6E /* AppLanguagePreferenceTests.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -730,7 +739,11 @@
 			knownRegions = (
 				Base,
 				"zh-Hans",
+				"zh-Hant",
 				en,
+				ja,
+				es,
+				"pt-BR",
 			);
 			mainGroup = 500000000000000000000001;
 			packageReferences = (
@@ -771,6 +784,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000046 /* PrivacyInfo.xcprivacy in Resources */,
+				5F01A73146BD4309B6A8D46D /* Settings.xcstrings in Resources */,
 				100000000000000000000060 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -790,6 +804,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000001 /* ZouZouApp.swift in Sources */,
+				588D7F13388E4CE797B78356 /* AppLanguage.swift in Sources */,
 				100000000000000000000002 /* ContentView.swift in Sources */,
 				100000000000000000000003 /* Coordinate.swift in Sources */,
 				2FD4B49BEBD341C9A98572E2 /* Activity.swift in Sources */,
@@ -885,6 +900,7 @@
 				100000000000000000000072 /* VoiceAnnouncerTests.swift in Sources */,
 				1000000000000000000A40B1 /* EndCardTests.swift in Sources */,
 				100000000000000000000090 /* UserCenterTests.swift in Sources */,
+				80F05417FA27486B9D224FC4 /* AppLanguagePreferenceTests.swift in Sources */,
 				100000000000000000000057 /* NavigationPanelTests.swift in Sources */,
 				100000000000000000000097 /* HiddenMapTests.swift in Sources */,
 				100000000000000000000106 /* HiddenMapProximityTests.swift in Sources */,
