@@ -2,96 +2,96 @@ import CoreGraphics
 import Foundation
 import simd
 
-/// 1:1 Swift port of `glass-wave-model.ts` + `glass-sweep.ts` (`BLUE` center wave configuration).
+/// 中心圆环波浪与聚拢模型：参考 DistortionWavesKit 的 `.colorful` 聚拢与波浪质感，保持本应用 1.5s 聚拢 + 3.93s 波浪时序。
 enum LiquidGlassWaveModel {
     static let coverZone: Double = 60.0
     static let nearBlurPt: Double = 7.0
     static let phoneReferenceArea: Double = 393.0 * 852.0
     static let lumpCount = 7
 
-    /// Exact `BLUE` palette from `glass-action-button-basic.tsx`:
-    /// `['#0b3fb8', '#0a6cff', '#5aa9ff', '#d6e9ff']` (deep, vivid, light, pale).
+    /// DistortionWavesKit 默认 `.colorful` 调色板，以及它在浅色表面上的版本。
     struct Palette: Equatable, Sendable {
         let colors: [SIMD3<Double>] // 0..255 sRGB
         let ahead: SIMD3<Double>
         let behind: SIMD3<Double>
 
-        static let actionButtonBlue: Palette = {
-            let deep = SIMD3<Double>(0x0B, 0x3F, 0xB8)  // #0b3fb8
-            let vivid = SIMD3<Double>(0x0A, 0x6C, 0xFF) // #0a6cff
-            let light = SIMD3<Double>(0x5A, 0xA9, 0xFF) // #5aa9ff
-            let pale = SIMD3<Double>(0xD6, 0xE9, 0xFF)  // #d6e9ff
-            func blend(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ t: Double) -> SIMD3<Double> {
-                a + (b - a) * t
-            }
-            // Verbatim `paletteOf(colors)` from glass-sweep.ts:
-            return Palette(
-                colors: [
-                    vivid,
-                    light,
-                    deep,
-                    pale,
-                    vivid,
-                    blend(light, pale, 0.5),
-                    blend(vivid, deep, 0.5),
-                ],
-                ahead: pale,
-                behind: deep
-            )
-        }()
+        static let colorful = Palette(
+            colors: [
+                SIMD3(255, 201, 21), SIMD3(126, 196, 255),
+                SIMD3(180, 40, 230), SIMD3(235, 100, 160),
+                SIMD3(255, 176, 122), SIMD3(154, 160, 255),
+                SIMD3(127, 217, 238),
+            ],
+            ahead: SIMD3(255, 122, 182),
+            behind: SIMD3(90, 190, 255)
+        )
+
+        static let lightColorful = Palette(
+            colors: [
+                SIMD3(255, 186, 0), SIMD3(70, 160, 255),
+                SIMD3(180, 40, 230), SIMD3(235, 90, 150),
+                SIMD3(255, 140, 80), SIMD3(120, 110, 255),
+                SIMD3(40, 190, 220),
+            ],
+            ahead: SIMD3(235, 90, 150),
+            behind: SIMD3(70, 160, 255)
+        )
     }
 
     struct Style: Equatable, Sendable {
-        var anticipation: Double = 0.0   // AT_ONCE
-        var travel: Double = 3.43
+        /// 波浪阶段从起波即开始，聚拢由独立的 1.5 秒阶段驱动。
+        var anticipation: Double = 0.0
+        var travel: Double = 2.28
         var launchGap: Double = 0.0
         var linger: Double = -0.35
-        var rimFade: Double = 2.51
+        var rimFade: Double = 3.03
         var returnSpeed: Double = 1.45
 
-        var pull: Double = 0.0           // AT_ONCE
-        var inhale: Double = 0.0         // AT_ONCE
-        var gatherGlow: Double = 0.0     // AT_ONCE
-        var gatherDots: Double = 0.0     // AT_ONCE
+        /// 聚拢阶段时长，与 `StartTransition.gatherSeconds` 一致。
+        var gatherDuration: TimeInterval = StartTransition.gatherSeconds
+        var pull: Double = 24.0
+        var inhale: Double = 56.0
+        var gatherGlow: Double = 0.33
+        var gatherDots: Double = 1.0
 
-        var amplitude: Double = 20.4
-        var lensWidth: Double = 90.0
-        var aberration: Double = 0.0
-        var swell: Double = 13.2
+        var amplitude: Double = 34.0
+        var lensWidth: Double = 150.0
+        var aberration: Double = 0.78
+        var swell: Double = 22.0
 
-        var blur: Double = 10.8
-        var blurAhead: Double = 54.0
-        var blurBehind: Double = 144.0
+        var blur: Double = 18.0
+        var blurAhead: Double = 90.0
+        var blurBehind: Double = 240.0
 
-        var lead: Double = 78.0
-        var tail: Double = 180.0
-        var strength: Double = 0.6
+        var lead: Double = 130.0
+        var tail: Double = 300.0
+        var strength: Double = 0.92
 
         var rimWidth: Double = 14.0
         var rimUnevenness: Double = 1.0
-        var rimStrength: Double = 0.6
-        var rimSoftness: Double = 205.8
+        var rimStrength: Double = 0.82
+        var rimSoftness: Double = 343.0
         var cornerRadius: Double = 0.0
         var rimPulse: Double = 0.6
         var hairlineWidth: Double = 1.5
         var hairlineOpacity: Double = 0.9
         var hairlineWhite: Double = 0.95
-        var hairlineLinger: Double = 0.96
+        var hairlineLinger: Double = 0.47
         var hairlineFade: Double = 3.0
 
         var orientation: Double = 0.5
 
-        var particleCount: Int = 89
+        var particleCount: Int = 64
         var particleSize: Double = 1.8
-        var particleReach: Double = 90.0
-        var particleFlight: Double = 18.0
-        var particleGap: Double = 11.0
+        var particleReach: Double = 150.0
+        var particleFlight: Double = 30.0
+        var particleGap: Double = 24.0
         var particleLife: Double = 3.93
-        var particleSpread: Double = 0.64
+        var particleSpread: Double = 1.0
 
-        var palette: Palette = .actionButtonBlue
+        var palette: Palette = .colorful
 
-        /// Total duration in seconds (`duration(s)` in glass-wave-model.ts).
+        /// Total duration in seconds; 保持现有 3.93 秒波浪时长。
         var duration: Double {
             anticipation + max(
                 travel * 0.6,
@@ -106,12 +106,30 @@ enum LiquidGlassWaveModel {
             return min(2.2, max(0.6, sqrt(area / phoneReferenceArea)))
         }
 
-        static func centerBlue(viewportSize: CGSize, screenCornerRadiusPt: Double = 0) -> (style: Style, scaleK: Double) {
+        /// 浅色表面版本：颜色更淡、模糊更轻，调色板切到浅色版本。
+        func light() -> Style {
+            var s = self
+            s.strength *= 0.6
+            s.rimStrength *= 0.6
+            s.hairlineOpacity *= 0.6
+            s.gatherGlow *= 0.6
+            s.blur *= 0.35
+            s.blurBehind *= 0.5
+            if s.palette == .colorful { s.palette = .lightColorful }
+            return s
+        }
+
+        static func colorfulCenter(
+            viewportSize: CGSize,
+            screenCornerRadiusPt: Double = 0,
+            isLight: Bool = false
+        ) -> (style: Style, scaleK: Double) {
             let k = scaleFactor(for: viewportSize)
             var style = Style()
             style.cornerRadius = screenCornerRadiusPt / k
             style.hairlineWidth /= sqrt(k)
             style.particleSize /= sqrt(k)
+            if isLight { style = style.light() }
             return (style, k)
         }
     }
@@ -182,19 +200,22 @@ enum LiquidGlassWaveModel {
 
     /// Computes `WaveFront` for a center ring wave at normalized `progress` in `[0, 1]`.
     /// When `holdSourceClear` is `false` (clear glass / native buttons with no separate opaque overlay button),
-    /// `f.hold` is `0` so the blue wave ring and refraction cross the button cleanly without leaving a hole.
+    /// `f.hold` is `0` so the colorful wave ring and refraction cross the button cleanly without leaving a hole.
     static func waveFront(
         progress: Double,
         source: CGRect,
         width: Double,
         height: Double,
         style: Style,
-        holdSourceClear: Bool = true
+        holdSourceClear: Bool = true,
+        timeOffset: Double = 0
     ) -> Front {
         let dur = style.duration
         let t = min(1.0, max(0.0, progress)) * dur
         let sinceLaunch = t - style.anticipation
-        let gathered = smooth(0, max(style.anticipation, 0.001), t)
+        let gathered = style.anticipation > 0
+            ? smooth(0, style.anticipation, t)
+            : 1.0
         let x = min(1.0, max(0.0, sinceLaunch / max(style.travel, 0.001)))
         let moved = frontEase(x)
 
@@ -232,7 +253,7 @@ enum LiquidGlassWaveModel {
         f.radius = radius
         f.moved = moved
         f.squash = 1.0
-        f.time = t
+        f.time = timeOffset + t
         f.energy = smooth(0, 0.05, x) * settling
         f.swell = style.swell * smooth(0, 0.3, moved)
         f.width = width
@@ -250,6 +271,53 @@ enum LiquidGlassWaveModel {
         f.hasCleared = radius > fullyReleased
         f.ring = true
         f.hold = holdSourceClear ? startRadius : 0.0
+        return f
+    }
+
+    /// 聚拢阶段（1.5 秒）：复刻 DistortionWavesKit 的 anticipation —— 内容被拉向起点，
+    /// 一圈颜色从 `inhale` 外收拢到源轮廓，汇聚粒子向源跳动。
+    static func gatherFront(
+        progress: Double,
+        source: CGRect,
+        width: Double,
+        height: Double,
+        style: Style,
+        holdSourceClear: Bool = false
+    ) -> Front {
+        let p = min(1.0, max(0.0, progress))
+        let t = p * style.gatherDuration
+        // progress 来自已按 smoothstep 缓动的聚拢强度，这里不再二次缓动。
+        let gathered = p
+        let midX = Double(source.midX)
+        let midY = Double(source.midY)
+        let startRadius = Double(min(source.width, source.height)) * 0.5
+        let launchRadius = startRadius + max(style.launchGap, 0)
+        let gatheredGlow = min(0.5 * max(style.gatherGlow, 0), 1.0)
+
+        var f = Front()
+        f.ox = midX
+        f.oy = midY
+        f.tilt = 0
+        f.spine = 0
+        f.radius = launchRadius + style.inhale * (1.0 - gathered)
+        f.moved = 0
+        f.squash = 1.0
+        f.time = t
+        f.energy = 0
+        f.swell = 0
+        f.width = width
+        f.height = height
+        f.gravity = style.pull * gathered
+        f.glow = gatheredGlow * gathered
+        f.clearRadius = startRadius - style.rimSoftness
+        f.hairClearRadius = f.clearRadius
+        f.rim = 0
+        f.sparkle = smooth(0, max(style.gatherDuration, 0.001) * 0.35, t)
+        f.flying = 0
+        f.launched = false
+        f.hasCleared = false
+        f.ring = true
+        f.hold = holdSourceClear ? startRadius : 0
         return f
     }
 
@@ -311,21 +379,47 @@ enum LiquidGlassWaveModel {
         let twinkle = 0.5 + 0.5 * sin(front.time * p.twinkleRate + p.phase)
         let glint = p.brightness * (0.7 + 0.3 * twinkle)
         let spread = min(1.0, max(0.0, style.particleSpread))
-        if !front.launched {
-            return Spot(x: front.ox, y: front.oy, a: 0)
-        }
-        let burning = 1.0 - smooth(p.life * 0.55, p.life, front.flying)
-        let a = burning * glint
-        let swaying = p.sway * sin(p.swayRate * front.flying + p.phase) * min(front.flying / 0.25, 1.0)
         let edge = Double(min(source.width, source.height)) * 0.5
-        let d = edge + ((front.radius - edge) * p.pace + p.drift * front.flying) * spread
-        let dx = cos(p.heading)
-        let dy = sin(p.heading)
+
+        if front.launched {
+            let burning = 1.0 - smooth(p.life * 0.55, p.life, front.flying)
+            let a = burning * glint
+            guard a > 0 else { return Spot(x: 0, y: 0, a: 0) }
+            let swaying = p.sway * sin(p.swayRate * front.flying + p.phase) * min(front.flying / 0.25, 1.0)
+            let d = edge + ((front.radius - edge) * p.pace + p.drift * front.flying) * spread
+            let dx = cos(p.heading)
+            let dy = sin(p.heading)
+            return Spot(
+                x: front.ox + dx * d - dy * swaying,
+                y: front.oy + dy * d + dx * swaying,
+                a: a
+            )
+        }
+
+        // 聚拢阶段：粒子一跳到源附近，越跳越近，并在起波前淡出。
+        guard style.gatherDots > 0 else { return Spot(x: 0, y: 0, a: 0) }
+        let hops = front.time / p.hop + p.hopOffset
+        let count = hops.rounded(.down)
+        let along = hops - count
+        let hopping = smooth(0, 0.25, along) * (1.0 - smooth(0.55, 1, along))
+        let ending = 1.0 - smooth(style.gatherDuration * 0.75, style.gatherDuration, front.time)
+        let a = front.sparkle * hopping * ending * glint * style.gatherDots
+        guard a > 0.002 else { return Spot(x: 0, y: 0, a: 0) }
+        let index = Double(p.index)
+        let angle = particleHash(index, count, 1) * 2.0 * .pi
+        let nearest = edge + style.particleGap + style.particleFlight
+        let away = nearest + max(style.particleReach - nearest, 0) * particleHash(index, count, 2)
+        let distance = away - style.particleFlight * along * along
         return Spot(
-            x: front.ox + dx * d - dy * swaying,
-            y: front.oy + dy * d + dx * swaying,
+            x: front.ox + cos(angle) * distance,
+            y: front.oy + sin(angle) * distance,
             a: a
         )
+    }
+
+    private static func particleHash(_ i: Double, _ n: Double, _ salt: Double) -> Double {
+        let x = sin(i * 12.9898 + n * 78.233 + salt * 37.719) * 43758.5453
+        return x - floor(x)
     }
 
     static func oklab(srgb255 c: SIMD3<Double>) -> SIMD4<Float> {

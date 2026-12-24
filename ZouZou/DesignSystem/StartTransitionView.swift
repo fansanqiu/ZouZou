@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 共享一轮液态聚拢与蓝色粒子折射波浪过场的状态、Metal 渲染器与可选顶层保留按钮。
+/// 共享一轮液态聚拢与彩色粒子折射波浪过场的状态、Metal 渲染器与可选顶层保留按钮。
 @MainActor
 @Observable
 final class StartTransitionPresentation {
@@ -62,7 +62,7 @@ final class StartTransitionPresentation {
     }
 }
 
-/// 独立覆盖窗口中的过场视图：底层为 120Hz Metal 全屏聚拢与蓝色粒子折射波浪，上层为保持清晰的液态玻璃按钮与返回取消热区。
+/// 独立覆盖窗口中的过场视图：底层为 120Hz Metal 全屏聚拢与彩色粒子折射波浪，上层为保持清晰的液态玻璃按钮与返回取消热区。
 struct StartTransitionView: View {
     @Environment(\.appLanguage) private var language
     let presentation: StartTransitionPresentation
@@ -197,7 +197,7 @@ struct StartTransitionView: View {
         viewportSize: CGSize
     ) -> Double {
         guard frame.mode == .wave else { return 1.0 }
-        let (style, k) = LiquidGlassWaveModel.Style.centerBlue(viewportSize: viewportSize)
+        let (style, k) = LiquidGlassWaveModel.Style.colorfulCenter(viewportSize: viewportSize)
         let srcScaled = CGRect(
             x: Double(source.minX) / k,
             y: Double(source.minY) / k,

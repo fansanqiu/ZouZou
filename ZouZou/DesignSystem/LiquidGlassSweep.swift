@@ -143,7 +143,8 @@ final class LiquidGlassSweepCoordinator {
                 screenCornerRadius: capture.screenCornerRadius,
                 oldImage: capture.image,
                 erasesSourceFromSnapshot: overlayOptions.erasesSourceFromSnapshot,
-                holdSourceClearOfWave: overlayOptions.holdsSourceClearOfWave
+                holdSourceClearOfWave: overlayOptions.holdsSourceClearOfWave,
+                isLight: capture.isLight
             )
             renderer = metalRenderer
         } else {

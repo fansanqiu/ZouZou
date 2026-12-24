@@ -383,6 +383,7 @@ struct SweepWaveUniforms {
 
     float hairO;
     float hairWhite;
+    float light;
     // 240ms letGo gather relaxation on content ahead of the wave:
     float letGoGather;
     float letGoHaze;
@@ -460,6 +461,47 @@ static inline float3 waveSide(
     float3 col = a.sample(samp, uv).rgb;
     if (tn > 0.0f) col = mix(col, b.sample(samp, uv).rgb, tn);
     if (tf > 0.0f) col = mix(col, c.sample(samp, uv).rgb, tf);
+    return col;
+}
+
+constant int kWaveSpectrumSamples = 5;
+constant float3 kWaveSpectrum[kWaveSpectrumSamples] = {
+    float3(0.571f, 0.000f, 0.000f),
+    float3(0.343f, 0.206f, 0.000f),
+    float3(0.086f, 0.588f, 0.086f),
+    float3(0.000f, 0.206f, 0.343f),
+    float3(0.000f, 0.000f, 0.571f),
+};
+
+static inline float3 waveSampleSides(
+    texture2d<float, access::sample> c0,
+    texture2d<float, access::sample> c1,
+    texture2d<float, access::sample> c2,
+    texture2d<float, access::sample> r0,
+    texture2d<float, access::sample> r1,
+    texture2d<float, access::sample> r2,
+    float2 s,
+    float2 sContent,
+    float2 size,
+    float tn,
+    float tf,
+    float tnContent,
+    float tfContent,
+    int sameFlag,
+    bool showRevealed,
+    float cover
+) {
+    float3 col = float3(0.0f);
+    if (sameFlag == 1) {
+        col = waveSide(c0, c1, c2, sContent, size, tnContent, tfContent);
+    } else {
+        if (showRevealed) {
+            col = waveSide(r0, r1, r2, s, size, tn, tf);
+        }
+        if (cover > 0.0f) {
+            col = mix(col, waveSide(c0, c1, c2, sContent, size, tnContent, tfContent), cover);
+        }
+    }
     return col;
 }
 
@@ -569,6 +611,7 @@ fragment float4 sweepWaveMainFragment(
 
     // ─── The two screens, through the swell (waveLens) ───
     float2 s = p;
+    float2 split = float2(0.0f);
     if (u.lensFlag == 1) {
         float uw = w.d / max(u.lensWidth * (w.d > 0.0f ? 0.85f : 1.5f), 1e-3f);
         float lift = exp(-uw * uw);
@@ -576,6 +619,7 @@ fragment float4 sweepWaveMainFragment(
         float2 swollen = w.n * energy * u.amplitude * lift * held;
         float2 inward = w.raw / r;
         s = p - swollen + inward * gravity * exp(-r / 900.0f) * held;
+        split = (swollen - inward * gravity * exp(-r / 240.0f) * held) * u.aberration;
     }
 
     // Progressive blur (waveBlurMask).
@@ -631,15 +675,23 @@ fragment float4 sweepWaveMainFragment(
 
     float3 col = float3(0.0f);
     if (own > 0.0f) {
-        if (u.sameFlag == 1) {
-            col = waveSide(uC0, uC1, uC2, sContent, u.size, tnContent, tfContent);
+        bool showRevealed = (u.revealedFlag == 1) && (w.d <= kCoverZone + 6.0f) && (cover < 1.0f);
+        if (dot(split, split) < 0.0625f) {
+            col = waveSampleSides(
+                uC0, uC1, uC2, uR0, uR1, uR2,
+                s, sContent, u.size, tn, tf, tnContent, tfContent,
+                u.sameFlag, showRevealed, cover
+            );
         } else {
-            bool showRevealed = (u.revealedFlag == 1) && (w.d <= kCoverZone + 6.0f) && (cover < 1.0f);
-            if (showRevealed) {
-                col = waveSide(uR0, uR1, uR2, s, u.size, tn, tf);
-            }
-            if (cover > 0.0f) {
-                col = mix(col, waveSide(uC0, uC1, uC2, sContent, u.size, tnContent, tfContent), cover);
+            for (int i = 0; i < kWaveSpectrumSamples; i++) {
+                float along = float(i) / float(kWaveSpectrumSamples - 1) * 2.0f - 1.0f;
+                float2 offset = split * along;
+                float3 sample = waveSampleSides(
+                    uC0, uC1, uC2, uR0, uR1, uR2,
+                    s + offset, sContent + offset, u.size, tn, tf, tnContent, tfContent,
+                    u.sameFlag, showRevealed, cover
+                );
+                col += sample * kWaveSpectrum[i];
             }
         }
     }
@@ -714,14 +766,15 @@ fragment float4 sweepWaveMainFragment(
     lab = mix(lab, u.aheadLab.xyz, 0.5f * exp(-aheadExp * aheadExp));
     lab = mix(lab, u.behindLab.xyz, 0.5f * exp(-behindExp * behindExp));
     lab.yz *= 1.22f;
-    lab = mix(lab, float3(0.99f, 0.0f, 0.0f), 0.7f * exp(-coreExp * coreExp));
+    lab = mix(lab, float3(0.99f, 0.0f, 0.0f), 0.7f * (1.0f - u.light) * exp(-coreExp * coreExp));
 
     float3 rimLab = wavePaletteAt(aroundA / (2.0f * kWavePi) + time * (0.12f + 0.25f * u.pulse) + inset * 0.0012f, u);
     rimLab.yz *= 1.1f;
     lab = mix(lab, rimLab, rimA / (rimA + bandA + 1e-4f));
     float3 rgb = oklabToSRGB(lab);
     if (hairA > 0.0f) {
-        float3 hair = mix(oklabToSRGB(rimLab), float3(1.0f), u.hairWhite * (0.5f + 0.5f * shimmer));
+        float3 hairBase = mix(float3(1.0f), float3(0.05f), u.light);
+        float3 hair = mix(oklabToSRGB(rimLab), hairBase, u.hairWhite * (0.5f + 0.5f * shimmer));
         rgb = (rgb * a * (1.0f - hairA) + hair * hairA) / total;
     }
 
@@ -732,11 +785,12 @@ fragment float4 sweepWaveMainFragment(
     return float4(outRGB, outA);
 }
 
-// 1:1 port of DOT_VERT / DOT_FRAG for the 89 twinkling white particles.
+// Twinkling particles: white on dark, near-black on light.
 struct SweepDotUniforms {
     float2 size;
     float pointSizePx;
     float scalePxPerUnit;
+    float ink;
 };
 
 struct SweepDotOut {
@@ -771,5 +825,6 @@ fragment float4 sweepDotFragment(
     float edge = size * u.scalePxPerUnit * 0.5f;
     float cov = glClamp01(edge - r + 0.5f);
     float alpha = a * cov;
-    return float4(alpha, alpha, alpha, alpha);
+    float c = alpha * u.ink;
+    return float4(c, c, c, alpha);
 }
