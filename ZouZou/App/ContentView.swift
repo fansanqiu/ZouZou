@@ -192,11 +192,16 @@ struct ContentView: View {
         .onChange(of: navigation.state) { _, state in
             if state == .arrived { finishNavigation(preservingArrivalAnnouncement: true) }
         }
-        .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in id != nil }
+        // 过场鼓点律动接管期间，抑制旧的算路成功与导航启动触感，避免打断律动。
+        .sensoryFeedback(.success, trigger: model.plan?.recommendedRouteID) { _, id in
+            id != nil && !sweepCoordinator.ownsHaptics(for: LiquidGlassSweepID.settingsStart)
+        }
         .sensoryFeedback(.selection, trigger: model.selectedPlace)
         .sensoryFeedback(.error, trigger: hasError) { _, isShowing in isShowing }
         .sensoryFeedback(trigger: navigation.state) { old, new in
-            (old, new) == (.idle, .navigating) ? .start : nil
+            guard (old, new) == (.idle, .navigating),
+                  !sweepCoordinator.ownsHaptics(for: LiquidGlassSweepID.settingsStart) else { return nil }
+            return .start
         }
         // 「换一条」出结果：成功 .success，失败 .error（语音在控制器里播，失败只在面板写一行字）。
         .sensoryFeedback(trigger: navigation.refreshFeedbackID) { _, _ in
@@ -942,8 +947,10 @@ struct ContentView: View {
             }
         ) {
             withoutStartAnimation { model.confirmSettings() }
-            if let planning = model.planning {
-                await planning.value
+            // 长时间算不出来时由 PlannerModel 的 8 秒超时置为失败并取消在途请求；
+            // 这里等待页面离开「算路中」，避免路由提供方不响应取消时工作永远不返回、失败回弹无法出现。
+            while model.page == .calculating, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(20))
             }
             guard !Task.isCancelled else { return .release }
             if model.departureCount > initialDepartureCount, model.selectedRoute != nil {

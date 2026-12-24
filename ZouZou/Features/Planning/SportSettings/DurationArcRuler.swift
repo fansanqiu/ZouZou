@@ -31,9 +31,8 @@ struct DurationArcRuler: View {
     /// 这次触摸真的改动了时长（拖动过，或按停了惯性）：只有这时才记住新值。
     @State private var interacted = false
     @State private var motion: Task<Void, Never>?
-    @State private var minorTickCount = 0
-    @State private var majorTickCount = 0
-    @State private var edgeCount = 0
+    @State private var hapticThrottle = DurationRulerHapticThrottle()
+    @State private var haptics = DurationRulerHapticPlayer()
     /// 自己提交的值：模型随后更新 `minutes` 时不再做过渡动画。
     @State private var committed: Int?
 
@@ -72,9 +71,7 @@ struct DurationArcRuler: View {
                 onDragCancelled: handleDragCancelled
             )
         }
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.45), trigger: minorTickCount)
-        .sensoryFeedback(.impact(weight: .medium, intensity: 1.0), trigger: majorTickCount)
-        .sensoryFeedback(.impact(weight: .heavy), trigger: edgeCount)
+        .onAppear { haptics.prepare() }
         .onChange(of: minutes) { old, new in
             if new == committed {
                 committed = nil
@@ -96,6 +93,7 @@ struct DurationArcRuler: View {
 
     private func handleTouchDown() {
         guard isEnabled else { return }
+        haptics.prepare()
         if dragStart == nil {
             // 按下即停住惯性；按停本身也算改动。
             interacted = motion != nil
@@ -112,14 +110,18 @@ struct DurationArcRuler: View {
         }
         guard let start = dragStart else { return }
         if abs(translationX) >= 1 { interacted = true }
-        update(to: draggedValue(from: start, translationX: translationX, velocityX: velocityX), haptics: true)
+        update(
+            to: draggedValue(from: start, translationX: translationX, velocityX: velocityX),
+            haptics: true,
+            speed: -Double(velocityX) / Self.spacing
+        )
     }
 
     private func handleDragEnded(translationX: CGFloat, velocityX: CGFloat) {
         guard let start = dragStart else { return }
         dragStart = nil
         let current = draggedValue(from: start, translationX: translationX, velocityX: velocityX)
-        update(to: current, haptics: true)
+        update(to: current, haptics: true, speed: -Double(velocityX) / Self.spacing)
         guard interacted else {
             clear()
             return
@@ -161,29 +163,32 @@ struct DurationArcRuler: View {
         return raw
     }
 
-    private func update(to value: Double, haptics: Bool) {
+    private func update(to value: Double, haptics: Bool, speed: Double = 0) {
         let previous = shown
         live = value
         let inRange = { (v: Double) in v >= lower && v <= upper }
         if haptics {
             if inRange(previous), !inRange(value) {
-                edgeCount += 1
+                fireHaptic(.boundary)
             } else if inRange(value) {
-                triggerTickFeedback(from: Int(previous.rounded()), to: Int(value.rounded()))
+                triggerTickFeedback(from: Int(previous.rounded()), to: Int(value.rounded()), speed: speed)
             }
         }
         onPreview(min(upper, max(lower, value)))
     }
 
-    /// 区分 1 分钟与 10 分钟（整十）刻度的震动反馈；快速滑行单帧跨过多格时只要扫过整十也触发强震动。
-    private func triggerTickFeedback(from previous: Int, to current: Int) {
-        guard previous != current else { return }
-        let crossed = current > previous ? (previous + 1)...current : current...(previous - 1)
-        if crossed.contains(where: { $0.isMultiple(of: 10) }) {
-            majorTickCount += 1
-        } else {
-            minorTickCount += 1
+    /// 单帧跨过多格时按跨过的最高档位触发一次；普通刻度受最短间隔限制。
+    private func triggerTickFeedback(from previous: Int, to current: Int, speed: Double) {
+        guard let tier = DurationRulerHapticScore.highestTier(from: previous, to: current) else { return }
+        fireHaptic(tier, speed: speed, throttled: true)
+    }
+
+    private func fireHaptic(_ tier: DurationRulerHapticTier, speed: Double = 0, throttled: Bool = false) {
+        if throttled {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard hapticThrottle.admit(tier, at: now) else { return }
         }
+        haptics.play(tier, speed: speed)
     }
 
     /// 松手后的惯性：减速到停或碰到上下限，再吸附到整分钟。越界松手直接回弹。
@@ -208,10 +213,10 @@ struct DurationArcRuler: View {
                 if value <= lower || value >= upper {
                     value = min(upper, max(lower, value))
                     update(to: value, haptics: false)
-                    edgeCount += 1
+                    fireHaptic(.boundary)
                     break
                 }
-                update(to: value, haptics: true)
+                update(to: value, haptics: true, speed: speed)
             }
             motion = nil
             settle(at: value)
@@ -221,17 +226,23 @@ struct DurationArcRuler: View {
     /// 吸附到最近的整分钟并记住。
     private func settle(at value: Double) {
         let target = Int(min(upper, max(lower, value)).rounded())
+        let snappedDistance = abs(Double(target) - value)
         let commit = {
             if target != minutes { committed = target }
             onCommit(target)
             clear()
         }
-        guard !reduceMotion, abs(Double(target) - value) > 0.01 else {
+        guard !reduceMotion, snappedDistance > 0.01 else {
             commit()
             return
         }
         let duration = (lower...upper).contains(value) ? 0.16 : 0.25
-        tween(from: value, to: Double(target), duration: duration, preview: true, then: commit)
+        tween(from: value, to: Double(target), duration: duration, preview: true) {
+            if snappedDistance > 0.05 {
+                fireHaptic(.settle)
+            }
+            commit()
+        }
     }
 
     /// 缓出过渡；期间不给触觉反馈。
@@ -280,7 +291,7 @@ struct DurationArcRuler: View {
         @unknown default: return
         }
         guard next != current else { return }
-        triggerTickFeedback(from: current, to: next)
+        triggerTickFeedback(from: current, to: next, speed: 0)
         committed = next
         onCommit(next)
         clear()

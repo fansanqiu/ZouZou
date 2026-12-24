@@ -70,12 +70,20 @@ final class LiquidGlassSweepCoordinator {
 
     private(set) var activeSourceID: AnyHashable?
     private(set) var activePresentation: StartTransitionPresentation?
+    /// 正在由触感律动接管反馈的来源（含无覆盖层的缩短版路径），期间抑制旧的 `.success` / `.start` 触感。
+    private(set) var activeHapticSourceID: AnyHashable?
 
+    @ObservationIgnored private let haptics: StartTransitionHapticPlaying
     @ObservationIgnored private var driveTask: Task<Void, Never>?
+    @ObservationIgnored private var hapticOwnershipToken = 0
     @ObservationIgnored private var workTask: Task<Void, Never>?
     @ObservationIgnored private var activeCancelHandler: (@MainActor () -> Void)?
     @ObservationIgnored private var activeCompletionHandler: (@MainActor (LiquidGlassSweepCompletion) -> Void)?
     @ObservationIgnored private var didPrepareReveal = false
+
+    init(haptics: StartTransitionHapticPlaying? = nil) {
+        self.haptics = haptics ?? StartTransitionHapticPlayer()
+    }
 
     var isRunning: Bool {
         activePresentation != nil
@@ -87,6 +95,11 @@ final class LiquidGlassSweepCoordinator {
 
     func isActive(for id: AnyHashable) -> Bool {
         activePresentation != nil && activeSourceID == id
+    }
+
+    /// 当前是否由这轮过场的鼓点律动接管触感（包括无覆盖层的缩短版路径）。
+    func ownsHaptics(for id: AnyHashable) -> Bool {
+        activeHapticSourceID == id
     }
 
     /// 以 `sourceID` 所锚定的按钮中心为原点启动一轮全屏液态内聚与蓝色粒子折射波浪过场。
@@ -114,12 +127,10 @@ final class LiquidGlassSweepCoordinator {
             )
             : nil
 
-        // 原位按钮在开启「减弱动态效果」或无可用窗口快照时，不弹全屏文字遮罩，直接执行原按钮逻辑。
+        // 原位按钮在开启「减弱动态效果」或无可用窗口快照时，不弹全屏文字遮罩，直接执行原按钮逻辑，
+        // 触感改用缩短版律动。
         if (reduceMotion || capture?.source == nil) && overlayOptions.reducedMotionTitle == nil {
-            Task { @MainActor in
-                let outcome = await work()
-                onComplete?(outcome == .reveal ? .revealed : .released)
-            }
+            runInPlace(sourceID: sourceID, work: work, onComplete: onComplete)
             return true
         }
 
@@ -174,18 +185,17 @@ final class LiquidGlassSweepCoordinator {
         )
 
         guard didPresent else {
-            Task { @MainActor in
-                let outcome = await work()
-                onComplete?(outcome == .reveal ? .revealed : .released)
-            }
+            runInPlace(sourceID: sourceID, work: work, onComplete: onComplete)
             return false
         }
 
         activeSourceID = sourceID
+        activeHapticSourceID = sourceID
         activePresentation = presentation
         activeCancelHandler = onCancel
         activeCompletionHandler = onComplete
         didPrepareReveal = false
+        haptics.begin(reduced: !transition.usesSweep)
 
         workTask = Task { @MainActor [weak self, weak presentation] in
             let outcome = await work()
@@ -198,7 +208,7 @@ final class LiquidGlassSweepCoordinator {
             case .reveal:
                 presentation.transition.routeReady(at: .now)
             case .release:
-                presentation.transition.beginRelease(.failed, at: .now)
+                self.beginRelease(presentation, reason: .failed, at: .now)
             }
         }
 
@@ -224,7 +234,51 @@ final class LiquidGlassSweepCoordinator {
         let cancelHandler = activeCancelHandler
         activeCancelHandler = nil
         cancelHandler?()
-        presentation.transition.beginRelease(.cancelled, at: .now)
+        beginRelease(presentation, reason: .cancelled, at: .now)
+    }
+
+    /// 在原位执行工作并播放缩短版触感律动（减弱动态效果或无覆盖层快照时）。
+    private func runInPlace(
+        sourceID: AnyHashable,
+        work: @escaping @MainActor () async -> LiquidGlassSweepOutcome,
+        onComplete: (@MainActor (LiquidGlassSweepCompletion) -> Void)?
+    ) {
+        hapticOwnershipToken += 1
+        let token = hapticOwnershipToken
+        activeHapticSourceID = sourceID
+        haptics.begin(reduced: true)
+        Task { @MainActor [weak self] in
+            let outcome = await work()
+            guard let self else {
+                onComplete?(outcome == .reveal ? .revealed : .released)
+                return
+            }
+            switch outcome {
+            case .reveal: self.haptics.burst()
+            case .release: self.haptics.close()
+            }
+            onComplete?(outcome == .reveal ? .revealed : .released)
+            // 留出一次状态刷新，让随后触发的系统 `.start` 触感也被这轮律动接管。
+            try? await Task.sleep(for: .milliseconds(120))
+            if self.hapticOwnershipToken == token {
+                self.activeHapticSourceID = nil
+            }
+        }
+    }
+
+    /// 统一进入释放回弹，并在真正开始回弹时播放快速收束小节拍。
+    private func beginRelease(
+        _ presentation: StartTransitionPresentation,
+        reason: StartTransition.ReleaseReason,
+        at time: Date
+    ) {
+        guard presentation.transition.releaseReason == nil else { return }
+        let before = presentation.transition.phase(at: time)
+        presentation.transition.beginRelease(reason, at: time)
+        let after = presentation.transition.phase(at: time)
+        if after != before, presentation.transition.releaseReason != nil {
+            haptics.close()
+        }
     }
 
     private func drive(
@@ -233,6 +287,7 @@ final class LiquidGlassSweepCoordinator {
         prepareReveal: (@MainActor () async -> Bool)?
     ) async {
         var didEnableTouchSkip = false
+        var didTriggerBurst = false
         while !Task.isCancelled, activePresentation === presentation {
             let now = Date.now
 
@@ -243,7 +298,7 @@ final class LiquidGlassSweepCoordinator {
                 let ready = await (prepareReveal?() ?? true)
                 guard !Task.isCancelled, activePresentation === presentation else { return }
                 if !ready {
-                    presentation.transition.beginRelease(.failed, at: .now)
+                    beginRelease(presentation, reason: .failed, at: .now)
                 } else {
                     if presentation.transition.usesSweep, settleDelay > .zero {
                         try? await Task.sleep(for: settleDelay)
@@ -260,12 +315,20 @@ final class LiquidGlassSweepCoordinator {
             let phase = presentation.transition.phase(at: .now)
             switch phase {
             case .runningWave:
+                if !didTriggerBurst {
+                    didTriggerBurst = true
+                    haptics.burst()
+                }
                 presentation.triggerWavePulseIfNeeded(at: .now)
                 if !didEnableTouchSkip {
                     didEnableTouchSkip = true
                     surface.updateInteraction(.skipWavePassThrough)
                 }
             case .entering:
+                if !didTriggerBurst {
+                    didTriggerBurst = true
+                    haptics.burst()
+                }
                 let fadeOut = !presentation.transition.usesSweep
                 finish(presentation, reason: .revealed, fadeOut: fadeOut)
                 return
@@ -306,7 +369,9 @@ final class LiquidGlassSweepCoordinator {
         activeCancelHandler = nil
         activeCompletionHandler = nil
         activeSourceID = nil
+        activeHapticSourceID = nil
         activePresentation = nil
+        haptics.stopSustained()
 
         surface.dismiss(duration: fadeOut ? StartTransition.fadeSeconds : 0)
         completion?(reason)
