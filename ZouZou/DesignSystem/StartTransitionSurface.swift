@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 struct StartTransitionCapture {
     let image: UIImage
@@ -22,6 +23,19 @@ enum StartTransitionOverlayInteraction: Equatable {
     case passThrough
 }
 
+/// 窗口层记录按下位置：在 touchesBegan 立刻回调并自行失败，不参与手势竞争，不会影响 SwiftUI Button 的点击。
+private final class SweepPressRecognizer: UIGestureRecognizer {
+    var onPress: ((CGPoint) -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if let touch = touches.first, let view {
+            onPress?(touch.location(in: view))
+        }
+        state = .failed
+    }
+}
+
 /// Anchors views in the main app `UIWindow` so snapshots and button frames share exact zero-based window coordinates,
 /// even when `SportSettingsView` is presented inside a UIKit sheet.
 @MainActor
@@ -37,16 +51,19 @@ struct StartTransitionSurface: UIViewRepresentable {
 
     let controller: StartTransitionSurfaceController
     var role: Role = .window
+    var onPress: ((CGPoint) -> Void)? = nil
 
     func makeUIView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
+        view.onPress = onPress
         view.connect(to: controller, role: role)
         return view
     }
 
     func updateUIView(_ view: AnchorView, context: Context) {
+        view.onPress = onPress
         view.connect(to: controller, role: role)
     }
 
@@ -57,16 +74,23 @@ struct StartTransitionSurface: UIViewRepresentable {
     final class AnchorView: UIView {
         private weak var controller: StartTransitionSurfaceController?
         private var role: Role = .window
+        private var pressRecognizer: SweepPressRecognizer?
+        var onPress: ((CGPoint) -> Void)?
 
         func connect(to controller: StartTransitionSurfaceController, role: Role) {
-            guard self.controller !== controller || self.role != role else { return }
+            guard self.controller !== controller || self.role != role else {
+                updatePressRecognizer()
+                return
+            }
             disconnect()
             self.controller = controller
             self.role = role
             if window != nil { controller.attach(self, role: role) }
+            updatePressRecognizer()
         }
 
         func disconnect() {
+            removePressRecognizer()
             controller?.detach(self, role: role)
             controller = nil
         }
@@ -77,6 +101,35 @@ struct StartTransitionSurface: UIViewRepresentable {
                 controller?.attach(self, role: role)
             } else {
                 controller?.detach(self, role: role)
+            }
+            updatePressRecognizer()
+        }
+
+        private func updatePressRecognizer() {
+            guard case .sourceID = role, let window else {
+                removePressRecognizer()
+                return
+            }
+            if let pressRecognizer, pressRecognizer.view === window { return }
+            removePressRecognizer()
+            let recognizer = SweepPressRecognizer()
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.onPress = { [weak self] location in
+                guard let self, let window = self.window else { return }
+                let frame = self.convert(self.bounds, to: window)
+                guard frame.contains(location) else { return }
+                self.onPress?(location)
+            }
+            window.addGestureRecognizer(recognizer)
+            pressRecognizer = recognizer
+        }
+
+        private func removePressRecognizer() {
+            if let pressRecognizer {
+                pressRecognizer.view?.removeGestureRecognizer(pressRecognizer)
+                self.pressRecognizer = nil
             }
         }
     }

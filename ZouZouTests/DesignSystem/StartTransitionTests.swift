@@ -315,6 +315,15 @@ struct StartTransitionTests {
         #expect(abs((focusSpot.y - Double(focus.y)) - (centerSpot.y - Double(center.y))) < 1e-9)
     }
 
+    @MainActor
+    @Test func sweepPressTrackerTakesLatestLocationOnce() {
+        let tracker = SweepPressLocationTracker()
+        #expect(tracker.take() == nil)
+        tracker.record(CGPoint(x: 12, y: 34))
+        #expect(tracker.take() == CGPoint(x: 12, y: 34))
+        #expect(tracker.take() == nil)
+    }
+
     @Test func clampedFocusStaysInsideSourceAndFallsBackWhenNil() {
         let src = CGRect(x: 20, y: 760, width: 353, height: 54)
         #expect(LiquidGlassWaveModel.clampedFocus(nil, in: src) == nil)
