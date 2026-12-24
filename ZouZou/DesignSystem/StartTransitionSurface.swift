@@ -6,6 +6,7 @@ struct StartTransitionCapture {
     let source: CGRect?
     let backButton: CGRect?
     let screenCornerRadius: Double
+    let isLight: Bool
     var windowBounds: CGRect { geometry.bounds }
     var scale: CGFloat { geometry.scale }
 
@@ -115,6 +116,7 @@ final class StartTransitionSurfaceController {
             source: sourceInWindow,
             backButton: backInWindow,
             screenCornerRadius: cornerRadius,
+            isLight: window.traitCollection.userInterfaceStyle == .light,
             geometry: geometry
         )
     }

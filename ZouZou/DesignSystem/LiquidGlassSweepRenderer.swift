@@ -3,8 +3,8 @@ import MetalKit
 import SwiftUI
 import UIKit
 
-/// Metal renderer porting `glass-gather.ts` and `glass-wave-renderer.ts` 1:1 (including separable
-/// downsampled Gaussian progressive blur textures and the 89 twinkling white particles).
+/// Metal renderer for the colorful gather + center wave: pull/inhale/gather dots during the
+/// 1.5s gather, then progressive blur, chromatic aberration and colorful twinkling particles.
 @MainActor
 final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private struct SweepCopyUniforms {
@@ -70,6 +70,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
 
         var hairO: Float
         var hairWhite: Float
+        var light: Float
         var letGoGather: Float
         var letGoHaze: Float
         var letGoOrigin: SIMD2<Float>
@@ -94,6 +95,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         var size: SIMD2<Float>
         var pointSizePx: Float
         var scalePxPerUnit: Float
+        var ink: Float
     }
 
     private struct ScreenTextures {
@@ -121,6 +123,9 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private var buttonRectPt: CGRect = .zero
     private var screenCornerRadiusPt: Double = 0
     private var holdSourceClearOfWave: Bool = true
+    private var isLight = false
+    private var focusPt: CGPoint?
+    private var nearBlurPt: Double = LiquidGlassWaveModel.nearBlurPt
     private var waveStyle = LiquidGlassWaveModel.Style()
     private var waveScaleK: Double = 1.0
     private var particles: [LiquidGlassWaveModel.Particle] = []
@@ -201,20 +206,26 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         screenCornerRadius: Double,
         oldImage: UIImage,
         erasesSourceFromSnapshot: Bool = true,
-        holdSourceClearOfWave: Bool = true
+        holdSourceClearOfWave: Bool = true,
+        isLight: Bool = false,
+        focus: CGPoint? = nil
     ) {
         self.viewportSizePt = viewportSize
         self.displayScale = max(scale, 1.0)
         self.buttonRectPt = buttonRect
         self.screenCornerRadiusPt = screenCornerRadius
         self.holdSourceClearOfWave = holdSourceClearOfWave
+        self.isLight = isLight
+        self.focusPt = LiquidGlassWaveModel.clampedFocus(focus, in: buttonRect)
 
-        let configured = LiquidGlassWaveModel.Style.centerBlue(
+        let configured = LiquidGlassWaveModel.Style.colorfulCenter(
             viewportSize: viewportSize,
-            screenCornerRadiusPt: screenCornerRadius
+            screenCornerRadiusPt: screenCornerRadius,
+            isLight: isLight
         )
         self.waveStyle = configured.style
         self.waveScaleK = configured.scaleK
+        self.nearBlurPt = min(LiquidGlassWaveModel.nearBlurPt, configured.style.blur * 0.5)
         self.particles = LiquidGlassWaveModel.makeParticles(style: configured.style)
         self.dotFloats = Array(repeating: 0, count: configured.style.particleCount * 3)
 
@@ -265,26 +276,38 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
             return
 
         case .gather:
-            let span = max(120.0, min(wPt, hPt))
-            let reach = span * 1.15
-            let scale = min(1.0, max(0.25, span / 600.0))
-            var uniforms = SweepGatherUniforms(
-                resPt: SIMD2(Float(wPt), Float(hPt)),
-                originPt: SIMD2(Float(buttonRectPt.midX), Float(buttonRectPt.midY)),
-                dpr: Float(displayScale),
-                span: Float(span),
-                reach: Float(reach),
-                scale: Float(scale),
-                gather: Float(frame.gather),
-                haze: Float(frame.haze),
-                pull: 0.16,
-                falloff: 0.45,
-                hazePx: 16.0
+            let k = waveScaleK
+            let vw = wPt / k
+            let vh = hPt / k
+            let srcScaled = CGRect(
+                x: Double(buttonRectPt.minX) / k,
+                y: Double(buttonRectPt.minY) / k,
+                width: Double(buttonRectPt.width) / k,
+                height: Double(buttonRectPt.height) / k
             )
-            enc.setRenderPipelineState(gatherPipeline)
-            enc.setFragmentTexture(content.sharp, index: 0)
-            enc.setFragmentBytes(&uniforms, length: MemoryLayout<SweepGatherUniforms>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            let progress = min(1.0, max(0.0, frame.gather / StartTransition.holdStrength))
+            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
+            let front = LiquidGlassWaveModel.gatherFront(
+                progress: progress,
+                source: srcScaled,
+                width: vw,
+                height: vh,
+                style: waveStyle,
+                holdSourceClear: holdSourceClearOfWave,
+                focus: focusScaled
+            )
+            let revealed = revealedScreen ?? content
+            drawWave(
+                in: enc,
+                view: view,
+                wPt: wPt,
+                hPt: hPt,
+                front: front,
+                source: srcScaled,
+                content: content,
+                revealed: revealed,
+                isSame: revealedScreen == nil
+            )
 
         case .wave:
             let k = waveScaleK
@@ -296,131 +319,159 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 width: Double(buttonRectPt.width) / k,
                 height: Double(buttonRectPt.height) / k
             )
+            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
             let front = LiquidGlassWaveModel.waveFront(
                 progress: frame.waveProgress,
                 source: srcScaled,
                 width: vw,
                 height: vh,
                 style: waveStyle,
-                holdSourceClear: holdSourceClearOfWave
-            )
-            let lumps = LiquidGlassWaveModel.rimLumps(
-                time: front.time,
-                width: vw,
-                height: vh,
-                cornerRadius: waveStyle.cornerRadius,
-                pulse: waveStyle.rimPulse
+                holdSourceClear: holdSourceClearOfWave,
+                timeOffset: waveStyle.gatherDuration,
+                focus: focusScaled
             )
             let revealed = revealedScreen ?? content
-            let isSame = (revealedScreen == nil)
-            let acting = front.energy > 0
-            let releaseDist = LiquidGlassWaveModel.coverZone + waveStyle.swell + 12.0
-
-            let palColors = waveStyle.palette.colors.map(LiquidGlassWaveModel.oklab(srgb255:))
-            func palAt(_ idx: Int) -> SIMD4<Float> {
-                idx < palColors.count ? palColors[idx] : .zero
-            }
-            func lumpAt(_ idx: Int) -> SIMD4<Float> {
-                idx < lumps.count ? lumps[idx] : .zero
-            }
-
-            let spanScaled = max(120.0, min(wPt, hPt)) / k
-            let reachScaled = spanScaled * 1.15
-            let drawableSize = view.drawableSize
-
-            var waveU = SweepWaveUniforms(
-                size: SIMD2(Float(vw), Float(vh)),
-                px: SIMD2(Float(max(drawableSize.width, 1)), Float(max(drawableSize.height, 1))),
-                f0: SIMD4(Float(front.ox), Float(front.oy), Float(front.spine), Float(front.radius)),
-                f1: SIMD4(Float(front.squash), Float(front.time), Float(front.energy), Float(front.swell)),
-                f2: SIMD4(Float(front.width), Float(front.height), Float(front.gravity), Float(front.glow)),
-                f3: SIMD4(Float(front.clearRadius), Float(front.rim), Float(front.tilt), front.ring ? 1 : 0),
-                f4: SIMD4(Float(front.hold), front.launched ? 1 : 0, Float(front.hairClearRadius), 0),
-                contentFlag: front.hasCleared ? 0 : 1,
-                revealedFlag: front.launched ? 1 : 0,
-                lensFlag: (acting || front.gravity > 0) ? 1 : 0,
-                sameFlag: isSame ? 1 : 0,
-                roundFlag: 0, // iOS continuous superellipse screen corners
-                palCount: Int32(min(palColors.count, 9)),
-                floorOwn: 0,
-                releaseDist: Float(isSame ? 0 : releaseDist),
-                amplitude: Float(waveStyle.amplitude),
-                lensWidth: Float(waveStyle.lensWidth),
-                aberration: Float(waveStyle.aberration),
-                blur: Float(acting ? max(waveStyle.blur, LiquidGlassWaveModel.nearBlurPt) : 0),
-                blurAhead: Float(waveStyle.blurAhead),
-                blurBehind: Float(waveStyle.blurBehind),
-                nearBlur: Float(LiquidGlassWaveModel.nearBlurPt),
-                lead: Float(waveStyle.lead),
-                tail: Float(waveStyle.tail),
-                strength: Float(waveStyle.strength),
-                rimWidth: Float(waveStyle.rimWidth),
-                rimSoftness: Float(waveStyle.rimSoftness),
-                corner: Float(waveStyle.cornerRadius),
-                uneven: Float(waveStyle.rimUnevenness),
-                pulse: Float(waveStyle.rimPulse),
-                hairW: Float(waveStyle.hairlineWidth),
-                hairO: Float(waveStyle.hairlineOpacity),
-                hairWhite: Float(waveStyle.hairlineWhite),
-                letGoGather: Float(frame.gather),
-                letGoHaze: Float(frame.haze),
-                letGoOrigin: SIMD2(Float(srcScaled.midX), Float(srcScaled.midY)),
-                letGoSpan: Float(spanScaled),
-                letGoReach: Float(reachScaled),
-                aheadLab: LiquidGlassWaveModel.oklab(srgb255: waveStyle.palette.ahead),
-                behindLab: LiquidGlassWaveModel.oklab(srgb255: waveStyle.palette.behind),
-                palLab: (palAt(0), palAt(1), palAt(2), palAt(3), palAt(4), palAt(5), palAt(6), palAt(7), palAt(8)),
-                lumps: (lumpAt(0), lumpAt(1), lumpAt(2), lumpAt(3), lumpAt(4), lumpAt(5), lumpAt(6))
+            drawWave(
+                in: enc,
+                view: view,
+                wPt: wPt,
+                hPt: hPt,
+                front: front,
+                source: srcScaled,
+                content: content,
+                revealed: revealed,
+                isSame: revealedScreen == nil
             )
-
-            enc.setRenderPipelineState(wavePipeline)
-            enc.setFragmentTexture(content.sharp, index: 0)
-            enc.setFragmentTexture(content.near, index: 1)
-            enc.setFragmentTexture(content.far, index: 2)
-            enc.setFragmentTexture(revealed.sharp, index: 3)
-            enc.setFragmentTexture(revealed.near, index: 4)
-            enc.setFragmentTexture(revealed.far, index: 5)
-            enc.setFragmentBytes(&waveU, length: MemoryLayout<SweepWaveUniforms>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-
-            // Second pass: 89 twinkling white particles in the wave's wake.
-            var activeDots = 0
-            for particle in particles {
-                let spot = LiquidGlassWaveModel.particleAt(particle, front: front, source: srcScaled, style: waveStyle)
-                guard spot.a > 0.002 else { continue }
-                let packed = floor(particle.size * 10.0) + min(spot.a, 0.999)
-                let base = activeDots * 3
-                if base + 2 < dotFloats.count {
-                    dotFloats[base] = Float(spot.x)
-                    dotFloats[base + 1] = Float(spot.y)
-                    dotFloats[base + 2] = Float(packed)
-                    activeDots += 1
-                }
-            }
-
-            if activeDots > 0 {
-                let scalePxPerUnit = Double(drawableSize.width) / max(vw, 1.0)
-                let pointPx = ceil((waveStyle.particleSize + 1.0) * scalePxPerUnit) + 2.0
-                var dotU = SweepDotUniforms(
-                    size: SIMD2(Float(vw), Float(vh)),
-                    pointSizePx: Float(pointPx),
-                    scalePxPerUnit: Float(scalePxPerUnit)
-                )
-                enc.setRenderPipelineState(dotPipeline)
-                dotFloats.withUnsafeBytes { rawBuffer in
-                    if let baseAddress = rawBuffer.baseAddress {
-                        enc.setVertexBytes(baseAddress, length: activeDots * 3 * MemoryLayout<Float>.stride, index: 0)
-                    }
-                }
-                enc.setVertexBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
-                enc.setFragmentBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
-                enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: activeDots)
-            }
         }
 
         enc.endEncoding()
         cmd.present(drawable)
         cmd.commit()
+    }
+
+    private func drawWave(
+        in enc: MTLRenderCommandEncoder,
+        view: MTKView,
+        wPt: Double,
+        hPt: Double,
+        front: LiquidGlassWaveModel.Front,
+        source: CGRect,
+        content: ScreenTextures,
+        revealed: ScreenTextures,
+        isSame: Bool
+    ) {
+        let k = waveScaleK
+        let vw = wPt / k
+        let vh = hPt / k
+        let style = waveStyle
+        let lumps = LiquidGlassWaveModel.rimLumps(
+            time: front.time,
+            width: vw,
+            height: vh,
+            cornerRadius: style.cornerRadius,
+            pulse: style.rimPulse
+        )
+        let acting = front.energy > 0
+        let releaseDist = LiquidGlassWaveModel.coverZone + style.swell + 12.0
+
+        let palColors = style.palette.colors.map(LiquidGlassWaveModel.oklab(srgb255:))
+        func palAt(_ idx: Int) -> SIMD4<Float> {
+            idx < palColors.count ? palColors[idx] : .zero
+        }
+        func lumpAt(_ idx: Int) -> SIMD4<Float> {
+            idx < lumps.count ? lumps[idx] : .zero
+        }
+        let drawableSize = view.drawableSize
+
+        var waveU = SweepWaveUniforms(
+            size: SIMD2(Float(vw), Float(vh)),
+            px: SIMD2(Float(max(drawableSize.width, 1)), Float(max(drawableSize.height, 1))),
+            f0: SIMD4(Float(front.ox), Float(front.oy), Float(front.spine), Float(front.radius)),
+            f1: SIMD4(Float(front.squash), Float(front.time), Float(front.energy), Float(front.swell)),
+            f2: SIMD4(Float(front.width), Float(front.height), Float(front.gravity), Float(front.glow)),
+            f3: SIMD4(Float(front.clearRadius), Float(front.rim), Float(front.tilt), front.ring ? 1 : 0),
+            f4: SIMD4(Float(front.hold), front.launched ? 1 : 0, Float(front.hairClearRadius), 0),
+            contentFlag: front.hasCleared ? 0 : 1,
+            revealedFlag: front.launched ? 1 : 0,
+            lensFlag: (acting || front.gravity > 0) ? 1 : 0,
+            sameFlag: isSame ? 1 : 0,
+            roundFlag: 0,
+            palCount: Int32(min(palColors.count, 9)),
+            floorOwn: 0,
+            releaseDist: Float(isSame ? 0 : releaseDist),
+            amplitude: Float(style.amplitude),
+            lensWidth: Float(style.lensWidth),
+            aberration: Float(style.aberration),
+            blur: Float(acting ? max(style.blur, nearBlurPt) : 0),
+            blurAhead: Float(style.blurAhead),
+            blurBehind: Float(style.blurBehind),
+            nearBlur: Float(nearBlurPt),
+            lead: Float(style.lead),
+            tail: Float(style.tail),
+            strength: Float(style.strength),
+            rimWidth: Float(style.rimWidth),
+            rimSoftness: Float(style.rimSoftness),
+            corner: Float(style.cornerRadius),
+            uneven: Float(style.rimUnevenness),
+            pulse: Float(style.rimPulse),
+            hairW: Float(style.hairlineWidth),
+            hairO: Float(style.hairlineOpacity),
+            hairWhite: Float(style.hairlineWhite),
+            light: isLight ? 1 : 0,
+            letGoGather: 0,
+            letGoHaze: 0,
+            letGoOrigin: .zero,
+            letGoSpan: 1,
+            letGoReach: 1,
+            aheadLab: LiquidGlassWaveModel.oklab(srgb255: style.palette.ahead),
+            behindLab: LiquidGlassWaveModel.oklab(srgb255: style.palette.behind),
+            palLab: (palAt(0), palAt(1), palAt(2), palAt(3), palAt(4), palAt(5), palAt(6), palAt(7), palAt(8)),
+            lumps: (lumpAt(0), lumpAt(1), lumpAt(2), lumpAt(3), lumpAt(4), lumpAt(5), lumpAt(6))
+        )
+
+        enc.setRenderPipelineState(wavePipeline)
+        enc.setFragmentTexture(content.sharp, index: 0)
+        enc.setFragmentTexture(content.near, index: 1)
+        enc.setFragmentTexture(content.far, index: 2)
+        enc.setFragmentTexture(revealed.sharp, index: 3)
+        enc.setFragmentTexture(revealed.near, index: 4)
+        enc.setFragmentTexture(revealed.far, index: 5)
+        enc.setFragmentBytes(&waveU, length: MemoryLayout<SweepWaveUniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        var activeDots = 0
+        for particle in particles {
+            let spot = LiquidGlassWaveModel.particleAt(particle, front: front, source: source, style: style)
+            guard spot.a > 0.002 else { continue }
+            let packed = floor(particle.size * 10.0) + min(spot.a, 0.999)
+            let base = activeDots * 3
+            if base + 2 < dotFloats.count {
+                dotFloats[base] = Float(spot.x)
+                dotFloats[base + 1] = Float(spot.y)
+                dotFloats[base + 2] = Float(packed)
+                activeDots += 1
+            }
+        }
+
+        if activeDots > 0 {
+            let scalePxPerUnit = Double(drawableSize.width) / max(vw, 1.0)
+            let pointPx = ceil((style.particleSize + 1.0) * scalePxPerUnit) + 2.0
+            var dotU = SweepDotUniforms(
+                size: SIMD2(Float(vw), Float(vh)),
+                pointSizePx: Float(pointPx),
+                scalePxPerUnit: Float(scalePxPerUnit),
+                ink: isLight ? 0.05 : 1.0
+            )
+            enc.setRenderPipelineState(dotPipeline)
+            dotFloats.withUnsafeBytes { rawBuffer in
+                if let baseAddress = rawBuffer.baseAddress {
+                    enc.setVertexBytes(baseAddress, length: activeDots * 3 * MemoryLayout<Float>.stride, index: 0)
+                }
+            }
+            enc.setVertexBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
+            enc.setFragmentBytes(&dotU, length: MemoryLayout<SweepDotUniforms>.stride, index: 1)
+            enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: activeDots)
+        }
     }
 
     // MARK: - Texture Upload & Separable Downsampled Gaussian Blur (WaveRenderer.blurred)
@@ -545,7 +596,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         }
 
         let pxPerPt = Double(widthPx) / max(Double(viewportSizePt.width), 1.0)
-        let nearSigmaPt = LiquidGlassWaveModel.nearBlurPt * waveScaleK
+        let nearSigmaPt = nearBlurPt * waveScaleK
         let farSigmaPt = max(farBlurPt, nearSigmaPt)
 
         guard let nearTex = encodeDownsampledGaussianBlur(

@@ -15,7 +15,7 @@ struct StartTransition: Equatable, Sendable {
         case snapping
         /// 深吸到位后等待底层导航面板就位（已在深吸期间就位时耗时为 0）。
         case awaitingNavigation
-        /// 蓝色折射粒子波浪从按钮背后径向扩开，揭开实时导航；按钮触发中心高光膨胀并在波圈越过后渐隐。
+        /// 彩色折射粒子波浪从按钮背后径向扩开，揭开实时导航；按钮触发中心高光膨胀并在波圈越过后渐隐。
         case runningWave
         /// 用户点左上角返回取消或算路失败：画面在 0.22s 内平滑回弹释放聚拢，按钮切回「开始」。
         case releasing(ReleaseReason)
@@ -57,7 +57,7 @@ struct StartTransition: Equatable, Sendable {
     static let buttonSinkStrength: Double = 0.58
     /// 底层导航无动画挂载后的最长等待上限，确保导航底部面板完整就位后再截屏起波，避免揭幕后短暂缺面板。
     static let navigationMountCapSeconds: TimeInterval = 0.5
-    /// 蓝色中心折射粒子波浪总时长（`WaveStyle('center')` = 3.93s）。
+    /// 彩色中心折射粒子波浪总时长（保持现有 3.93s）。
     static let waveDurationSeconds: TimeInterval = LiquidGlassWaveModel.Style().duration
     /// 减弱动态效果：只做 0.2 秒淡入淡出。
     static let fadeSeconds: TimeInterval = 0.2
