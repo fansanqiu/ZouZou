@@ -149,7 +149,7 @@ struct NavigationLocateButton: View {
         Button(action: action) {
             Image(systemName: mode.locateSymbol)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
         .mapGlassCircleButton()
@@ -169,7 +169,7 @@ struct NavigationMapModeButton: View {
         Button(action: action) {
             Image(systemName: mode.symbolName)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }

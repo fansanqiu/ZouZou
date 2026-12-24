@@ -90,7 +90,7 @@ final class PlannerModel {
     private(set) var mode: PlannerMode = .destination
     /// 上次出发的完整设置：快速开始条用它直接出发；出发过一次才有。
     private(set) var lastDeparture: LastDeparture?
-    /// 最近使用：最新在前，最多 8 个；出发时记录。
+    /// 最近使用：最新在前，最多 `RecentPlaces.limit` 个；出发时记录。
     private(set) var recentPlaces: [Place] = []
     var selectedPlace: Place?
     let picker: DestinationPickerState
@@ -117,7 +117,7 @@ final class PlannerModel {
 
     func clearManualOrigin() { manualOrigin = nil }
 
-    /// 首页「最近」：最新在前，最多 `RecentPlaces.homeLimit` 条，不含绕圈记录和没有具体名称的旧记录。
+    /// 首页「最近」：最新在前，最多 `RecentPlaces.limit` 条，不含绕圈记录和没有具体名称的旧记录。
     var homeRecents: [Place] { RecentPlaces.home(recentPlaces) }
 
     /// 按该运动的默认配速估算的距离（米）：配速始终取默认值，旧的存储值不会混进来。
@@ -654,7 +654,7 @@ final class PlannerModel {
 
     // MARK: - 最近使用
 
-    /// 出发时记下终点：最新在前，去重（同一编号或相距不到 30 米），最多 8 个。绕圈记为「我的位置附近 · 绕圈」。
+    /// 出发时记下终点：最新在前，去重（同一编号或相距不到 30 米），最多 `RecentPlaces.limit` 个。绕圈记为「我的位置附近 · 绕圈」。
     func recordRecent(_ place: Place) {
         var entry = place
         if place.isLoopRecord {

@@ -55,6 +55,8 @@ final class DestinationPickerState {
     private(set) var isPinMoving = false
     private(set) var pinAddress: PinAddress = .resolving
     private var pinName = Place.unnamedPinName
+    private var pinSubtitle = ""
+    private var pinCategory: PlaceCategory? = nil
     /// 大头针对准具体地点时保留该地点，地图拖走后恢复普通大头针。
     private var focusedPlace: Place?
     typealias PointOfInterestLookup = @MainActor @Sendable () async throws -> Place?
@@ -143,7 +145,12 @@ final class DestinationPickerState {
 
     func pinPlace(near origin: Coordinate?) -> Place {
         if let focusedPlace { return focusedPlace }
-        return Place.pin(at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0), name: pinName)
+        return Place.pin(
+            at: lastMapCenter ?? origin ?? Coordinate(latitude: 0, longitude: 0),
+            name: pinName,
+            subtitle: pinSubtitle,
+            category: pinCategory
+        )
     }
 
     /// 点搜索结果后，由视图把地图移到该地点。
@@ -165,6 +172,8 @@ final class DestinationPickerState {
         pointOfInterestLookup = lookup
         lastMapCenter = coordinate
         pinName = place?.name ?? Place.unnamedPinName
+        pinSubtitle = place?.subtitle ?? ""
+        pinCategory = place?.category
         pinAddress = place.map { .resolved($0.name) } ?? .resolving
         isPinMoving = false
     }
@@ -195,6 +204,8 @@ final class DestinationPickerState {
         if lastMapCenter != center {
             pinGeneration += 1
             pinName = Place.unnamedPinName
+            pinSubtitle = ""
+            pinCategory = nil
             pinAddress = .resolving
             lastMapCenter = center
         }
@@ -217,18 +228,24 @@ final class DestinationPickerState {
                 if let place {
                     focusedPlace = place
                     pinName = place.name
+                    pinSubtitle = place.subtitle
+                    pinCategory = place.category
                     pinAddress = .resolved(place.name)
                     return
                 }
             }
             let service = placeSearch
-            let name = try await withPinNameTimeout { try await service.namePin(at: center) }
+            let result = try await withPinNameTimeout { try await service.lookupPin(at: center) }
             guard isCurrent() else { return }
-            if name == Place.unnamedPinName {
+            if result.name == Place.unnamedPinName {
+                pinSubtitle = ""
+                pinCategory = nil
                 pinAddress = .failed(center)
             } else {
-                pinName = name
-                pinAddress = .resolved(name)
+                pinName = result.name
+                pinSubtitle = result.subtitle
+                pinCategory = result.category
+                pinAddress = .resolved(result.name)
             }
         } catch is CancellationError {
         } catch {

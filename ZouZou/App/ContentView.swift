@@ -68,7 +68,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appLanguage) private var planningLanguage
     @Environment(\.locale) private var locale
 
@@ -373,14 +372,9 @@ struct ContentView: View {
         case .general:
             UserCenterSheet()
                 .settingsSheetPresentation()
-                .presentationBackground(sheetBackground)
         case .sport:
             sportSettingsSheet
         }
-    }
-
-    private var sheetBackground: Color {
-        reduceTransparency ? Color(uiColor: .systemBackground) : .translucentSheetBackground
     }
 
     private var sportSettingsSheet: some View {
@@ -455,7 +449,6 @@ struct ContentView: View {
             }
             .presentationDetents(Self.sheetDetents, selection: plannerDetentSelection)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
-            .presentationBackground(sheetBackground)
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(true)
             .onChange(of: isDestinationFocused) { _, focused in
@@ -617,6 +610,7 @@ struct ContentView: View {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
                                                 current: navigation.currentLocation)
             },
+            navigationRouteProgress: navigation.isActive ? navigation.routeProgress : nil,
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: plannerSheetHeight,
             plannerMapInteractive: plannerMapInteractive,
@@ -849,7 +843,7 @@ struct ContentView: View {
         if let place = MapKitPlaceService.place(
             name: feature.title ?? nil, subtitle: feature.subtitle ?? nil,
             coordinate: coordinate, category: feature.pointOfInterestCategory
-        ) {
+        ), !place.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             withAnimation(motion) { picker.focus(place) }
         } else {
             picker.focusUnnamedPointOfInterest(at: coordinate) {

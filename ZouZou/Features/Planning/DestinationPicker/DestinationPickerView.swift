@@ -145,30 +145,38 @@ struct DestinationPickerView: View {
         picker.hasSearchQuery
     }
 
-    /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名。
+    /// 大头针下的一行字：移动中与解析中显示「定位中…」，其余显示地名；下方固定辅助字段「去这里」。
     private var pinCard: some View {
         let content = PinCardCopy.content(isPinMoving: picker.isPinMoving, address: picker.pinAddress, language: language)
+        let subtitle = language.string("picker.go_here", defaultValue: "去这里", table: "Planning")
         return Button {
             choosePin()
         } label: {
-            rowContent(icon: PlaceIcon.pin, title: content.title, isTappable: content.isTappable)
+            rowContent(icon: PlaceIcon.pin, title: content.title, subtitle: subtitle, isTappable: content.isTappable)
         }
         .buttonStyle(.plain)
         // 位置没到手也能点：第一次点会弹系统授权，允许后接着进运动设置。
         .disabled(!picker.canAimAtDestination || !content.isTappable)
-        .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+        .background(Color.listCardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16)
         // 只有箭头的显隐需要过渡，文字是原地换。
         .animation(motion, value: content.isTappable)
     }
 
-    private func rowContent(icon: PlaceIcon, title: String, isTappable: Bool) -> some View {
+    private func rowContent(icon: PlaceIcon, title: String, subtitle: String, isTappable: Bool) -> some View {
         HStack(spacing: 12) {
             icon
-            Text(title)
-                .foregroundStyle(.primary)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
@@ -177,7 +185,7 @@ struct DestinationPickerView: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 16)
         .frame(minHeight: 44)
         .contentShape(.rect)
     }
@@ -209,7 +217,7 @@ struct DestinationPickerView: View {
                     searchResultRow(place)
                 }
             }
-            .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+            .background(Color.listCardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             .padding(.horizontal, 16)
         }
     }
@@ -222,20 +230,23 @@ struct DestinationPickerView: View {
         } label: {
             HStack(spacing: 12) {
                 PlaceIcon(category: place.category)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(place.name)
-                        .foregroundStyle(.primary)
-                    if distance != nil || address != nil {
-                        searchResultDetail(distance: distance, address: address)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(nil)
+                ZStack(alignment: .leading) {
+                    twoLineHeightPlaceholder()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place.name)
+                            .foregroundStyle(.primary)
+                        if distance != nil || address != nil {
+                            searchResultDetail(distance: distance, address: address)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(nil)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 16)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
@@ -268,7 +279,7 @@ struct DestinationPickerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// 最近使用：纵向列表，主行地点名、副行地址；整行可点，长按可移除。首页最多三条。为空时给一句说明。
+    /// 最近使用：纵向列表，主行地点名、副行地址；整行可点，长按可移除。最多 20 条。为空时给一句说明。
     @ViewBuilder
     private var recentSection: some View {
         if model.homeRecents.isEmpty {
@@ -280,43 +291,55 @@ struct DestinationPickerView: View {
                     .foregroundStyle(.primary)
                 VStack(spacing: 0) {
                     ForEach(Array(model.homeRecents.enumerated()), id: \.element.id) { index, place in
-                        if index > 0 { Divider().padding(.leading, 52) }
+                        if index > 0 { Divider().padding(.leading, 56) }
                         recentRow(place)
                     }
                 }
-                .background(Color.cardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
+                .background(Color.listCardBackground(reduceTransparency: reduceTransparency), in: .rect(cornerRadius: 16))
             }
+            // 内容列 spacing 14 也在中间：10 + 14 = 24。
+            .padding(.top, 10)
             .padding(.horizontal, 16)
         }
     }
 
-    /// 一条最近使用：主行地点名、副行地址（没有地址时只显示主行）。整行可点，高至少 44。
+    /// 隐藏的双行占位：让没有副标题的单行与「标题 + 详细地址」严格等高，且自动跟随动态字体与语种行高。
+    private func twoLineHeightPlaceholder(detailFont: Font = .subheadline) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: " ").font(.body).lineLimit(1)
+            Text(verbatim: " ").font(detailFont).lineLimit(1)
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
+    /// 一条最近使用：主行地点名、副行地址（没有地址时只显示主行，但按双行高度保底）。
     private func recentRow(_ place: Place) -> some View {
         Button {
             chooseRecent(place)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(place.displayName(language: language))
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    if let detail = place.recentDetail(language: language) {
-                        Text(detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                PlaceIcon(category: place.category, fallback: .recent)
+                ZStack(alignment: .leading) {
+                    twoLineHeightPlaceholder()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place.displayName(language: language))
+                            .font(.body)
+                            .foregroundStyle(.primary)
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        if let detail = place.recentDetail(language: language) {
+                            Text(detail)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 16)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
@@ -435,8 +458,14 @@ struct SettingsGlyph: View {
     }
 }
 
-/// 列表图标：彩色圆底加白色符号。大头针行墨绿，搜索结果按类别区分，其余为灰色。
+/// 列表图标：彩色圆底加白色符号。大头针行墨绿，搜索结果与最近使用按地图类别区分；
+/// 无类别时，搜索结果用灰色放大镜，最近使用用主题色大头针兜底。
 private struct PlaceIcon: View {
+    enum Fallback {
+        case search
+        case recent
+    }
+
     let symbol: String
     let color: Color
 
@@ -447,13 +476,26 @@ private struct PlaceIcon: View {
         self.color = color
     }
 
-    init(category: PlaceCategory?) {
+    init(category: PlaceCategory?, fallback: Fallback = .search) {
         switch category {
         case .subway?: self.init(symbol: "tram.fill", color: .blue)
         case .residential?: self.init(symbol: "house.fill", color: .orange)
         case .office?: self.init(symbol: "building.2.fill", color: .indigo)
         case .restaurant?: self.init(symbol: "fork.knife", color: .pink)
-        case nil: self.init(symbol: "magnifyingglass", color: .gray)
+        case .cafe?: self.init(symbol: "cup.and.saucer.fill", color: .brown)
+        case .park?: self.init(symbol: "leaf.fill", color: .green)
+        case .shopping?: self.init(symbol: "bag.fill", color: .orange)
+        case .culture?: self.init(symbol: "building.columns.fill", color: .purple)
+        case .fitness?: self.init(symbol: "figure.run", color: .teal)
+        case .school?: self.init(symbol: "graduationcap.fill", color: .cyan)
+        case .hospital?: self.init(symbol: "cross.fill", color: .red)
+        case .hotel?: self.init(symbol: "bed.double.fill", color: .indigo)
+        case .parking?: self.init(symbol: "car.fill", color: .gray)
+        case nil:
+            switch fallback {
+            case .search: self.init(symbol: "magnifyingglass", color: .gray)
+            case .recent: self.init(symbol: "mappin", color: Color(uiColor: Theme.accent))
+            }
         }
     }
 

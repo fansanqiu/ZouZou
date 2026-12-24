@@ -169,6 +169,19 @@ extension Color {
                 : UIColor.white.withAlphaComponent(0.6)
         })
     }
+    /// 玻璃弹窗内的列表背景色：浅色 #2B2B2B 10%，深色 #FFFFFF 8%；
+    /// 开启「减弱透明度」时退回不透明的系统分组卡片底色，保住可读性。
+    static func listCardBackground(reduceTransparency: Bool) -> Color {
+        Color(uiColor: UIColor { traits in
+            if reduceTransparency {
+                return UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+            }
+            let gray: CGFloat = 43.0 / 255.0
+            return traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.08)
+                : UIColor(red: gray, green: gray, blue: gray, alpha: 0.10)
+        })
+    }
     /// 地图页顶部渐变遮罩的起色：85% 的窗口底色。
     static let statusBarScrim = Color(uiColor: UIColor { traits in
         UIColor.systemBackground

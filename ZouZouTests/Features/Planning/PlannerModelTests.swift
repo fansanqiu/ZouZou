@@ -1253,20 +1253,22 @@ struct PlannerModelTests {
 
     // MARK: - R1 首页重做：最近与估算
 
-    @Test func homeRecentsAreAtMostThreeInOrderAndNeverLoopRecords() {
+    @Test func homeRecentsAreAtMostLimitInOrderAndNeverLoopRecords() {
         let model = makeBareModel(preferences: isolatedPreferences())
-        func place(_ id: String, _ lat: Double) -> Place {
-            Place(id: id, name: id, subtitle: "\(id)路", coordinate: Coordinate(latitude: lat, longitude: 1))
+        func place(_ index: Int) -> Place {
+            Place(id: "p\(index)", name: "地点\(index)", subtitle: "\(index)路",
+                  coordinate: Coordinate(latitude: Double(index), longitude: 1))
         }
-        model.recordRecent(place("a", 1))
-        model.recordRecent(place("b", 2))
-        model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 5, longitude: 5)))
-        model.recordRecent(place("c", 3))
-        model.recordRecent(place("d", 4))
+        model.recordRecent(Place.loopRecord(at: Coordinate(latitude: 50, longitude: 50)))
+        for index in 1...22 {
+            model.recordRecent(place(index))
+        }
 
-        #expect(model.homeRecents.map(\.id) == ["d", "c", "b"])
+        #expect(model.recentPlaces.count == RecentPlaces.limit)
+        #expect(model.homeRecents.count == RecentPlaces.limit)
+        #expect(model.homeRecents.first?.id == "p22")
+        #expect(model.homeRecents.last?.id == "p3")
         #expect(model.homeRecents.allSatisfy { !$0.isLoopRecord })
-        #expect(model.recentPlaces.count == 5)
     }
 
     @Test func homeRecentsAreEmptyWhenOnlyLoopRecordsExist() {
@@ -1722,8 +1724,17 @@ struct MapKitPlaceServiceTests {
 
     @Test func searchResultCategoryComesFromPointOfInterestCategory() {
         #expect(MapKitPlaceService.category(for: .publicTransport) == .subway)
-        #expect(MapKitPlaceService.category(for: .cafe) == .restaurant)
-        #expect(MapKitPlaceService.category(for: .park) == nil)
+        #expect(MapKitPlaceService.category(for: .restaurant) == .restaurant)
+        #expect(MapKitPlaceService.category(for: .cafe) == .cafe)
+        #expect(MapKitPlaceService.category(for: .park) == .park)
+        #expect(MapKitPlaceService.category(for: .store) == .shopping)
+        #expect(MapKitPlaceService.category(for: .museum) == .culture)
+        #expect(MapKitPlaceService.category(for: .fitnessCenter) == .fitness)
+        #expect(MapKitPlaceService.category(for: .university) == .school)
+        #expect(MapKitPlaceService.category(for: .hospital) == .hospital)
+        #expect(MapKitPlaceService.category(for: .hotel) == .hotel)
+        #expect(MapKitPlaceService.category(for: .parking) == .parking)
+        #expect(MapKitPlaceService.category(for: .atm) == nil)
         #expect(MapKitPlaceService.category(for: nil) == nil)
     }
 }

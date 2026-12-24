@@ -42,9 +42,14 @@ extension RouteMapView {
                 self.observeCameraGestures(in: map)
                 self.scheduleLayout(on: map)
             }
+            map.onTraitChange = { [weak self, weak map] in
+                guard let self, let map else { return }
+                self.drawing.updateAppearance(on: map)
+            }
         }
 
         func invalidate() {
+            drawing.invalidate()
             tracking.stop()
             headingCone.stop()
             activeNavigationGestures.removeAll()
@@ -71,7 +76,11 @@ extension RouteMapView {
             drawing.updateAccessibility(language: next.language, on: map)
             let geometryChanged = drawing.update(routes: next.routes, selectedRouteID: next.selectedRouteID,
                                                  origin: next.origin, destination: next.destination,
-                                                 destinationPin: next.destinationPin ?? picker.returnPinCoordinate, on: map)
+                                                 destinationPin: next.destinationPin ?? picker.returnPinCoordinate,
+                                                 isNavigating: next.followsUser,
+                                                 navigationRouteProgress: next.followsUser ? next.navigationRouteProgress : nil,
+                                                 on: map)
+            drawing.updateScale(on: map)
             if next.followsUser { plannerViewport = nil } else { navigationInsets = nil }
             if next.followsUser || next.showsCenterPin { previewFitKey = nil }
             let insetChanged = next.followsUser && updateNavigationInsets(next, on: map)
@@ -330,13 +339,20 @@ extension RouteMapView {
             headingCone.didAddAnnotationViews(views, on: mapView)
         }
 
+        func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
+            guard input?.followsUser == true else { return }
+            drawing.updateLiveUserLocation(userLocation.coordinate, on: mapView)
+        }
+
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
             headingCone.updateRotation(on: mapView)
+            drawing.updateScale(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             picker.regionDidChange(on: mapView)
             headingCone.updateRotation(on: mapView)
+            drawing.updateScale(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, didSelect annotation: any MKAnnotation) {
@@ -398,7 +414,7 @@ extension RouteMapView {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: any MKOverlay) -> MKOverlayRenderer {
-            drawing.renderer(for: overlay)
+            drawing.renderer(for: overlay, on: mapView)
         }
     }
 }

@@ -24,10 +24,10 @@ enum UserCenterRow: CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .history: "clock.arrow.circlepath"
-        case .terms: "doc.text"
-        case .privacy: "hand.raised"
+        case .terms: "doc.text.fill"
+        case .privacy: "hand.raised.fill"
         case .language: "globe"
-        case .about: "info.circle"
+        case .about: "info.circle.fill"
         }
     }
 
