@@ -16,7 +16,7 @@ struct SportSettingsView: View {
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
-    @State private var confirmFocus: CGPoint?
+    @State private var pressTracker = SweepPressLocationTracker()
 
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
@@ -80,8 +80,11 @@ struct SportSettingsView: View {
         .buttonStyle(.glassProminent)
         .controlSize(.large)
         .disabled(!model.canConfirmSettings)
-        .captureSweepPressLocation { confirmFocus = $0 }
-        .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
+        .liquidGlassSweepSource(
+            sweepCoordinator,
+            id: LiquidGlassSweepID.settingsStart,
+            onPress: { pressTracker.record($0) }
+        )
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { confirmSource = $0 }
@@ -99,8 +102,7 @@ struct SportSettingsView: View {
     }
 
     private func confirmDurationSettings() {
-        let focus = confirmFocus
-        confirmFocus = nil
+        let focus = pressTracker.take()
         // Ignore a double tap from the previous panel.
         guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
         confirm(confirmSource, focus)

@@ -10,6 +10,22 @@ enum LiquidGlassSweepID: Hashable, Sendable {
     case custom(String)
 }
 
+/// 一次按下位置的共享存储：在 UIKit touchesBegan 时写入，Button action 触发时同步取出，
+/// 避免依赖 SwiftUI @State 刷新时机或手势与 Button 的触发顺序。
+@MainActor
+final class SweepPressLocationTracker {
+    private var location: CGPoint?
+
+    func record(_ location: CGPoint) {
+        self.location = location
+    }
+
+    func take() -> CGPoint? {
+        defer { location = nil }
+        return location
+    }
+}
+
 /// 触发按钮异步任务的结果：决定聚拢满 `1.5s` 后是发射蓝色粒子波浪揭开新画面，还是在 `0.22s` 内平滑回弹释放。
 enum LiquidGlassSweepOutcome: Equatable, Sendable {
     case reveal
@@ -387,7 +403,7 @@ final class LiquidGlassSweepCoordinator {
 struct LiquidGlassSweepButton<Label: View>: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.locale) private var locale
-    @State private var pressLocation: CGPoint?
+    @State private var pressTracker = SweepPressLocationTracker()
     let coordinator: LiquidGlassSweepCoordinator?
     let id: AnyHashable
     var settleDelay: Duration = .milliseconds(32)
@@ -416,8 +432,7 @@ struct LiquidGlassSweepButton<Label: View>: View {
 
     var body: some View {
         Button {
-            let focus = pressLocation
-            pressLocation = nil
+            let focus = pressTracker.take()
             if let coordinator {
                 coordinator.trigger(
                     from: id,
@@ -437,12 +452,7 @@ struct LiquidGlassSweepButton<Label: View>: View {
         } label: {
             label()
         }
-        .captureSweepPressLocation { pressLocation = $0 }
-        .background {
-            if let coordinator {
-                StartTransitionSurface(controller: coordinator.surface, role: .sourceID(id))
-            }
-        }
+        .liquidGlassSweepSource(coordinator, id: id, onPress: { pressTracker.record($0) })
     }
 }
 
@@ -454,21 +464,22 @@ extension View {
         }
     }
 
-    /// 将任意自定义手势按钮或视图标记为液态玻璃聚拢与蓝色粒子波浪的发射源。
-    func liquidGlassSweepSource(_ coordinator: LiquidGlassSweepCoordinator?, id: some Hashable) -> some View {
+    /// 将任意自定义手势按钮或视图标记为液态玻璃聚拢与彩色粒子波浪的发射源；
+    /// `onPress` 在窗口层捕获按下位置，不依赖 SwiftUI Button 与手势的触发顺序。
+    func liquidGlassSweepSource(
+        _ coordinator: LiquidGlassSweepCoordinator?,
+        id: some Hashable,
+        onPress: ((CGPoint) -> Void)? = nil
+    ) -> some View {
         background {
             if let coordinator {
-                StartTransitionSurface(controller: coordinator.surface, role: .sourceID(AnyHashable(id)))
+                StartTransitionSurface(
+                    controller: coordinator.surface,
+                    role: .sourceID(AnyHashable(id)),
+                    onPress: onPress
+                )
             }
         }
-    }
-
-    /// 捕获按下时的全局坐标；通过 simultaneousGesture 观察，不拦截按钮自身的点击动作。
-    func captureSweepPressLocation(_ update: @escaping (CGPoint) -> Void) -> some View {
-        simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { update($0.location) }
-        )
     }
 
     /// 将任意返回/取消按钮标记为聚拢等待期可点击的平滑取消源。
