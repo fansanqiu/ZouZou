@@ -47,6 +47,7 @@ final class PickerMapCamera: NSObject {
     private var pickerRotationReference = 0.0
     private var pickerTwoFingerKey: (pinch: Bool, rotation: Bool)?
     private var pickerZoomDragStartY: CGFloat = 0
+    private var pickerZoomDragged = false
     /// Release-speed tracking for the pinch/rotation glide: raw recognizer values and when they were sampled.
     private var pickerTwoFingerSample: (time: CFTimeInterval, scale: Double, angle: Double, pinch: Bool, rotation: Bool)?
     private var pickerTwoFingerRates: (zoom: Double, rotation: Double)?
@@ -258,7 +259,11 @@ final class PickerMapCamera: NSObject {
         case .zoomDrag:
             updateZoomDrag(previous: previous, anchor: anchor, on: map)
         case .idle:
-            // A double tap with no drag leaves the camera alone; only a lifted pan glides on.
+            // Plain double tap (no drag): zoom in one doubling about the pin, 0.25 s ease-out.
+            if previous == .zoomDrag, gesture === pickerZoomDrag, gesture.state == .ended, !pickerZoomDragged {
+                pickerDoubleTapped(anchor: anchor, on: map)
+            }
+            // Only a lifted pan glides on.
             if previous == .pan, gesture === pickerPan, gesture.state == .ended, let pan = pickerPan {
                 startInertia(velocity: pan.velocity(in: map), on: map)
             }
@@ -302,21 +307,35 @@ final class PickerMapCamera: NSObject {
     private func updateZoomDrag(previous: PickerGestureMode, anchor: CGPoint, on map: MKMapView) {
         guard let drag = pickerZoomDrag else { return }
         let y = drag.location(in: map).y
-        if previous != .zoomDrag { pickerZoomDragStartY = y }
+        if previous != .zoomDrag {
+            pickerZoomDragStartY = y
+            pickerZoomDragged = false
+        }
         if previous != .zoomDrag || !pickerSessionActive {
             pickerPin = validCoordinate(at: anchor, on: map)
             pickerBaseDistance = map.camera.centerCoordinateDistance
         }
         guard previous == .zoomDrag, let coordinate = pickerPin else { return }
         let dragUp = pickerZoomDragStartY - y
-        guard dragUp != 0 || pickerSessionActive else { return }
+        guard abs(dragUp) >= 1 || pickerZoomDragged else { return }
         let distance = PlannerMapCamera.dragDistance(base: pickerBaseDistance, dragUp: dragUp)
         guard distance != map.camera.centerCoordinateDistance else { return }
+        pickerZoomDragged = true
         if !pickerSessionActive {
             claimForUserGesture()
             beginPickerSession()
         }
         applyPickerCamera(distance: distance, heading: nil, pinning: coordinate, at: anchor, on: map)
+    }
+
+    /// Single-finger double tap without drag: zoom in one doubling about the pin, 0.25 s ease-out.
+    private func pickerDoubleTapped(anchor: CGPoint, on map: MKMapView) {
+        claimForUserGesture()
+        guard let coordinate = validCoordinate(at: anchor, on: map) else { return }
+        let base = map.camera.centerCoordinateDistance
+        let target = PlannerMapCamera.pinchDistance(base: base, scale: 2)
+        guard target != base else { return }
+        startPickerZoom(pinning: coordinate, at: anchor, to: target, duration: 0.25, on: map)
     }
 
     /// One camera write per event: `PlannerMapCamera` solves the center that keeps `coordinate` under

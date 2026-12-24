@@ -539,3 +539,64 @@ struct NavigationCardCopyTests {
         #expect(EndpointDotStyle.shadowOpacity == 0.12)
     }
 }
+
+struct NavigationRouteSplitTests {
+    private let coords = [
+        Coordinate(latitude: 31.0, longitude: 121.0),
+        Coordinate(latitude: 31.0, longitude: 121.1),
+        Coordinate(latitude: 31.1, longitude: 121.1),
+    ]
+
+    @Test func nilProgressKeepsEntireRouteRemaining() {
+        let split = NavigationGeometry.split(coordinates: coords, at: nil)
+        #expect(split.passed.isEmpty)
+        #expect(split.remaining == coords)
+    }
+
+    @Test func midSegmentSplitJoinsPassedAndRemainingAtProjectedPoint() {
+        let mid = Coordinate(latitude: 31.0, longitude: 121.05)
+        let progress = NavigationRouteProgress(segmentIndex: 0, segmentFraction: 0.5, splitCoordinate: mid)
+        let split = NavigationGeometry.split(coordinates: coords, at: progress)
+        #expect(split.passed == [coords[0], mid])
+        #expect(split.remaining == [mid, coords[1], coords[2]])
+    }
+
+    @Test func vertexSplitDoesNotDuplicateSharedVertex() {
+        let progress = NavigationRouteProgress(segmentIndex: 0, segmentFraction: 1.0, splitCoordinate: coords[1])
+        let split = NavigationGeometry.split(coordinates: coords, at: progress)
+        #expect(split.passed == [coords[0], coords[1]])
+        #expect(split.remaining == [coords[1], coords[2]])
+    }
+
+    @Test func endOfRouteLeavesRemainingEmpty() {
+        let progress = NavigationRouteProgress(segmentIndex: 1, segmentFraction: 1.0, splitCoordinate: coords[2])
+        let split = NavigationGeometry.split(coordinates: coords, at: progress)
+        #expect(split.passed == coords)
+        #expect(split.remaining.isEmpty)
+    }
+
+    @Test func progressComparisonIsMonotonic() {
+        let a = NavigationRouteProgress(segmentIndex: 0, segmentFraction: 0.4, splitCoordinate: coords[0])
+        let b = NavigationRouteProgress(segmentIndex: 0, segmentFraction: 0.8, splitCoordinate: coords[0])
+        let c = NavigationRouteProgress(segmentIndex: 1, segmentFraction: 0.1, splitCoordinate: coords[1])
+        #expect(b.isAheadOf(a))
+        #expect(c.isAheadOf(b))
+        #expect(!a.isAheadOf(b))
+    }
+
+    @Test func routeWidthScalesSmoothlyFromNavigationToOverviewWithTwoPointBorder() {
+        let nav = NavigationRouteWidth.metrics(visibleWidthMeters: 140, overviewWidthMeters: 1_400)
+        #expect(nav.fill == 12)
+        #expect(nav.border == 16)
+        #expect(nav.passed == 10)
+
+        let mid = NavigationRouteWidth.metrics(visibleWidthMeters: 442.7, overviewWidthMeters: 1_400)
+        #expect(abs(mid.fill - 9) < 0.05)
+        #expect(abs(mid.border - (mid.fill + 4)) < 0.001)
+
+        let overview = NavigationRouteWidth.metrics(visibleWidthMeters: 1_400, overviewWidthMeters: 1_400)
+        #expect(overview.fill == 6)
+        #expect(overview.border == 10)
+        #expect(overview.passed == 5)
+    }
+}

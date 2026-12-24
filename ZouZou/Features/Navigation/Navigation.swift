@@ -54,8 +54,26 @@ enum NavigationState: Equatable, Sendable {
     case arrived
 }
 
+/// 导航中沿当前路线前进到的精确投影点，用于把路线拆分为「已走过」和「未走过」两段。
+struct NavigationRouteProgress: Equatable, Sendable {
+    let segmentIndex: Int
+    let segmentFraction: Double
+    let splitCoordinate: Coordinate
+
+    func isAheadOf(_ other: NavigationRouteProgress) -> Bool {
+        segmentIndex > other.segmentIndex
+            || (segmentIndex == other.segmentIndex && segmentFraction > other.segmentFraction)
+    }
+}
+
+struct RouteSplit: Equatable, Sendable {
+    let passed: [Coordinate]
+    let remaining: [Coordinate]
+}
+
 struct NavigationPosition: Equatable, Sendable {
     let shapeIndex: Int
+    let routeProgress: NavigationRouteProgress
     let distanceFromRouteMeters: Double
     let distanceRemainingMeters: Double
     let distanceToNextStepMeters: Double?
@@ -94,6 +112,8 @@ enum NavigationGeometry {
         let cumulative = cumulativeDistances(coordinates)
         let start = min(max(0, minimumShapeIndex), coordinates.count - 2)
         var bestIndex = start
+        var bestSegmentIndex = start
+        var bestSegmentFraction = 0.0
         var bestProgress = cumulative[start]
         var bestDistance = Double.greatestFiniteMagnitude
 
@@ -110,15 +130,30 @@ enum NavigationGeometry {
                 bestScore = score
                 bestDistance = projection.distance
                 bestIndex = projection.fraction < 0.5 ? index : index + 1
+                bestSegmentIndex = index
+                bestSegmentFraction = projection.fraction
                 bestProgress = progress
             }
         }
+
+        let a = coordinates[bestSegmentIndex]
+        let b = coordinates[bestSegmentIndex + 1]
+        let splitCoordinate = Coordinate(
+            latitude: a.latitude + (b.latitude - a.latitude) * bestSegmentFraction,
+            longitude: a.longitude + (b.longitude - a.longitude) * bestSegmentFraction
+        )
+        let routeProgress = NavigationRouteProgress(
+            segmentIndex: bestSegmentIndex,
+            segmentFraction: bestSegmentFraction,
+            splitCoordinate: splitCoordinate
+        )
 
         let stepDistance = nextStepIndex.map {
             max(0, cumulative[min(max(0, $0), coordinates.count - 1)] - bestProgress)
         }
         return NavigationPosition(
             shapeIndex: bestIndex,
+            routeProgress: routeProgress,
             distanceFromRouteMeters: bestDistance,
             distanceRemainingMeters: max(0, cumulative.last! - bestProgress),
             distanceToNextStepMeters: stepDistance
@@ -135,6 +170,41 @@ enum NavigationGeometry {
             let end = index + 1 < steps.count ? progress(steps[index + 1].shapeIndex) : cumulative.last!
             return max(0, end - progress(steps[index].shapeIndex))
         }
+    }
+
+    /// 按当前投影进度把路线折线拆分为「已走过」与「未走过」两段，在投影点无缝衔接。
+    static func split(coordinates: [Coordinate], at progress: NavigationRouteProgress?) -> RouteSplit {
+        guard coordinates.count >= 2, let progress else {
+            return RouteSplit(passed: [], remaining: coordinates)
+        }
+        let segment = min(max(0, progress.segmentIndex), coordinates.count - 2)
+        let fraction = min(1, max(0, progress.segmentFraction))
+        let splitPoint = progress.splitCoordinate
+
+        var passed = Array(coordinates[0...segment])
+        if fraction > 0, passed.last != splitPoint {
+            passed.append(splitPoint)
+        }
+        if passed.count < 2 {
+            passed = []
+        }
+
+        var remaining: [Coordinate] = []
+        if fraction < 1 {
+            remaining.append(splitPoint)
+        }
+        let tailStart = segment + 1
+        if tailStart < coordinates.count {
+            if remaining.last == coordinates[tailStart] {
+                remaining.append(contentsOf: coordinates[(tailStart + 1)...])
+            } else {
+                remaining.append(contentsOf: coordinates[tailStart...])
+            }
+        }
+        if remaining.count < 2 {
+            remaining = []
+        }
+        return RouteSplit(passed: passed, remaining: remaining)
     }
 
     private static func cumulativeDistances(_ coordinates: [Coordinate]) -> [Double] {
@@ -195,6 +265,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     }
     private(set) var distanceToNextStep: Double?
     private(set) var distanceRemaining: Double = 0
+    /// 当前沿路线已走到的精确投影位置；地图用它把路线分为已走过和未走过两段。
+    private(set) var routeProgress: NavigationRouteProgress?
     /// 实际走过的距离（定位累加），小结用它。
     var travelledDistance: Double { travelledDistanceMeters }
     /// 当前定位离路线的距离；只在引导返回时用于界面展示。
@@ -322,6 +394,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         loadSteps(from: context.route)
         startedAt = now
         progressShapeIndex = 0
+        routeProgress = nil
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
         lastLocation = currentLocation
@@ -379,6 +452,8 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         routeSpeechLanguage = nil
         distanceToNextStep = nil
         distanceRemaining = 0
+        progressShapeIndex = 0
+        routeProgress = nil
         resetDeviation()
     }
 
@@ -442,6 +517,13 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         distanceFromRoute = offset
         if offset <= NavigationGeometry.offRouteDistance {
             progressShapeIndex = max(progressShapeIndex, position.shapeIndex)
+            if let current = routeProgress {
+                if position.routeProgress.isAheadOf(current) {
+                    routeProgress = position.routeProgress
+                }
+            } else {
+                routeProgress = position.routeProgress
+            }
         }
         distanceRemaining = position.distanceRemainingMeters
         distanceToNextStep = position.distanceToNextStepMeters
@@ -586,6 +668,7 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         self.origin = origin
         loadSteps(from: newRoute)
         progressShapeIndex = 0
+        routeProgress = nil
         nextStepIndex = min(1, max(0, steps.count - 1))
         promptLevel = 0
         resetDeviation()

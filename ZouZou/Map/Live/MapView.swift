@@ -23,6 +23,8 @@ struct RouteMapView: UIViewRepresentable {
     let navigationCamera: NavigationCameraMachine.Mode
     /// 总览要框住的剩余路线。
     let navigationOverviewBox: NavigationOverview.Box?
+    /// 导航中沿当前路线已走到的精确投影位置；用于区分已走过和未走过的路线。
+    var navigationRouteProgress: NavigationRouteProgress? = nil
     let plannerPage: PlannerPage
     let isWideLayout: Bool
     let plannerSheetHeight: CGFloat
@@ -65,15 +67,27 @@ struct RouteMapView: UIViewRepresentable {
     static func dismantleUIView(_ map: LayoutMap, coordinator: Coordinator) {
         map.delegate = nil
         map.onLayoutChange = nil
+        map.onTraitChange = nil
         map.showsUserLocation = false
         coordinator.invalidate()
     }
 
     final class LayoutMap: MKMapView {
         var onLayoutChange: (() -> Void)?
+        var onTraitChange: (() -> Void)?
         private var lastBounds = CGRect.zero
         private var lastSafeArea = UIEdgeInsets.zero
         private var lastWindowSafeArea = UIEdgeInsets.zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.onTraitChange?()
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
 
         override func layoutSubviews() {
             super.layoutSubviews()

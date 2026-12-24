@@ -610,6 +610,7 @@ struct ContentView: View {
                 NavigationOverview.remainingBox(route: $0.coordinates, passedShapeIndex: navigation.passedShapeIndex,
                                                 current: navigation.currentLocation)
             },
+            navigationRouteProgress: navigation.isActive ? navigation.routeProgress : nil,
             plannerPage: model.page, isWideLayout: isWideLayout,
             plannerSheetHeight: plannerSheetHeight,
             plannerMapInteractive: plannerMapInteractive,
