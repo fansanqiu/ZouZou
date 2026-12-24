@@ -68,20 +68,23 @@ struct DurationRulerHapticsTests {
 
     @Test func minuteTicksThrottleButMajorTiersAndBoundaryBypass() {
         var throttle = DurationRulerHapticThrottle()
-        #expect(throttle.admit(.minute, at: 1.000))
-        #expect(!throttle.admit(.minute, at: 1.020))
-        #expect(throttle.admit(.minute, at: 1.036))
+        func admit(_ tier: DurationRulerHapticTier, at time: TimeInterval) -> Bool {
+            throttle.admit(tier, at: time)
+        }
+        #expect(admit(.minute, at: 1.000))
+        #expect(!admit(.minute, at: 1.020))
+        #expect(admit(.minute, at: 1.036))
 
         // 5 分钟及以上档位不受最短间隔限制，并重置普通刻度的冷却。
-        #expect(throttle.admit(.tenMinutes, at: 1.040))
-        #expect(!throttle.admit(.minute, at: 1.050))
-        #expect(throttle.admit(.minute, at: 1.076))
+        #expect(admit(.tenMinutes, at: 1.040))
+        #expect(!admit(.minute, at: 1.050))
+        #expect(admit(.minute, at: 1.076))
 
         // 边界与落位永远放行，且不影响普通刻度冷却。
-        #expect(throttle.admit(.boundary, at: 1.077))
-        #expect(throttle.admit(.boundary, at: 1.078))
-        #expect(throttle.admit(.settle, at: 1.079))
-        #expect(!throttle.admit(.minute, at: 1.080))
-        #expect(throttle.admit(.minute, at: 1.113))
+        #expect(admit(.boundary, at: 1.077))
+        #expect(admit(.boundary, at: 1.078))
+        #expect(admit(.settle, at: 1.079))
+        #expect(!admit(.minute, at: 1.080))
+        #expect(admit(.minute, at: 1.113))
     }
 }
