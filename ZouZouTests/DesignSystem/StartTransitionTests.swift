@@ -283,6 +283,46 @@ struct StartTransitionTests {
         #expect(visibleEnd.isEmpty)
     }
 
+    @Test func focusPointMovesGatherAndWaveOriginInsideTheSourceButton() {
+        let (style, _) = LiquidGlassWaveModel.Style.colorfulCenter(viewportSize: CGSize(width: 393, height: 852))
+        let src = CGRect(x: 20, y: 760, width: 353, height: 54)
+        let focus = CGPoint(x: 60, y: 770)
+        let center = CGPoint(x: src.midX, y: src.midY)
+
+        let centerGather = LiquidGlassWaveModel.gatherFront(progress: 0.5, source: src, width: 393, height: 852, style: style)
+        let focusGather = LiquidGlassWaveModel.gatherFront(
+            progress: 0.5, source: src, width: 393, height: 852, style: style, focus: focus
+        )
+        #expect(centerGather.ox == Double(center.x) && centerGather.oy == Double(center.y))
+        #expect(focusGather.ox == Double(focus.x) && focusGather.oy == Double(focus.y))
+        #expect(focusGather.radius == centerGather.radius)
+        #expect(focusGather.gravity == centerGather.gravity)
+
+        let centerWave = LiquidGlassWaveModel.waveFront(progress: 0.2, source: src, width: 393, height: 852, style: style)
+        let focusWave = LiquidGlassWaveModel.waveFront(
+            progress: 0.2, source: src, width: 393, height: 852, style: style, focus: focus
+        )
+        #expect(centerWave.ox == Double(center.x) && centerWave.oy == Double(center.y))
+        #expect(focusWave.ox == Double(focus.x) && focusWave.oy == Double(focus.y))
+        // 焦点偏左后离右下角更远，覆盖全屏所需半径相应增大。
+        #expect(focusWave.radius > centerWave.radius)
+
+        // 粒子围绕同一个原点发射：相对位移保持一致，只整体平移。
+        let particle = LiquidGlassWaveModel.makeParticles(style: style)[0]
+        let centerSpot = LiquidGlassWaveModel.particleAt(particle, front: centerGather, source: src, style: style)
+        let focusSpot = LiquidGlassWaveModel.particleAt(particle, front: focusGather, source: src, style: style)
+        #expect(abs((focusSpot.x - Double(focus.x)) - (centerSpot.x - Double(center.x))) < 1e-9)
+        #expect(abs((focusSpot.y - Double(focus.y)) - (centerSpot.y - Double(center.y))) < 1e-9)
+    }
+
+    @Test func clampedFocusStaysInsideSourceAndFallsBackWhenNil() {
+        let src = CGRect(x: 20, y: 760, width: 353, height: 54)
+        #expect(LiquidGlassWaveModel.clampedFocus(nil, in: src) == nil)
+        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: -10, y: 900), in: src) == CGPoint(x: 20, y: 814))
+        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: 100, y: 780), in: src) == CGPoint(x: 100, y: 780))
+        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: 500, y: 700), in: src) == CGPoint(x: 373, y: 760))
+    }
+
     @MainActor
     @Test func returnToSettingsPreservingErrorKeepsFailureMessageForSettingsAlert() async {
         let suiteName = "StartTransitionFailurePreservationTests.\(UUID().uuidString)"

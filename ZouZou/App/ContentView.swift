@@ -899,8 +899,8 @@ struct ContentView: View {
         withAnimation(motion) { model.backToHome() }
     }
 
-    /// 运动设置里点「开始」：通过通用 `LiquidGlassSweepCoordinator` 启动全屏聚拢 + 蓝色粒子波浪过场并进入导航。
-    private func confirmSettings(source: CGRect?) {
+    /// 运动设置里点「开始」：通过通用 `LiquidGlassSweepCoordinator` 启动全屏聚拢 + 彩色粒子波浪过场并进入导航。
+    private func confirmSettings(source: CGRect?, focus: CGPoint?) {
         guard !sweepCoordinator.isRunning, model.page == .settings, model.canConfirmSettings else { return }
         let initialDepartureCount = model.departureCount
         var didMountNavigation = false
@@ -908,6 +908,7 @@ struct ContentView: View {
         sweepCoordinator.trigger(
             from: LiquidGlassSweepID.settingsStart,
             fallbackSource: source,
+            focus: focus,
             settleDelay: .zero,
             // 系统按钮留在快照里随画面一同聚拢，不再叠一层自定义保留按钮。
             overlayOptions: LiquidGlassSweepOverlayOptions(

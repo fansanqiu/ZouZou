@@ -124,6 +124,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private var screenCornerRadiusPt: Double = 0
     private var holdSourceClearOfWave: Bool = true
     private var isLight = false
+    private var focusPt: CGPoint?
     private var nearBlurPt: Double = LiquidGlassWaveModel.nearBlurPt
     private var waveStyle = LiquidGlassWaveModel.Style()
     private var waveScaleK: Double = 1.0
@@ -206,7 +207,8 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         oldImage: UIImage,
         erasesSourceFromSnapshot: Bool = true,
         holdSourceClearOfWave: Bool = true,
-        isLight: Bool = false
+        isLight: Bool = false,
+        focus: CGPoint? = nil
     ) {
         self.viewportSizePt = viewportSize
         self.displayScale = max(scale, 1.0)
@@ -214,6 +216,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         self.screenCornerRadiusPt = screenCornerRadius
         self.holdSourceClearOfWave = holdSourceClearOfWave
         self.isLight = isLight
+        self.focusPt = LiquidGlassWaveModel.clampedFocus(focus, in: buttonRect)
 
         let configured = LiquidGlassWaveModel.Style.colorfulCenter(
             viewportSize: viewportSize,
@@ -283,13 +286,15 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 height: Double(buttonRectPt.height) / k
             )
             let progress = min(1.0, max(0.0, frame.gather / StartTransition.holdStrength))
+            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
             let front = LiquidGlassWaveModel.gatherFront(
                 progress: progress,
                 source: srcScaled,
                 width: vw,
                 height: vh,
                 style: waveStyle,
-                holdSourceClear: holdSourceClearOfWave
+                holdSourceClear: holdSourceClearOfWave,
+                focus: focusScaled
             )
             let revealed = revealedScreen ?? content
             drawWave(
@@ -314,6 +319,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 width: Double(buttonRectPt.width) / k,
                 height: Double(buttonRectPt.height) / k
             )
+            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
             let front = LiquidGlassWaveModel.waveFront(
                 progress: frame.waveProgress,
                 source: srcScaled,
@@ -321,7 +327,8 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 height: vh,
                 style: waveStyle,
                 holdSourceClear: holdSourceClearOfWave,
-                timeOffset: waveStyle.gatherDuration
+                timeOffset: waveStyle.gatherDuration,
+                focus: focusScaled
             )
             let revealed = revealedScreen ?? content
             drawWave(

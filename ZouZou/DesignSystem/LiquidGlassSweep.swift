@@ -102,12 +102,13 @@ final class LiquidGlassSweepCoordinator {
         activeHapticSourceID == id
     }
 
-    /// 以 `sourceID` 所锚定的按钮中心为原点启动一轮全屏液态内聚与蓝色粒子折射波浪过场。
+    /// 以 `sourceID` 所锚定的按钮上的按下位置为原点（未提供时回退按钮中心）启动一轮全屏液态内聚与彩色粒子折射波浪过场。
     /// 若当前已有过场在运行则返回 `false`；若系统开启了「减弱动态效果」且未配置 `reducedMotionTitle`，则直接在原位执行 `work`。
     @discardableResult
     func trigger(
         from sourceID: AnyHashable,
         fallbackSource: CGRect? = nil,
+        focus: CGPoint? = nil,
         settleDelay: Duration = .milliseconds(32),
         overlayOptions: LiquidGlassSweepOverlayOptions = .standard,
         prepareReveal: (@MainActor () async -> Bool)? = nil,
@@ -144,7 +145,8 @@ final class LiquidGlassSweepCoordinator {
                 oldImage: capture.image,
                 erasesSourceFromSnapshot: overlayOptions.erasesSourceFromSnapshot,
                 holdSourceClearOfWave: overlayOptions.holdsSourceClearOfWave,
-                isLight: capture.isLight
+                isLight: capture.isLight,
+                focus: focus
             )
             renderer = metalRenderer
         } else {
@@ -385,6 +387,7 @@ final class LiquidGlassSweepCoordinator {
 struct LiquidGlassSweepButton<Label: View>: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.locale) private var locale
+    @State private var pressLocation: CGPoint?
     let coordinator: LiquidGlassSweepCoordinator?
     let id: AnyHashable
     var settleDelay: Duration = .milliseconds(32)
@@ -413,9 +416,12 @@ struct LiquidGlassSweepButton<Label: View>: View {
 
     var body: some View {
         Button {
+            let focus = pressLocation
+            pressLocation = nil
             if let coordinator {
                 coordinator.trigger(
                     from: id,
+                    focus: focus,
                     settleDelay: settleDelay,
                     overlayOptions: LiquidGlassSweepOverlayOptions(language: language, locale: locale),
                     prepareReveal: prepareReveal,
@@ -431,6 +437,7 @@ struct LiquidGlassSweepButton<Label: View>: View {
         } label: {
             label()
         }
+        .captureSweepPressLocation { pressLocation = $0 }
         .background {
             if let coordinator {
                 StartTransitionSurface(controller: coordinator.surface, role: .sourceID(id))
@@ -454,6 +461,14 @@ extension View {
                 StartTransitionSurface(controller: coordinator.surface, role: .sourceID(AnyHashable(id)))
             }
         }
+    }
+
+    /// 捕获按下时的全局坐标；通过 simultaneousGesture 观察，不拦截按钮自身的点击动作。
+    func captureSweepPressLocation(_ update: @escaping (CGPoint) -> Void) -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { update($0.location) }
+        )
     }
 
     /// 将任意返回/取消按钮标记为聚拢等待期可点击的平滑取消源。

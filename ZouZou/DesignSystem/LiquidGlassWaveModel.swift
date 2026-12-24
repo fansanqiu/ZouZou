@@ -190,6 +190,15 @@ enum LiquidGlassWaveModel {
         return t * t * (3.0 - 2.0 * t)
     }
 
+    /// 把按下位置限制在源按钮矩形内；nil 表示回退到按钮中心。
+    static func clampedFocus(_ focus: CGPoint?, in source: CGRect) -> CGPoint? {
+        guard let focus else { return nil }
+        return CGPoint(
+            x: min(max(focus.x, source.minX), source.maxX),
+            y: min(max(focus.y, source.minY), source.maxY)
+        )
+    }
+
     static func frontEase(_ x: Double) -> Double {
         LiquidGlassLetterMotion.cubicBezier(0.22, 1.0, 0.36, 1.0, at: x)
     }
@@ -208,7 +217,8 @@ enum LiquidGlassWaveModel {
         height: Double,
         style: Style,
         holdSourceClear: Bool = true,
-        timeOffset: Double = 0
+        timeOffset: Double = 0,
+        focus: CGPoint? = nil
     ) -> Front {
         let dur = style.duration
         let t = min(1.0, max(0.0, progress)) * dur
@@ -219,8 +229,9 @@ enum LiquidGlassWaveModel {
         let x = min(1.0, max(0.0, sinceLaunch / max(style.travel, 0.001)))
         let moved = frontEase(x)
 
-        let midX = Double(source.midX)
-        let midY = Double(source.midY)
+        let origin = focus ?? CGPoint(x: source.midX, y: source.midY)
+        let midX = Double(origin.x)
+        let midY = Double(origin.y)
         let startRadius = Double(min(source.width, source.height)) * 0.5
 
         var reach = 0.0
@@ -282,14 +293,16 @@ enum LiquidGlassWaveModel {
         width: Double,
         height: Double,
         style: Style,
-        holdSourceClear: Bool = false
+        holdSourceClear: Bool = false,
+        focus: CGPoint? = nil
     ) -> Front {
         let p = min(1.0, max(0.0, progress))
         let t = p * style.gatherDuration
         // progress 来自已按 smoothstep 缓动的聚拢强度，这里不再二次缓动。
         let gathered = p
-        let midX = Double(source.midX)
-        let midY = Double(source.midY)
+        let origin = focus ?? CGPoint(x: source.midX, y: source.midY)
+        let midX = Double(origin.x)
+        let midY = Double(origin.y)
         let startRadius = Double(min(source.width, source.height)) * 0.5
         let launchRadius = startRadius + max(style.launchGap, 0)
         let gatheredGlow = min(0.5 * max(style.gatherGlow, 0), 1.0)

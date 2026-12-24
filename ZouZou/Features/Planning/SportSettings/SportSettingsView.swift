@@ -6,8 +6,8 @@ import UIKit
 struct SportSettingsView: View {
     let model: PlannerModel
     let close: () -> Void
-    /// 参数是「开始」按钮的屏幕坐标（全局），波浪过场从这里起卷（追加六）。
-    let confirm: (CGRect?) -> Void
+    /// 参数是「开始」按钮的屏幕坐标（全局）与按下位置（全局，缺省为按钮中心），波浪过场从按下位置起卷。
+    let confirm: (CGRect?, CGPoint?) -> Void
     var sweepCoordinator: LiquidGlassSweepCoordinator? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -16,6 +16,7 @@ struct SportSettingsView: View {
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
+    @State private var confirmFocus: CGPoint?
 
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
@@ -79,6 +80,7 @@ struct SportSettingsView: View {
         .buttonStyle(.glassProminent)
         .controlSize(.large)
         .disabled(!model.canConfirmSettings)
+        .captureSweepPressLocation { confirmFocus = $0 }
         .liquidGlassSweepSource(sweepCoordinator, id: LiquidGlassSweepID.settingsStart)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
@@ -97,9 +99,11 @@ struct SportSettingsView: View {
     }
 
     private func confirmDurationSettings() {
+        let focus = confirmFocus
+        confirmFocus = nil
         // Ignore a double tap from the previous panel.
         guard Date.now.timeIntervalSince(appearedAt) > 0.4 else { return }
-        confirm(confirmSource)
+        confirm(confirmSource, focus)
     }
 
     /// SwiftUI 分段控制器会忽略子 Text 的 `.font`，需通过 UISegmentedControl appearance 设置为系统「副标题」（15pt，支持动态字体）。
