@@ -56,7 +56,6 @@ enum LiquidGlassWaveModel {
 
         var amplitude: Double = 34.0
         var lensWidth: Double = 150.0
-        var aberration: Double = 0.78
         var swell: Double = 22.0
 
         var blur: Double = 18.0

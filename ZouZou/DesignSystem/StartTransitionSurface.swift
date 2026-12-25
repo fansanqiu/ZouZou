@@ -36,6 +36,35 @@ private final class SweepPressRecognizer: UIGestureRecognizer {
     }
 }
 
+/// 解析过场使用的屏幕圆角：优先读取系统暴露的 displayCornerRadius（不同 iPhone / iPad 机型圆角不同），
+/// 读不到时退回底部安全区启发值，并限制不超过视口短边的一半。
+enum TransitionScreenCornerRadius {
+    static func resolve(reported: Double?, viewport: CGSize, bottomSafeArea: CGFloat) -> Double {
+        if let reported, reported.isFinite, reported > 0 {
+            return min(reported, Double(min(viewport.width, viewport.height)) * 0.5)
+        }
+        return bottomSafeArea > 0 ? 55.0 : 0.0
+    }
+
+    @MainActor
+    static func current(for window: UIWindow) -> Double {
+        let reported = reportedCornerRadius(in: window.traitCollection)
+            ?? window.windowScene.flatMap { reportedCornerRadius(in: $0.screen.traitCollection) }
+        return resolve(
+            reported: reported,
+            viewport: window.bounds.size,
+            bottomSafeArea: window.safeAreaInsets.bottom
+        )
+    }
+
+    private static func reportedCornerRadius(in traits: UITraitCollection) -> Double? {
+        let key = "displayCornerRadius"
+        guard traits.responds(to: NSSelectorFromString(key)),
+              let value = traits.value(forKey: key) as? NSNumber else { return nil }
+        return value.doubleValue
+    }
+}
+
 /// Anchors views in the main app `UIWindow` so snapshots and button frames share exact zero-based window coordinates,
 /// even when `SportSettingsView` is presented inside a UIKit sheet.
 @MainActor
@@ -163,7 +192,7 @@ final class StartTransitionSurfaceController {
         let sourceInWindow = anchorFrame(sourceView, in: window, fallback: fallbackSource)
         let backInWindow = anchorFrame(cancelView, in: window, fallback: nil)
         guard let image = renderWindowImage(window: window, geometry: geometry) else { return nil }
-        let cornerRadius = window.safeAreaInsets.bottom > 0 ? 55.0 : 0.0
+        let cornerRadius = TransitionScreenCornerRadius.current(for: window)
         return StartTransitionCapture(
             image: image,
             source: sourceInWindow,
