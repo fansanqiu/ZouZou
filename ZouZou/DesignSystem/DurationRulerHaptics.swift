@@ -1,16 +1,12 @@
 import CoreHaptics
 import Foundation
 
-/// 时长刻度滚轮的触感档位。
+/// 时长刻度滚轮的触感档位：单数（每 1 分钟）、整数（每 10 分钟，含整小时）、边界、松手落位。
 enum DurationRulerHapticTier: Equatable, Sendable {
-    /// 1 分钟普通刻度。
+    /// 单数刻度：每 1 分钟。
     case minute
-    /// 5 分钟中刻度。
-    case fiveMinutes
-    /// 10 分钟整十刻度。
+    /// 整数刻度：每 10 分钟（含整小时）。
     case tenMinutes
-    /// 整小时刻度。
-    case hour
     /// 拖到或撞到上下限。
     case boundary
     /// 松手吸附到整分钟的落位。
@@ -32,9 +28,7 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
     }
 
     var minute = Tier(intensity: 0.32, sharpness: 0.55)
-    var fiveMinutes = Tier(intensity: 0.50, sharpness: 0.65)
     var tenMinutes = Tier(intensity: 0.70, sharpness: 0.75)
-    var hour = Tier(intensity: 0.85, sharpness: 0.80)
     var boundary = Tier(intensity: 0.80, sharpness: 0.25)
     var settle = Tier(intensity: 0.22, sharpness: 0.35)
     /// 普通刻度的最小触发间隔（秒）。
@@ -50,9 +44,7 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
     static let alternative: DurationRulerHapticSettings = {
         var settings = DurationRulerHapticSettings()
         settings.minute = Tier(intensity: 0.18, sharpness: 0.85)
-        settings.fiveMinutes = Tier(intensity: 0.38, sharpness: 0.88)
         settings.tenMinutes = Tier(intensity: 0.62, sharpness: 0.92)
-        settings.hour = Tier(intensity: 0.92, sharpness: 0.90)
         settings.boundary = Tier(intensity: 0.95, sharpness: 0.35)
         settings.settle = Tier(intensity: 0.12, sharpness: 0.20)
         settings.minimumTickInterval = 0.025
@@ -64,9 +56,7 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
         get {
             switch tier {
             case .minute: minute
-            case .fiveMinutes: fiveMinutes
             case .tenMinutes: tenMinutes
-            case .hour: hour
             case .boundary: boundary
             case .settle: settle
             }
@@ -74,9 +64,7 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
         set {
             switch tier {
             case .minute: minute = newValue
-            case .fiveMinutes: fiveMinutes = newValue
             case .tenMinutes: tenMinutes = newValue
-            case .hour: hour = newValue
             case .boundary: boundary = newValue
             case .settle: settle = newValue
             }
@@ -108,12 +96,8 @@ enum DurationRulerHapticScore {
         return switch tier {
         case .minute:
             DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .light, fallbackIntensity: 0.6)
-        case .fiveMinutes:
-            DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .medium, fallbackIntensity: 0.55)
         case .tenMinutes:
             DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .medium, fallbackIntensity: 0.85)
-        case .hour:
-            DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .heavy, fallbackIntensity: 0.7)
         case .boundary:
             DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .heavy, fallbackIntensity: 1.0)
         case .settle:
@@ -130,7 +114,7 @@ enum DurationRulerHapticScore {
     static func scale(for tier: DurationRulerHapticTier, speed: Double, settings: DurationRulerHapticSettings = .current) -> Double {
         switch tier {
         case .boundary, .settle: 1.0
-        case .minute, .fiveMinutes, .tenMinutes, .hour: speedScale(for: speed, settings: settings)
+        case .minute, .tenMinutes: speedScale(for: speed, settings: settings)
         }
     }
 
@@ -138,9 +122,7 @@ enum DurationRulerHapticScore {
     static func highestTier(from previous: Int, to current: Int) -> DurationRulerHapticTier? {
         guard previous != current else { return nil }
         let crossed = current > previous ? (previous + 1)...current : current...(previous - 1)
-        if crossed.contains(where: { $0 > 0 && $0.isMultiple(of: 60) }) { return .hour }
-        if crossed.contains(where: { $0.isMultiple(of: 10) }) { return .tenMinutes }
-        if crossed.contains(where: { $0.isMultiple(of: 5) }) { return .fiveMinutes }
+        if crossed.contains(where: { $0 > 0 && $0.isMultiple(of: 10) }) { return .tenMinutes }
         return .minute
     }
 
@@ -161,7 +143,7 @@ enum DurationRulerHapticScore {
     }
 }
 
-/// 普通刻度限频：5 分钟及以上档位、边界和落位不受限，避免快滑时漏掉重要刻度。
+/// 普通刻度限频：整数档位、边界和落位不受限，避免快滑时漏掉重要刻度。
 struct DurationRulerHapticThrottle: Equatable, Sendable {
     var minimumInterval: TimeInterval = DurationRulerHapticScore.minimumTickInterval
     private var lastTickTime: TimeInterval = -.infinity
@@ -172,7 +154,7 @@ struct DurationRulerHapticThrottle: Equatable, Sendable {
             guard time - lastTickTime >= minimumInterval else { return false }
             lastTickTime = time
             return true
-        case .fiveMinutes, .tenMinutes, .hour:
+        case .tenMinutes:
             lastTickTime = time
             return true
         case .boundary, .settle:

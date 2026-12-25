@@ -6,40 +6,36 @@ import Testing
 struct DurationRulerHapticsTests {
     // MARK: - 分档
 
-    @Test func highestTierPrefersHighestCrossedMark() {
+    @Test func highestTierPrefersIntegerMarksAndFoldsHoursIntoThem() {
         #expect(DurationRulerHapticScore.highestTier(from: 5, to: 5) == nil)
         #expect(DurationRulerHapticScore.highestTier(from: 3, to: 4) == .minute)
-        #expect(DurationRulerHapticScore.highestTier(from: 4, to: 5) == .fiveMinutes)
+        // 5 分钟不再是单独档位，按单数刻度处理。
+        #expect(DurationRulerHapticScore.highestTier(from: 4, to: 5) == .minute)
         #expect(DurationRulerHapticScore.highestTier(from: 8, to: 10) == .tenMinutes)
-        #expect(DurationRulerHapticScore.highestTier(from: 55, to: 60) == .hour)
-        #expect(DurationRulerHapticScore.highestTier(from: 58, to: 62) == .hour)
-        #expect(DurationRulerHapticScore.highestTier(from: 65, to: 55) == .hour)
+        // 整小时归入整数档位。
+        #expect(DurationRulerHapticScore.highestTier(from: 55, to: 60) == .tenMinutes)
+        #expect(DurationRulerHapticScore.highestTier(from: 58, to: 62) == .tenMinutes)
+        #expect(DurationRulerHapticScore.highestTier(from: 65, to: 55) == .tenMinutes)
 
         // 反向滑动与单帧跨多格。
         #expect(DurationRulerHapticScore.highestTier(from: 12, to: 2) == .tenMinutes)
         #expect(DurationRulerHapticScore.highestTier(from: 2, to: 12) == .tenMinutes)
-        #expect(DurationRulerHapticScore.highestTier(from: 2, to: 7) == .fiveMinutes)
+        #expect(DurationRulerHapticScore.highestTier(from: 2, to: 7) == .minute)
     }
 
     @Test func tuningKeepsDistinctTiersAndFallbackWeights() {
         let minute = DurationRulerHapticScore.tuning(for: .minute)
-        let five = DurationRulerHapticScore.tuning(for: .fiveMinutes)
         let ten = DurationRulerHapticScore.tuning(for: .tenMinutes)
-        let hour = DurationRulerHapticScore.tuning(for: .hour)
         let boundary = DurationRulerHapticScore.tuning(for: .boundary)
         let settle = DurationRulerHapticScore.tuning(for: .settle)
 
-        #expect(minute.intensity < five.intensity)
-        #expect(five.intensity < ten.intensity)
-        #expect(ten.intensity < hour.intensity)
+        #expect(minute.intensity < ten.intensity)
         #expect(boundary.sharpness < minute.sharpness)
         #expect(settle.intensity < minute.intensity)
 
         #expect(minute.fallbackWeight == .light)
-        #expect(five.fallbackWeight == .medium)
         #expect(ten.fallbackWeight == .medium)
-        #expect(ten.fallbackIntensity > five.fallbackIntensity)
-        #expect(hour.fallbackWeight == .heavy)
+        #expect(ten.fallbackIntensity > minute.fallbackIntensity)
         #expect(boundary.fallbackWeight == .heavy)
         #expect(settle.fallbackWeight == .light)
     }
@@ -58,6 +54,9 @@ struct DurationRulerHapticsTests {
         #expect(abs(fastMinute.intensity - 0.32 * 0.7) < 1e-9)
         #expect(fastMinute.sharpness == DurationRulerHapticScore.tuning(for: .minute).sharpness)
 
+        let fastTen = DurationRulerHapticScore.events(for: .tenMinutes, speed: 10)[0]
+        #expect(abs(fastTen.intensity - 0.70 * 0.7) < 1e-9)
+
         let fastBoundary = DurationRulerHapticScore.events(for: .boundary, speed: 10)[0]
         #expect(fastBoundary.intensity == DurationRulerHapticScore.tuning(for: .boundary).intensity)
         let fastSettle = DurationRulerHapticScore.events(for: .settle, speed: 10)[0]
@@ -75,7 +74,7 @@ struct DurationRulerHapticsTests {
         #expect(!admit(.minute, at: 1.020))
         #expect(admit(.minute, at: 1.036))
 
-        // 5 分钟及以上档位不受最短间隔限制，并重置普通刻度的冷却。
+        // 整数档位不受最短间隔限制，并重置普通刻度的冷却。
         #expect(admit(.tenMinutes, at: 1.040))
         #expect(!admit(.minute, at: 1.050))
         #expect(admit(.minute, at: 1.076))
