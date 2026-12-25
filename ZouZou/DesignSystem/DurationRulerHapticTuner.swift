@@ -90,15 +90,13 @@ final class DurationRulerHapticTuner {
 
 extension DurationRulerHapticTier {
     static let tunerTiers: [DurationRulerHapticTier] = [
-        .minute, .fiveMinutes, .tenMinutes, .hour, .boundary, .settle,
+        .minute, .tenMinutes, .boundary, .settle,
     ]
 
     var tunerTitle: String {
         switch self {
-        case .minute: "1 分钟"
-        case .fiveMinutes: "5 分钟"
-        case .tenMinutes: "10 分钟"
-        case .hour: "整小时"
+        case .minute: "单数（每分钟）"
+        case .tenMinutes: "整数（每 10 分钟）"
         case .boundary: "边界"
         case .settle: "落位"
         }
