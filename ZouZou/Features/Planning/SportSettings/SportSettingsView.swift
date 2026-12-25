@@ -17,6 +17,9 @@ struct SportSettingsView: View {
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
     @State private var pressTracker = SweepPressLocationTracker()
+    #if DEBUG
+    @State private var showsHapticTuner = false
+    #endif
 
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
@@ -49,9 +52,24 @@ struct SportSettingsView: View {
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
                 .accessibilityLabel(language.string("sport.close_settings", defaultValue: "关闭运动设置", table: "Planning"))
             }
+            #if DEBUG
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showsHapticTuner = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .accessibilityLabel("刻度触感调试")
+            }
+            #endif
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .onAppear { appearedAt = .now }
+        #if DEBUG
+        .sheet(isPresented: $showsHapticTuner) {
+            DurationRulerHapticTunerPanel()
+        }
+        #endif
     }
 
     private var settingsContent: some View {

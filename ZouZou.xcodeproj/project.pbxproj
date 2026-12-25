@@ -93,6 +93,7 @@
 		100000000000000000000117 /* StartTransitionHapticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000117 /* StartTransitionHapticsTests.swift */; };
 		100000000000000000000118 /* HapticCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000118 /* HapticCore.swift */; };
 		100000000000000000000119 /* DurationRulerHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000119 /* DurationRulerHaptics.swift */; };
+		100000000000000000000149 /* DurationRulerHapticTuner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000149 /* DurationRulerHapticTuner.swift */; };
 		10000000000000000000011A /* DurationRulerHapticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000011A /* DurationRulerHapticsTests.swift */; };
 		100000000000000000000103 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000103 /* HistoryTests.swift */; };
 		100000000000000000000104 /* StartTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000104 /* StartTransitionTests.swift */; };
@@ -237,6 +238,7 @@
 		200000000000000000000117 /* StartTransitionHapticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartTransitionHapticsTests.swift; sourceTree = "<group>"; };
 		200000000000000000000118 /* HapticCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticCore.swift; sourceTree = "<group>"; };
 		200000000000000000000119 /* DurationRulerHaptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationRulerHaptics.swift; sourceTree = "<group>"; };
+		200000000000000000000149 /* DurationRulerHapticTuner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationRulerHapticTuner.swift; sourceTree = "<group>"; };
 		20000000000000000000011A /* DurationRulerHapticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationRulerHapticsTests.swift; sourceTree = "<group>"; };
 		200000000000000000000120 /* OnboardingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingTests.swift; sourceTree = "<group>"; };
 		200000000000000000000140 /* PlannerInputKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerInputKeys.swift; sourceTree = "<group>"; };
@@ -338,6 +340,7 @@
 				200000000000000000000116 /* StartTransitionHaptics.swift */,
 				200000000000000000000118 /* HapticCore.swift */,
 				200000000000000000000119 /* DurationRulerHaptics.swift */,
+				200000000000000000000149 /* DurationRulerHapticTuner.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -889,6 +892,7 @@
 				100000000000000000000116 /* StartTransitionHaptics.swift in Sources */,
 				100000000000000000000118 /* HapticCore.swift in Sources */,
 				100000000000000000000119 /* DurationRulerHaptics.swift in Sources */,
+				100000000000000000000149 /* DurationRulerHapticTuner.swift in Sources */,
 				100000000000000000000110 /* LiquidGlassShaders.metal in Sources */,
 				100000000000000000000111 /* LiquidGlassActionButton.swift in Sources */,
 				100000000000000000000112 /* LiquidGlassWaveModel.swift in Sources */,
