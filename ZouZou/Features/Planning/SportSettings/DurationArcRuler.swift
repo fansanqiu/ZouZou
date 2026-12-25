@@ -185,6 +185,7 @@ struct DurationArcRuler: View {
 
     private func fireHaptic(_ tier: DurationRulerHapticTier, speed: Double = 0, throttled: Bool = false) {
         if throttled {
+            hapticThrottle.minimumInterval = DurationRulerHapticSettings.active.minimumTickInterval
             let now = ProcessInfo.processInfo.systemUptime
             guard hapticThrottle.admit(tier, at: now) else { return }
         }
