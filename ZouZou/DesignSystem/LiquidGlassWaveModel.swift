@@ -50,6 +50,11 @@ enum LiquidGlassWaveModel {
         /// 聚拢阶段时长，与 `StartTransition.gatherSeconds` 一致。
         var gatherDuration: TimeInterval = StartTransition.gatherSeconds
         var pull: Double = 24.0
+        /// 聚拢引力的径向分布：入口处（近端）与远端分别乘的缩放，避免近端过猛、远端几乎不动。
+        var pullNearScale: Double = 0.07
+        var pullFarScale: Double = 4.0
+        /// 径向分布从近端过渡到远端的特征距离（pt）。
+        var pullFalloff: Double = 900.0
         var inhale: Double = 56.0
         var gatherGlow: Double = 0.33
         var gatherDots: Double = 1.0
@@ -80,10 +85,10 @@ enum LiquidGlassWaveModel {
 
         var orientation: Double = 0.5
 
-        var particleCount: Int = 64
+        var particleCount: Int = 96
         var particleSize: Double = 1.8
-        var particleReach: Double = 150.0
-        var particleFlight: Double = 30.0
+        var particleReach: Double = 420.0
+        var particleFlight: Double = 44.0
         var particleGap: Double = 24.0
         var particleLife: Double = 3.93
         var particleSpread: Double = 1.0
@@ -190,14 +195,6 @@ enum LiquidGlassWaveModel {
     }
 
     /// 把按下位置限制在源按钮矩形内；nil 表示回退到按钮中心。
-    static func clampedFocus(_ focus: CGPoint?, in source: CGRect) -> CGPoint? {
-        guard let focus else { return nil }
-        return CGPoint(
-            x: min(max(focus.x, source.minX), source.maxX),
-            y: min(max(focus.y, source.minY), source.maxY)
-        )
-    }
-
     static func frontEase(_ x: Double) -> Double {
         LiquidGlassLetterMotion.cubicBezier(0.22, 1.0, 0.36, 1.0, at: x)
     }
@@ -216,8 +213,7 @@ enum LiquidGlassWaveModel {
         height: Double,
         style: Style,
         holdSourceClear: Bool = true,
-        timeOffset: Double = 0,
-        focus: CGPoint? = nil
+        timeOffset: Double = 0
     ) -> Front {
         let dur = style.duration
         let t = min(1.0, max(0.0, progress)) * dur
@@ -228,7 +224,7 @@ enum LiquidGlassWaveModel {
         let x = min(1.0, max(0.0, sinceLaunch / max(style.travel, 0.001)))
         let moved = frontEase(x)
 
-        let origin = focus ?? CGPoint(x: source.midX, y: source.midY)
+        let origin = CGPoint(x: source.midX, y: source.midY)
         let midX = Double(origin.x)
         let midY = Double(origin.y)
         let startRadius = Double(min(source.width, source.height)) * 0.5
@@ -292,14 +288,13 @@ enum LiquidGlassWaveModel {
         width: Double,
         height: Double,
         style: Style,
-        holdSourceClear: Bool = false,
-        focus: CGPoint? = nil
+        holdSourceClear: Bool = false
     ) -> Front {
         let p = min(1.0, max(0.0, progress))
         let t = p * style.gatherDuration
         // progress 来自已按 smoothstep 缓动的聚拢强度，这里不再二次缓动。
         let gathered = p
-        let origin = focus ?? CGPoint(x: source.midX, y: source.midY)
+        let origin = CGPoint(x: source.midX, y: source.midY)
         let midX = Double(origin.x)
         let midY = Double(origin.y)
         let startRadius = Double(min(source.width, source.height)) * 0.5
@@ -324,7 +319,7 @@ enum LiquidGlassWaveModel {
         f.clearRadius = startRadius - style.rimSoftness
         f.hairClearRadius = f.clearRadius
         f.rim = 0
-        f.sparkle = smooth(0, max(style.gatherDuration, 0.001) * 0.35, t)
+        f.sparkle = smooth(0, min(0.18, max(style.gatherDuration, 0.001) * 0.35), t)
         f.flying = 0
         f.launched = false
         f.hasCleared = false
@@ -408,20 +403,21 @@ enum LiquidGlassWaveModel {
             )
         }
 
-        // 聚拢阶段：粒子一跳到源附近，越跳越近，并在起波前淡出。
+        // 聚拢阶段：粒子不断出现、被吸向入口、未到入口即淡出，并持续循环到起波炸开。
         guard style.gatherDots > 0 else { return Spot(x: 0, y: 0, a: 0) }
         let hops = front.time / p.hop + p.hopOffset
         let count = hops.rounded(.down)
         let along = hops - count
         let hopping = smooth(0, 0.25, along) * (1.0 - smooth(0.55, 1, along))
-        let ending = 1.0 - smooth(style.gatherDuration * 0.75, style.gatherDuration, front.time)
-        let a = front.sparkle * hopping * ending * glint * style.gatherDots
+        let a = front.sparkle * hopping * glint * style.gatherDots
         guard a > 0.002 else { return Spot(x: 0, y: 0, a: 0) }
         let index = Double(p.index)
         let angle = particleHash(index, count, 1) * 2.0 * .pi
         let nearest = edge + style.particleGap + style.particleFlight
-        let away = nearest + max(style.particleReach - nearest, 0) * particleHash(index, count, 2)
-        let distance = away - style.particleFlight * along * along
+        // 出现范围外扩；越远概率越低（幂次偏置），远端更稀疏。
+        let farBias = pow(particleHash(index, count, 2), 1.7)
+        let away = nearest + max(style.particleReach - nearest, 0) * farBias
+        let distance = max(edge * 0.5, away - style.particleFlight * along * along)
         return Spot(
             x: front.ox + cos(angle) * distance,
             y: front.oy + sin(angle) * distance,

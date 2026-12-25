@@ -23,26 +23,28 @@ struct DurationRulerHapticsTests {
         #expect(DurationRulerHapticScore.highestTier(from: 2, to: 7) == .minute)
     }
 
-    @Test func tuningKeepsDistinctTiersAndFallbackWeights() {
+    @Test func tuningKeepsTunedDefaultsAndFallbackWeights() {
         let minute = DurationRulerHapticScore.tuning(for: .minute)
         let ten = DurationRulerHapticScore.tuning(for: .tenMinutes)
         let boundary = DurationRulerHapticScore.tuning(for: .boundary)
-        let settle = DurationRulerHapticScore.tuning(for: .settle)
 
-        #expect(minute.intensity < ten.intensity)
-        #expect(boundary.sharpness < minute.sharpness)
-        #expect(settle.intensity < minute.intensity)
+        #expect(minute.intensity == 0.30)
+        #expect(minute.sharpness == 0.60)
+        #expect(ten.intensity == 0.80)
+        #expect(ten.sharpness == 1.0)
+        #expect(boundary.intensity == 1.0)
+        #expect(boundary.sharpness == 1.0)
 
         #expect(minute.fallbackWeight == .light)
         #expect(ten.fallbackWeight == .medium)
         #expect(ten.fallbackIntensity > minute.fallbackIntensity)
         #expect(boundary.fallbackWeight == .heavy)
-        #expect(settle.fallbackWeight == .light)
     }
+
 
     // MARK: - 速度自适应
 
-    @Test func speedScalesTicksDownButNotBoundaryOrSettle() {
+    @Test func speedScalesTicksDownButNotBoundary() {
         #expect(DurationRulerHapticScore.speedScale(for: 0) == 1.0)
         #expect(DurationRulerHapticScore.speedScale(for: 2) == 1.0)
         #expect(DurationRulerHapticScore.speedScale(for: -2) == 1.0)
@@ -51,16 +53,14 @@ struct DurationRulerHapticsTests {
         #expect(DurationRulerHapticScore.speedScale(for: 100) == 0.7)
 
         let fastMinute = DurationRulerHapticScore.events(for: .minute, speed: 10)[0]
-        #expect(abs(fastMinute.intensity - 0.32 * 0.7) < 1e-9)
+        #expect(abs(fastMinute.intensity - 0.30 * 0.7) < 1e-9)
         #expect(fastMinute.sharpness == DurationRulerHapticScore.tuning(for: .minute).sharpness)
 
         let fastTen = DurationRulerHapticScore.events(for: .tenMinutes, speed: 10)[0]
-        #expect(abs(fastTen.intensity - 0.70 * 0.7) < 1e-9)
+        #expect(abs(fastTen.intensity - 0.80 * 0.7) < 1e-9)
 
         let fastBoundary = DurationRulerHapticScore.events(for: .boundary, speed: 10)[0]
         #expect(fastBoundary.intensity == DurationRulerHapticScore.tuning(for: .boundary).intensity)
-        let fastSettle = DurationRulerHapticScore.events(for: .settle, speed: 10)[0]
-        #expect(fastSettle.intensity == DurationRulerHapticScore.tuning(for: .settle).intensity)
     }
 
     // MARK: - 限频
@@ -79,10 +79,9 @@ struct DurationRulerHapticsTests {
         #expect(!admit(.minute, at: 1.050))
         #expect(admit(.minute, at: 1.076))
 
-        // 边界与落位永远放行，且不影响普通刻度冷却。
+        // 边界永远放行，且不影响普通刻度冷却。
         #expect(admit(.boundary, at: 1.077))
         #expect(admit(.boundary, at: 1.078))
-        #expect(admit(.settle, at: 1.079))
         #expect(!admit(.minute, at: 1.080))
         #expect(admit(.minute, at: 1.113))
     }

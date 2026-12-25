@@ -19,7 +19,7 @@ struct DurationArcRuler: View {
     /// 拖动映射间距（pt/分），匹配中心透镜放大后的视觉步幅以保持跟手。
     private static let spacing: Double = 11.5
     /// 越界时橡皮筋最多拉出的分钟数。
-    private static let rubberLimit: Double = 10
+    private static let rubberLimit: Double = DurationRulerTickLayout.overscrollLimit
     /// 松手后每毫秒保留的速度比例，让轻拨易于停在相邻几格。
     private static let deceleration = 0.996
 
@@ -39,11 +39,23 @@ struct DurationArcRuler: View {
     private var shown: Double { live ?? Double(minutes) }
     private var lower: Double { Double(minimum) }
     private var upper: Double { Double(max(minimum, maximum)) }
+    /// 指针所在位置显示的值：始终夹在上下限内，边界刻度停在指针下。
+    private var displayed: Double { Self.displayedValue(shown, minimum: minimum, maximum: maximum) }
+    /// 越界拖拽量（分钟）：正为超过上限、负为低于下限，只用于另一侧刻度的弹性拉伸。
+    private var overscroll: Double { shown - displayed }
+
+    /// 把显示值夹在上下限内；拖过边界时指针停在边界刻度上。
+    static func displayedValue(_ shown: Double, minimum: Int, maximum: Int) -> Double {
+        let lower = Double(minimum)
+        let upper = Double(max(minimum, maximum))
+        return min(upper, max(lower, shown))
+    }
 
     var body: some View {
         ZStack {
             LinearLensTicksCanvas(
-                value: shown,
+                value: displayed,
+                overscroll: overscroll,
                 minimum: minimum,
                 upper: upper
             )
@@ -84,7 +96,7 @@ struct DurationArcRuler: View {
         .onDisappear { stopMotion() }
         .accessibilityElement()
         .accessibilityLabel(language.string("sport.target_duration", defaultValue: "期望总耗时", table: "Planning"))
-        .accessibilityValue(TargetDuration.label(Int(shown.rounded()), language: language))
+        .accessibilityValue(TargetDuration.label(Int(displayed.rounded()), language: language))
         .accessibilityAdjustableAction { direction in adjust(direction) }
         .accessibilityIdentifier("duration-ruler")
     }
@@ -185,7 +197,7 @@ struct DurationArcRuler: View {
 
     private func fireHaptic(_ tier: DurationRulerHapticTier, speed: Double = 0, throttled: Bool = false) {
         if throttled {
-            hapticThrottle.minimumInterval = DurationRulerHapticSettings.active.minimumTickInterval
+            hapticThrottle.minimumInterval = DurationRulerHapticScore.minimumTickInterval
             let now = ProcessInfo.processInfo.systemUptime
             guard hapticThrottle.admit(tier, at: now) else { return }
         }
@@ -240,7 +252,8 @@ struct DurationArcRuler: View {
         let duration = (lower...upper).contains(value) ? 0.16 : 0.25
         tween(from: value, to: Double(target), duration: duration, preview: true) {
             if snappedDistance > 0.05 {
-                fireHaptic(.settle)
+                // 松手落位与单数档保持一致，不按最终落点区分档位。
+                fireHaptic(.minute)
             }
             commit()
         }
@@ -348,8 +361,37 @@ struct DurationLinearTickStyle: Equatable {
     }
 }
 
+/// 刻度水平布局：中心高斯透镜间距，以及越界时对另一侧剩余刻度的弹性拉伸。
+enum DurationRulerTickLayout {
+    /// 远离中心时的紧凑基础间距（pt/分）。
+    static let baseSpacing: Double = 7.5
+    /// 中心透镜处额外撑开的局部间距增量（中心处总间距约 16pt/分）。
+    static let lensBoost: Double = 8.5
+    /// 透镜水平影响半径（分钟）。
+    static let lensSigma: Double = 2.6
+    /// 越界拖拽量上限（分钟），与橡皮筋最大拉出量一致。
+    static let overscrollLimit: Double = 10
+    /// 越界达到上限时，远端每 1 分钟相对指针额外增加的间距（占基础间距的比例）。
+    static let overscrollGain: Double = 0.6
+
+    /// 中心高斯透镜积分：严格单调平滑，中心附近间距放大、两侧自然收紧。
+    /// `overscroll` 为越界分钟数（正：超过上限；负：低于下限），只向另一侧剩余刻度施加拉伸：
+    /// 边界刻度（delta == 0）留在指针下，离指针越远额外拉开的间距越多。
+    static func xOffset(for delta: Double, overscroll: Double = 0) -> Double {
+        let base = baseSpacing * delta
+            + lensBoost * lensSigma * sqrt(.pi / 2.0) * erf(delta / (lensSigma * sqrt(2.0)))
+        guard overscroll != 0, delta != 0 else { return base }
+        let progress = min(1, abs(overscroll) / overscrollLimit)
+        // 超过上限时剩余刻度都在左侧，向左拉；低于下限时都在右侧，向右拉。
+        let outward: Double = overscroll > 0 ? -1 : 1
+        let stretch = outward * baseSpacing * overscrollGain * progress * abs(delta)
+        return base + stretch
+    }
+}
+
 private struct LinearLensTicksCanvas: View {
     let value: Double
+    let overscroll: Double
     let minimum: Int
     let upper: Double
     @Environment(\.appLanguage) private var language
@@ -358,12 +400,6 @@ private struct LinearLensTicksCanvas: View {
     private static let baselineOffsetFromCenter: Double = 7
     /// 下方水平正立标签相对刻度底线的垂直偏移。
     private static let labelOffsetFromBaseline: Double = 20
-    /// 远离中心时的紧凑基础间距（pt/分）。
-    private static let baseSpacing: Double = 7.5
-    /// 中心透镜处额外撑开的局部间距增量（中心处总间距约 16pt/分）。
-    private static let lensBoost: Double = 8.5
-    /// 透镜水平影响半径（分钟）。
-    private static let lensSigma: Double = 2.6
 
     var body: some View {
         let language = language
@@ -371,7 +407,7 @@ private struct LinearLensTicksCanvas: View {
             let centerX = Double(size.width) / 2
             let baselineY = Double(size.height) / 2 + Self.baselineOffsetFromCenter
             let labelY = baselineY + Self.labelOffsetFromBaseline
-            let halfSpan = (Double(size.width) / 2 + 28) / Self.baseSpacing
+            let halfSpan = (Double(size.width) / 2 + 28) / DurationRulerTickLayout.baseSpacing
             let first = max(minimum, Int((value - halfSpan).rounded(.down)))
             let last = min(Int(upper), Int((value + halfSpan).rounded(.up)))
             guard first <= last else { return }
@@ -379,7 +415,7 @@ private struct LinearLensTicksCanvas: View {
             let ink = Color(uiColor: .label)
             for minute in first...last {
                 let delta = Double(minute) - value
-                let x = centerX + Self.xOffset(for: delta)
+                let x = centerX + DurationRulerTickLayout.xOffset(for: delta, overscroll: overscroll)
                 guard x >= -24, x <= Double(size.width) + 24 else { continue }
 
                 let style = DurationLinearTickStyle.resolve(minute: minute, delta: delta)
@@ -404,12 +440,6 @@ private struct LinearLensTicksCanvas: View {
             }
         }
         .accessibilityHidden(true)
-    }
-
-    /// 中心高斯透镜积分：严格单调平滑，中心附近间距放大、两侧自然收紧。
-    private static func xOffset(for delta: Double) -> Double {
-        baseSpacing * delta
-            + lensBoost * lensSigma * sqrt(.pi / 2.0) * erf(delta / (lensSigma * sqrt(2.0)))
     }
 }
 

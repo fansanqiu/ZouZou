@@ -88,6 +88,8 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
             SIMD4<Float>
         )
+        var pullProfile: SIMD4<Float>
+        var buttonRect: SIMD4<Float>
     }
 
     private struct SweepDotUniforms {
@@ -123,7 +125,6 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private var screenCornerRadiusPt: Double = 0
     private var holdSourceClearOfWave: Bool = true
     private var isLight = false
-    private var focusPt: CGPoint?
     private var nearBlurPt: Double = LiquidGlassWaveModel.nearBlurPt
     private var waveStyle = LiquidGlassWaveModel.Style()
     private var waveScaleK: Double = 1.0
@@ -206,8 +207,7 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         oldImage: UIImage,
         erasesSourceFromSnapshot: Bool = true,
         holdSourceClearOfWave: Bool = true,
-        isLight: Bool = false,
-        focus: CGPoint? = nil
+        isLight: Bool = false
     ) {
         self.viewportSizePt = viewportSize
         self.displayScale = max(scale, 1.0)
@@ -215,13 +215,15 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         self.screenCornerRadiusPt = screenCornerRadius
         self.holdSourceClearOfWave = holdSourceClearOfWave
         self.isLight = isLight
-        self.focusPt = LiquidGlassWaveModel.clampedFocus(focus, in: buttonRect)
 
-        let configured = LiquidGlassWaveModel.Style.colorfulCenter(
+        var configured = LiquidGlassWaveModel.Style.colorfulCenter(
             viewportSize: viewportSize,
             screenCornerRadiusPt: screenCornerRadius,
             isLight: isLight
         )
+        #if DEBUG
+        SweepGatherDebugTuner.shared.apply(to: &configured.style)
+        #endif
         self.waveStyle = configured.style
         self.waveScaleK = configured.scaleK
         self.nearBlurPt = min(LiquidGlassWaveModel.nearBlurPt, configured.style.blur * 0.5)
@@ -285,16 +287,16 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 height: Double(buttonRectPt.height) / k
             )
             let progress = min(1.0, max(0.0, frame.gather / StartTransition.holdStrength))
-            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
-            let front = LiquidGlassWaveModel.gatherFront(
+            var front = LiquidGlassWaveModel.gatherFront(
                 progress: progress,
                 source: srcScaled,
                 width: vw,
                 height: vh,
                 style: waveStyle,
-                holdSourceClear: holdSourceClearOfWave,
-                focus: focusScaled
+                holdSourceClear: holdSourceClearOfWave
             )
+            // 等待算路时聚拢进度停在满强度，但粒子/光晕时间继续走，保证持续有粒子被吸入。
+            front.time = frame.elapsed
             let revealed = revealedScreen ?? content
             drawWave(
                 in: enc,
@@ -318,17 +320,17 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
                 width: Double(buttonRectPt.width) / k,
                 height: Double(buttonRectPt.height) / k
             )
-            let focusScaled = focusPt.map { CGPoint(x: Double($0.x) / k, y: Double($0.y) / k) }
-            let front = LiquidGlassWaveModel.waveFront(
+            var front = LiquidGlassWaveModel.waveFront(
                 progress: frame.waveProgress,
                 source: srcScaled,
                 width: vw,
                 height: vh,
                 style: waveStyle,
                 holdSourceClear: holdSourceClearOfWave,
-                timeOffset: waveStyle.gatherDuration,
-                focus: focusScaled
+                timeOffset: waveStyle.gatherDuration
             )
+            // 与聚拢阶段使用同一连续时间轴，避免慢算路等待后起波时相位跳变。
+            front.time = frame.elapsed
             let revealed = revealedScreen ?? content
             drawWave(
                 in: enc,
@@ -424,7 +426,19 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
             aheadLab: LiquidGlassWaveModel.oklab(srgb255: style.palette.ahead),
             behindLab: LiquidGlassWaveModel.oklab(srgb255: style.palette.behind),
             palLab: (palAt(0), palAt(1), palAt(2), palAt(3), palAt(4), palAt(5), palAt(6), palAt(7), palAt(8)),
-            lumps: (lumpAt(0), lumpAt(1), lumpAt(2), lumpAt(3), lumpAt(4), lumpAt(5), lumpAt(6))
+            lumps: (lumpAt(0), lumpAt(1), lumpAt(2), lumpAt(3), lumpAt(4), lumpAt(5), lumpAt(6)),
+            pullProfile: SIMD4(
+                Float(style.pullNearScale),
+                Float(style.pullFarScale),
+                Float(style.pullFalloff),
+                Float(min(source.width, source.height) * 0.5)
+            ),
+            buttonRect: SIMD4(
+                Float(source.midX),
+                Float(source.midY),
+                Float(source.width * 0.5),
+                Float(source.height * 0.5)
+            )
         )
 
         enc.setRenderPipelineState(wavePipeline)
