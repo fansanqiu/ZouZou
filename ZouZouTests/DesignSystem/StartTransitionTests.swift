@@ -177,7 +177,6 @@ struct StartTransitionTests {
         #expect(abs(style.duration - 3.93) < 1e-6)
         #expect(style.palette.ahead == SIMD3<Double>(255, 122, 182))
         #expect(style.palette.behind == SIMD3<Double>(90, 190, 255))
-        #expect(abs(style.aberration - 0.78) < 1e-9)
         #expect(abs(style.gatherDuration - StartTransition.gatherSeconds) < 1e-9)
 
         let particles = LiquidGlassWaveModel.makeParticles(style: style)
@@ -281,6 +280,34 @@ struct StartTransitionTests {
             LiquidGlassWaveModel.particleAt($0, front: end, source: src, style: style).a > 0.01
         }
         #expect(visibleEnd.isEmpty)
+    }
+
+    @Test func screenCornerRadiusUsesReportedValueWithSafeFallbackAndClamp() {
+        #expect(TransitionScreenCornerRadius.resolve(
+            reported: 62,
+            viewport: CGSize(width: 402, height: 874),
+            bottomSafeArea: 34
+        ) == 62)
+        #expect(TransitionScreenCornerRadius.resolve(
+            reported: 80,
+            viewport: CGSize(width: 120, height: 120),
+            bottomSafeArea: 0
+        ) == 60)
+        #expect(TransitionScreenCornerRadius.resolve(
+            reported: nil,
+            viewport: CGSize(width: 402, height: 874),
+            bottomSafeArea: 34
+        ) == 55)
+        #expect(TransitionScreenCornerRadius.resolve(
+            reported: nil,
+            viewport: CGSize(width: 375, height: 667),
+            bottomSafeArea: 0
+        ) == 0)
+        #expect(TransitionScreenCornerRadius.resolve(
+            reported: 0,
+            viewport: CGSize(width: 402, height: 874),
+            bottomSafeArea: 34
+        ) == 55)
     }
 
     @Test func focusPointMovesGatherAndWaveOriginInsideTheSourceButton() {

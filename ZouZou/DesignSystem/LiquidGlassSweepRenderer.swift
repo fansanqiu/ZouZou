@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 /// Metal renderer for the colorful gather + center wave: pull/inhale/gather dots during the
-/// 1.5s gather, then progressive blur, chromatic aberration and colorful twinkling particles.
+/// 1.5s gather, then progressive blur and colorful twinkling particles.
 @MainActor
 final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
     private struct SweepCopyUniforms {
@@ -52,7 +52,6 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
 
         var amplitude: Float
         var lensWidth: Float
-        var aberration: Float
         var blur: Float
         var blurAhead: Float
         var blurBehind: Float
@@ -401,7 +400,6 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
             releaseDist: Float(isSame ? 0 : releaseDist),
             amplitude: Float(style.amplitude),
             lensWidth: Float(style.lensWidth),
-            aberration: Float(style.aberration),
             blur: Float(acting ? max(style.blur, nearBlurPt) : 0),
             blurAhead: Float(style.blurAhead),
             blurBehind: Float(style.blurBehind),

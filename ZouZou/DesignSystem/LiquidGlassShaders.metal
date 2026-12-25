@@ -365,7 +365,6 @@ struct SweepWaveUniforms {
 
     float amplitude;
     float lensWidth;
-    float aberration;
     float blur;
     float blurAhead;
     float blurBehind;
@@ -463,15 +462,6 @@ static inline float3 waveSide(
     if (tf > 0.0f) col = mix(col, c.sample(samp, uv).rgb, tf);
     return col;
 }
-
-constant int kWaveSpectrumSamples = 5;
-constant float3 kWaveSpectrum[kWaveSpectrumSamples] = {
-    float3(0.571f, 0.000f, 0.000f),
-    float3(0.343f, 0.206f, 0.000f),
-    float3(0.086f, 0.588f, 0.086f),
-    float3(0.000f, 0.206f, 0.343f),
-    float3(0.000f, 0.000f, 0.571f),
-};
 
 static inline float3 waveSampleSides(
     texture2d<float, access::sample> c0,
@@ -611,7 +601,6 @@ fragment float4 sweepWaveMainFragment(
 
     // ─── The two screens, through the swell (waveLens) ───
     float2 s = p;
-    float2 split = float2(0.0f);
     if (u.lensFlag == 1) {
         float uw = w.d / max(u.lensWidth * (w.d > 0.0f ? 0.85f : 1.5f), 1e-3f);
         float lift = exp(-uw * uw);
@@ -619,7 +608,6 @@ fragment float4 sweepWaveMainFragment(
         float2 swollen = w.n * energy * u.amplitude * lift * held;
         float2 inward = w.raw / r;
         s = p - swollen + inward * gravity * exp(-r / 900.0f) * held;
-        split = (swollen - inward * gravity * exp(-r / 240.0f) * held) * u.aberration;
     }
 
     // Progressive blur (waveBlurMask).
@@ -676,24 +664,11 @@ fragment float4 sweepWaveMainFragment(
     float3 col = float3(0.0f);
     if (own > 0.0f) {
         bool showRevealed = (u.revealedFlag == 1) && (w.d <= kCoverZone + 6.0f) && (cover < 1.0f);
-        if (dot(split, split) < 0.0625f) {
-            col = waveSampleSides(
-                uC0, uC1, uC2, uR0, uR1, uR2,
-                s, sContent, u.size, tn, tf, tnContent, tfContent,
-                u.sameFlag, showRevealed, cover
-            );
-        } else {
-            for (int i = 0; i < kWaveSpectrumSamples; i++) {
-                float along = float(i) / float(kWaveSpectrumSamples - 1) * 2.0f - 1.0f;
-                float2 offset = split * along;
-                float3 sample = waveSampleSides(
-                    uC0, uC1, uC2, uR0, uR1, uR2,
-                    s + offset, sContent + offset, u.size, tn, tf, tnContent, tfContent,
-                    u.sameFlag, showRevealed, cover
-                );
-                col += sample * kWaveSpectrum[i];
-            }
-        }
+        col = waveSampleSides(
+            uC0, uC1, uC2, uR0, uR1, uR2,
+            s, sContent, u.size, tn, tf, tnContent, tfContent,
+            u.sameFlag, showRevealed, cover
+        );
     }
 
     // ─── The colour (waveBand) ───
