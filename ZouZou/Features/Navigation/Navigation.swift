@@ -406,6 +406,14 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
         resetDeviation()
         distanceRemaining = context.route.distanceMeters
         currentManeuver = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].maneuverInstruction : nil
+        // 出发时就按当前位置算好下一步距离：导航挂载后的第一帧转向卡就带距离行，
+        // 不必等第一次定位回调再补，避免卡片高度和下方指南针跳一下。
+        let nextShapeIndex = steps.indices.contains(nextStepIndex) ? steps[nextStepIndex].shapeIndex : nil
+        distanceToNextStep = NavigationGeometry.position(
+            of: currentLocation,
+            on: context.route,
+            nextStepIndex: nextShapeIndex
+        )?.distanceToNextStepMeters
         state = .navigating
         if usesSystemServices {
             locationManager.allowsBackgroundLocationUpdates = true
