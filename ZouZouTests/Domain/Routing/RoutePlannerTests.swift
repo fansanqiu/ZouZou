@@ -179,6 +179,37 @@ struct RoutePlannerTests {
         #expect(abs(distances[0] - 111.32) < 0.5)
     }
 
+    /// 出发时就先算出下一步距离，导航顶部转向卡第一帧就带上距离，不必等第一次定位回调。
+    @MainActor
+    @Test func startComputesFirstStepDistanceFromCurrentLocation() throws {
+        let origin = Coordinate(latitude: 0, longitude: 0)
+        let route = RouteCandidate(
+            distanceMeters: 334,
+            durationSeconds: 120,
+            coordinates: (0...3).map { Coordinate(latitude: 0, longitude: Double($0) * 0.001) },
+            navigationSteps: [
+                NavigationStep(shapeIndex: 0, instruction: "开始跑步导航，沿路线前进", kind: .syntheticStart),
+                NavigationStep(shapeIndex: 2, instruction: "左转，进入世纪大道"),
+                NavigationStep(shapeIndex: 3, instruction: "已到达目的地")
+            ]
+        )
+        let controller = NavigationController(usesSystemServices: false)
+        controller.start(
+            context: NavigationContext(
+                route: route,
+                origin: origin,
+                destination: Place(id: "d", name: "终点", subtitle: "", coordinate: route.coordinates[3]),
+                activity: .running,
+                pace: Pace(activity: .running, value: 6),
+                targetDurationSeconds: 120
+            ),
+            currentLocation: origin
+        )
+
+        let distance = try #require(controller.distanceToNextStep)
+        #expect(abs(distance - 222.64) < 0.5)
+    }
+
     @Test func routeWithoutStepsHasNoStepDistances() {
         let route = RouteCandidate(
             distanceMeters: 111,
