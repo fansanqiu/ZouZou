@@ -89,9 +89,16 @@ struct RouteMapDrawingTests {
         #expect(localizedPin.annotation === pin.annotation)
         #expect(localizedPin.accessibilityLabel == "Destination")
 
+        let borderDelta = NavigationRouteWidth.borderStrokePerSide * 2
+
         update(routes: [first, second], selected: first.id)
         let preview = try routeStrokes()
-        #expect(preview.map(\.lineWidth) == [5, 14, 12])
+        // 未选中路线 5pt；选中路线由描边和主线两层组成，宽度随地图比例尺在导航/总览区间内缩放。
+        #expect(preview.count == 3)
+        #expect(preview[0].lineWidth == 5)
+        #expect(abs(preview[1].lineWidth - preview[2].lineWidth - borderDelta) < 0.001)
+        #expect(preview[2].lineWidth >= NavigationRouteWidth.overviewFill)
+        #expect(preview[2].lineWidth <= NavigationRouteWidth.navigationFill)
         #expect(preview.map(\.polyline.pointCount) == [3, 2, 2])
         let previewMarkers = try destinationViews()
         #expect(previewMarkers.count == 1)
@@ -99,12 +106,23 @@ struct RouteMapDrawingTests {
 
         update(routes: [first, second], selected: second.id)
         let reselected = try routeStrokes()
-        #expect(reselected.map(\.lineWidth) == [5, 14, 12])
+        #expect(reselected.count == 3)
+        #expect(reselected[0].lineWidth == 5)
+        #expect(abs(reselected[1].lineWidth - reselected[2].lineWidth - borderDelta) < 0.001)
+        #expect(reselected[2].lineWidth >= NavigationRouteWidth.overviewFill)
+        #expect(reselected[2].lineWidth <= NavigationRouteWidth.navigationFill)
         #expect(reselected.map(\.polyline.pointCount) == [2, 3, 3])
 
         update(routes: [second], selected: second.id, navigating: true)
         let navigation = try routeStrokes()
-        #expect(navigation.map(\.lineWidth) == [14, 12])
+        // 导航时保留已走、描边、主线三层：已走最细，描边比主线每侧宽 2pt。
+        #expect(navigation.count == 3)
+        #expect(navigation[0].lineWidth >= NavigationRouteWidth.overviewPassed)
+        #expect(navigation[0].lineWidth <= NavigationRouteWidth.navigationPassed)
+        #expect(navigation[2].lineWidth >= NavigationRouteWidth.overviewFill)
+        #expect(navigation[2].lineWidth <= NavigationRouteWidth.navigationFill)
+        #expect(navigation[0].lineWidth < navigation[2].lineWidth)
+        #expect(abs(navigation[1].lineWidth - navigation[2].lineWidth - borderDelta) < 0.001)
         let navigationMarkers = try destinationViews()
         #expect(navigationMarkers.count == 1)
         let destinationDot = try #require(navigationMarkers.first)

@@ -173,14 +173,14 @@ struct StartTransitionTests {
     @Test func colorfulWaveModelMatchesDistortionWavesDefaultsAndParticleCount() {
         let (style, k) = LiquidGlassWaveModel.Style.colorfulCenter(viewportSize: CGSize(width: 393, height: 852))
         #expect(abs(k - 1.0) < 1e-6)
-        #expect(style.particleCount == 64)
+        #expect(style.particleCount == 96)
         #expect(abs(style.duration - 3.93) < 1e-6)
         #expect(style.palette.ahead == SIMD3<Double>(255, 122, 182))
         #expect(style.palette.behind == SIMD3<Double>(90, 190, 255))
         #expect(abs(style.gatherDuration - StartTransition.gatherSeconds) < 1e-9)
 
         let particles = LiquidGlassWaveModel.makeParticles(style: style)
-        #expect(particles.count == 64)
+        #expect(particles.count == 96)
 
         let src = CGRect(x: 20, y: 760, width: 353, height: 54)
         let front = LiquidGlassWaveModel.waveFront(
@@ -276,10 +276,19 @@ struct StartTransitionTests {
             LiquidGlassWaveModel.particleAt($0, front: mid, source: src, style: style).a > 0.01
         }
         #expect(!visibleMid.isEmpty)
+        // 聚拢满进度、甚至在等待算路期间，粒子仍持续循环出现与消失，直到起波炸开。
+        var held = end
+        held.time = style.gatherDuration + 1.2
         let visibleEnd = particles.filter {
-            LiquidGlassWaveModel.particleAt($0, front: end, source: src, style: style).a > 0.01
+            LiquidGlassWaveModel.particleAt($0, front: held, source: src, style: style).a > 0.01
         }
-        #expect(visibleEnd.isEmpty)
+        #expect(!visibleEnd.isEmpty)
+
+        // 粒子出现范围外扩，且远端更稀疏：部分粒子明显远于按钮附近。
+        let spots = particles.map { LiquidGlassWaveModel.particleAt($0, front: held, source: src, style: style) }
+            .filter { $0.a > 0.01 }
+        let distances = spots.map { hypot($0.x - held.ox, $0.y - held.oy) }
+        #expect(distances.max() ?? 0 > 150)
     }
 
     @Test func screenCornerRadiusUsesReportedValueWithSafeFallbackAndClamp() {
@@ -310,53 +319,16 @@ struct StartTransitionTests {
         ) == 55)
     }
 
-    @Test func focusPointMovesGatherAndWaveOriginInsideTheSourceButton() {
+    @Test func gatherAndWaveOriginFollowTheSourceButtonCenter() {
         let (style, _) = LiquidGlassWaveModel.Style.colorfulCenter(viewportSize: CGSize(width: 393, height: 852))
         let src = CGRect(x: 20, y: 760, width: 353, height: 54)
-        let focus = CGPoint(x: 60, y: 770)
         let center = CGPoint(x: src.midX, y: src.midY)
 
-        let centerGather = LiquidGlassWaveModel.gatherFront(progress: 0.5, source: src, width: 393, height: 852, style: style)
-        let focusGather = LiquidGlassWaveModel.gatherFront(
-            progress: 0.5, source: src, width: 393, height: 852, style: style, focus: focus
-        )
-        #expect(centerGather.ox == Double(center.x) && centerGather.oy == Double(center.y))
-        #expect(focusGather.ox == Double(focus.x) && focusGather.oy == Double(focus.y))
-        #expect(focusGather.radius == centerGather.radius)
-        #expect(focusGather.gravity == centerGather.gravity)
+        let gather = LiquidGlassWaveModel.gatherFront(progress: 0.5, source: src, width: 393, height: 852, style: style)
+        #expect(gather.ox == Double(center.x) && gather.oy == Double(center.y))
 
-        let centerWave = LiquidGlassWaveModel.waveFront(progress: 0.2, source: src, width: 393, height: 852, style: style)
-        let focusWave = LiquidGlassWaveModel.waveFront(
-            progress: 0.2, source: src, width: 393, height: 852, style: style, focus: focus
-        )
-        #expect(centerWave.ox == Double(center.x) && centerWave.oy == Double(center.y))
-        #expect(focusWave.ox == Double(focus.x) && focusWave.oy == Double(focus.y))
-        // 焦点偏左后离右下角更远，覆盖全屏所需半径相应增大。
-        #expect(focusWave.radius > centerWave.radius)
-
-        // 粒子围绕同一个原点发射：相对位移保持一致，只整体平移。
-        let particle = LiquidGlassWaveModel.makeParticles(style: style)[0]
-        let centerSpot = LiquidGlassWaveModel.particleAt(particle, front: centerGather, source: src, style: style)
-        let focusSpot = LiquidGlassWaveModel.particleAt(particle, front: focusGather, source: src, style: style)
-        #expect(abs((focusSpot.x - Double(focus.x)) - (centerSpot.x - Double(center.x))) < 1e-9)
-        #expect(abs((focusSpot.y - Double(focus.y)) - (centerSpot.y - Double(center.y))) < 1e-9)
-    }
-
-    @MainActor
-    @Test func sweepPressTrackerTakesLatestLocationOnce() {
-        let tracker = SweepPressLocationTracker()
-        #expect(tracker.take() == nil)
-        tracker.record(CGPoint(x: 12, y: 34))
-        #expect(tracker.take() == CGPoint(x: 12, y: 34))
-        #expect(tracker.take() == nil)
-    }
-
-    @Test func clampedFocusStaysInsideSourceAndFallsBackWhenNil() {
-        let src = CGRect(x: 20, y: 760, width: 353, height: 54)
-        #expect(LiquidGlassWaveModel.clampedFocus(nil, in: src) == nil)
-        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: -10, y: 900), in: src) == CGPoint(x: 20, y: 814))
-        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: 100, y: 780), in: src) == CGPoint(x: 100, y: 780))
-        #expect(LiquidGlassWaveModel.clampedFocus(CGPoint(x: 500, y: 700), in: src) == CGPoint(x: 373, y: 760))
+        let wave = LiquidGlassWaveModel.waveFront(progress: 0.2, source: src, width: 393, height: 852, style: style)
+        #expect(wave.ox == Double(center.x) && wave.oy == Double(center.y))
     }
 
     @MainActor

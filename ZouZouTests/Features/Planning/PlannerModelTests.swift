@@ -430,6 +430,36 @@ struct PlannerModelTests {
         #expect(shown.map { $0.rounded() } == input.map { $0.rounded() })
     }
 
+    @Test func durationArcRulerClampsDisplayedValueAtBounds() {
+        #expect(DurationArcRuler.displayedValue(125, minimum: 10, maximum: 120) == 120)
+        #expect(DurationArcRuler.displayedValue(4, minimum: 10, maximum: 120) == 10)
+        #expect(DurationArcRuler.displayedValue(57.4, minimum: 10, maximum: 120) == 57.4)
+    }
+
+    @Test func durationRulerOverscrollStretchesExistingSideMoreWithDistance() {
+        // 边界刻度（delta == 0）留在指针下，不被越界拖拽带走。
+        #expect(DurationRulerTickLayout.xOffset(for: 0, overscroll: 5) == 0)
+
+        // 超过上限（overscroll > 0）：剩余刻度在左侧，越远向外拉得越多。
+        let nearBase = DurationRulerTickLayout.xOffset(for: -1)
+        let farBase = DurationRulerTickLayout.xOffset(for: -5)
+        let near = DurationRulerTickLayout.xOffset(for: -1, overscroll: 5)
+        let far = DurationRulerTickLayout.xOffset(for: -5, overscroll: 5)
+        #expect(near < nearBase)
+        #expect(far < farBase)
+        #expect(nearBase - near < farBase - far)
+
+        // 低于下限（overscroll < 0）：右侧对称地向右拉伸。
+        #expect(abs(DurationRulerTickLayout.xOffset(for: 5, overscroll: -5) + far) < 1e-9)
+        #expect(abs(DurationRulerTickLayout.xOffset(for: 1, overscroll: -5) + near) < 1e-9)
+
+        // 越界越多拉伸越大，并封顶在 rubberLimit。
+        let stronger = DurationRulerTickLayout.xOffset(for: -5, overscroll: 10)
+        let capped = DurationRulerTickLayout.xOffset(for: -5, overscroll: 30)
+        #expect(stronger < far)
+        #expect(capped == stronger)
+    }
+
     @Test func durationLinearTickStylePeaksSymmetricallyAtCenter() {
         let center = DurationLinearTickStyle.resolve(minute: 32, delta: 0)
         let near = DurationLinearTickStyle.resolve(minute: 34, delta: 2)

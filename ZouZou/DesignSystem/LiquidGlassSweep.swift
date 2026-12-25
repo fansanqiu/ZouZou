@@ -10,22 +10,6 @@ enum LiquidGlassSweepID: Hashable, Sendable {
     case custom(String)
 }
 
-/// 一次按下位置的共享存储：在 UIKit touchesBegan 时写入，Button action 触发时同步取出，
-/// 避免依赖 SwiftUI @State 刷新时机或手势与 Button 的触发顺序。
-@MainActor
-final class SweepPressLocationTracker {
-    private var location: CGPoint?
-
-    func record(_ location: CGPoint) {
-        self.location = location
-    }
-
-    func take() -> CGPoint? {
-        defer { location = nil }
-        return location
-    }
-}
-
 /// 触发按钮异步任务的结果：决定聚拢满 `1.5s` 后是发射蓝色粒子波浪揭开新画面，还是在 `0.22s` 内平滑回弹释放。
 enum LiquidGlassSweepOutcome: Equatable, Sendable {
     case reveal
@@ -118,13 +102,12 @@ final class LiquidGlassSweepCoordinator {
         activeHapticSourceID == id
     }
 
-    /// 以 `sourceID` 所锚定的按钮上的按下位置为原点（未提供时回退按钮中心）启动一轮全屏液态内聚与彩色粒子折射波浪过场。
+    /// 以 `sourceID` 所锚定的整颗按钮圆角矩形作为黑洞区域，启动一轮全屏液态内聚与彩色粒子折射波浪过场。
     /// 若当前已有过场在运行则返回 `false`；若系统开启了「减弱动态效果」且未配置 `reducedMotionTitle`，则直接在原位执行 `work`。
     @discardableResult
     func trigger(
         from sourceID: AnyHashable,
         fallbackSource: CGRect? = nil,
-        focus: CGPoint? = nil,
         settleDelay: Duration = .milliseconds(32),
         overlayOptions: LiquidGlassSweepOverlayOptions = .standard,
         prepareReveal: (@MainActor () async -> Bool)? = nil,
@@ -161,8 +144,7 @@ final class LiquidGlassSweepCoordinator {
                 oldImage: capture.image,
                 erasesSourceFromSnapshot: overlayOptions.erasesSourceFromSnapshot,
                 holdSourceClearOfWave: overlayOptions.holdsSourceClearOfWave,
-                isLight: capture.isLight,
-                focus: focus
+                isLight: capture.isLight
             )
             renderer = metalRenderer
         } else {
@@ -403,7 +385,6 @@ final class LiquidGlassSweepCoordinator {
 struct LiquidGlassSweepButton<Label: View>: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.locale) private var locale
-    @State private var pressTracker = SweepPressLocationTracker()
     let coordinator: LiquidGlassSweepCoordinator?
     let id: AnyHashable
     var settleDelay: Duration = .milliseconds(32)
@@ -432,11 +413,9 @@ struct LiquidGlassSweepButton<Label: View>: View {
 
     var body: some View {
         Button {
-            let focus = pressTracker.take()
             if let coordinator {
                 coordinator.trigger(
                     from: id,
-                    focus: focus,
                     settleDelay: settleDelay,
                     overlayOptions: LiquidGlassSweepOverlayOptions(language: language, locale: locale),
                     prepareReveal: prepareReveal,
@@ -452,7 +431,7 @@ struct LiquidGlassSweepButton<Label: View>: View {
         } label: {
             label()
         }
-        .liquidGlassSweepSource(coordinator, id: id, onPress: { pressTracker.record($0) })
+        .liquidGlassSweepSource(coordinator, id: id)
     }
 }
 
@@ -464,19 +443,16 @@ extension View {
         }
     }
 
-    /// 将任意自定义手势按钮或视图标记为液态玻璃聚拢与彩色粒子波浪的发射源；
-    /// `onPress` 在窗口层捕获按下位置，不依赖 SwiftUI Button 与手势的触发顺序。
+    /// 将任意自定义手势按钮或视图标记为液态玻璃聚拢与彩色粒子波浪的发射源。
     func liquidGlassSweepSource(
         _ coordinator: LiquidGlassSweepCoordinator?,
-        id: some Hashable,
-        onPress: ((CGPoint) -> Void)? = nil
+        id: some Hashable
     ) -> some View {
         background {
             if let coordinator {
                 StartTransitionSurface(
                     controller: coordinator.surface,
-                    role: .sourceID(AnyHashable(id)),
-                    onPress: onPress
+                    role: .sourceID(AnyHashable(id))
                 )
             }
         }

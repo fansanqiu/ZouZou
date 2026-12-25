@@ -394,6 +394,10 @@ struct SweepWaveUniforms {
     float4 behindLab;
     float4 palLab[9];
     float4 lumps[7];
+    // (nearScale, farScale, falloffPt, buttonCornerPt): 聚拢引力近端/远端缩放、过渡距离与按钮圆角
+    float4 pullProfile;
+    // (centerX, centerY, halfW, halfH): 作为黑洞区域的按钮矩形
+    float4 buttonRect;
 };
 
 struct WaveField {
@@ -604,10 +608,25 @@ fragment float4 sweepWaveMainFragment(
     if (u.lensFlag == 1) {
         float uw = w.d / max(u.lensWidth * (w.d > 0.0f ? 0.85f : 1.5f), 1e-3f);
         float lift = exp(-uw * uw);
-        float r = max(length(w.raw), 1.0f);
         float2 swollen = w.n * energy * u.amplitude * lift * held;
-        float2 inward = w.raw / r;
-        s = p - swollen + inward * gravity * exp(-r / 900.0f) * held;
+        // 黑洞区域是整颗按钮的圆角矩形：只拉拽矩形之外的画面，按钮本身尺寸与位置保持不变。
+        float2 buttonQ = p - u.buttonRect.xy;
+        float2 buttonHalf = max(u.buttonRect.zw, float2(1.0f));
+        float buttonCorner = clamp(u.pullProfile.w, 1.0f, min(buttonHalf.x, buttonHalf.y));
+        float2 innerHalf = max(buttonHalf - buttonCorner, float2(0.0f));
+        float2 nearest = clamp(buttonQ, -innerHalf, innerHalf);
+        float2 outwardVec = buttonQ - nearest;
+        float outwardLen = length(outwardVec);
+        float holeDist = 0.0f;
+        float2 holeOutward = float2(0.0f);
+        if (outwardLen > buttonCorner) {
+            holeDist = outwardLen - buttonCorner;
+            holeOutward = outwardVec / outwardLen;
+        }
+        // 入口处收弱、远端增强：径向比例从 0 平滑过渡到 1，避免近端被猛地抽走、远端几乎不动。
+        float radial = 1.0f - exp(-holeDist / max(u.pullProfile.z, 1.0f));
+        float pullScale = mix(u.pullProfile.x, u.pullProfile.y, radial);
+        s = p - swollen + holeOutward * gravity * pullScale * held;
     }
 
     // Progressive blur (waveBlurMask).

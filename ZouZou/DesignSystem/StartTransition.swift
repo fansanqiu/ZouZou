@@ -40,6 +40,8 @@ struct StartTransition: Equatable, Sendable {
         let waveProgress: Double
         let fadeOpacity: Double
         let triggersButtonPulse: Bool
+        /// 过场开始以来的真实经过时间（秒），用于让聚拢粒子在等待算路期间持续循环。
+        var elapsed: TimeInterval = 0
     }
 
     /// `SWEEP.gather = 1500ms`：最短聚拢时长。
@@ -230,7 +232,8 @@ struct StartTransition: Equatable, Sendable {
                 haze: 0,
                 waveProgress: 0,
                 fadeOpacity: fadeIn,
-                triggersButtonPulse: false
+                triggersButtonPulse: false,
+                elapsed: elapsed
             )
         }
 
@@ -244,7 +247,8 @@ struct StartTransition: Equatable, Sendable {
                 haze: releaseFromHaze * go,
                 waveProgress: 0,
                 fadeOpacity: 1,
-                triggersButtonPulse: false
+                triggersButtonPulse: false,
+                elapsed: elapsed
             )
         }
 
@@ -259,7 +263,8 @@ struct StartTransition: Equatable, Sendable {
                 haze: 1.0 * go,
                 waveProgress: progress,
                 fadeOpacity: 1,
-                triggersButtonPulse: true
+                triggersButtonPulse: true,
+                elapsed: elapsed
             )
         }
 
@@ -270,7 +275,8 @@ struct StartTransition: Equatable, Sendable {
             haze: current.haze,
             waveProgress: 0,
             fadeOpacity: 1,
-            triggersButtonPulse: false
+            triggersButtonPulse: false,
+            elapsed: elapsed
         )
     }
 

@@ -1,7 +1,8 @@
 import CoreHaptics
 import Foundation
 
-/// 时长刻度滚轮的触感档位：单数（每 1 分钟）、整数（每 10 分钟，含整小时）、边界、松手落位。
+/// 时长刻度滚轮的触感档位：单数（每 1 分钟）、整数（每 10 分钟，含整小时）、边界。
+/// 松手落位不单独成档，固定复用单数档。
 enum DurationRulerHapticTier: Equatable, Sendable {
     /// 单数刻度：每 1 分钟。
     case minute
@@ -9,8 +10,6 @@ enum DurationRulerHapticTier: Equatable, Sendable {
     case tenMinutes
     /// 拖到或撞到上下限。
     case boundary
-    /// 松手吸附到整分钟的落位。
-    case settle
 }
 
 struct DurationRulerHapticTuning: Equatable, Sendable {
@@ -20,17 +19,16 @@ struct DurationRulerHapticTuning: Equatable, Sendable {
     let fallbackIntensity: Double
 }
 
-/// 刻度滚轮的可调参数。默认值即当前固化参数；Debug 构建下可由 `DurationRulerHapticTuner` 覆盖。
+/// 刻度滚轮的触感参数，默认值即当前固化参数。
 struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
     struct Tier: Equatable, Codable, Sendable {
         var intensity: Double
         var sharpness: Double
     }
 
-    var minute = Tier(intensity: 0.32, sharpness: 0.55)
-    var tenMinutes = Tier(intensity: 0.70, sharpness: 0.75)
-    var boundary = Tier(intensity: 0.80, sharpness: 0.25)
-    var settle = Tier(intensity: 0.22, sharpness: 0.35)
+    var minute = Tier(intensity: 0.30, sharpness: 0.60)
+    var tenMinutes = Tier(intensity: 0.80, sharpness: 1.0)
+    var boundary = Tier(intensity: 1.0, sharpness: 1.0)
     /// 普通刻度的最小触发间隔（秒）。
     var minimumTickInterval: Double = 0.036
     /// 快滑时强度缩放到的比例。
@@ -40,25 +38,12 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
 
     static let current = DurationRulerHapticSettings()
 
-    /// B 预设：更轻、更脆、分档对比更强，用于和 A 做明显对比。
-    static let alternative: DurationRulerHapticSettings = {
-        var settings = DurationRulerHapticSettings()
-        settings.minute = Tier(intensity: 0.18, sharpness: 0.85)
-        settings.tenMinutes = Tier(intensity: 0.62, sharpness: 0.92)
-        settings.boundary = Tier(intensity: 0.95, sharpness: 0.35)
-        settings.settle = Tier(intensity: 0.12, sharpness: 0.20)
-        settings.minimumTickInterval = 0.025
-        settings.fastScale = 0.50
-        return settings
-    }()
-
     subscript(tier: DurationRulerHapticTier) -> Tier {
         get {
             switch tier {
             case .minute: minute
             case .tenMinutes: tenMinutes
             case .boundary: boundary
-            case .settle: settle
             }
         }
         set {
@@ -66,19 +51,8 @@ struct DurationRulerHapticSettings: Equatable, Codable, Sendable {
             case .minute: minute = newValue
             case .tenMinutes: tenMinutes = newValue
             case .boundary: boundary = newValue
-            case .settle: settle = newValue
             }
         }
-    }
-
-    /// 运行时生效的参数：Debug 构建读调试调节器，Release 构建固定为默认参数。
-    @MainActor
-    static var active: DurationRulerHapticSettings {
-        #if DEBUG
-        DurationRulerHapticTuner.shared.settings
-        #else
-        .current
-        #endif
     }
 }
 
@@ -100,12 +74,10 @@ enum DurationRulerHapticScore {
             DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .medium, fallbackIntensity: 0.85)
         case .boundary:
             DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .heavy, fallbackIntensity: 1.0)
-        case .settle:
-            DurationRulerHapticTuning(intensity: value.intensity, sharpness: value.sharpness, fallbackWeight: .light, fallbackIntensity: 0.4)
         }
     }
 
-    /// 速度越快，刻度触感越轻；边界与落位不随速度变化。
+    /// 速度越快，刻度触感越轻；边界不随速度变化。
     static func speedScale(for speed: Double, settings: DurationRulerHapticSettings = .current) -> Double {
         let x = min(1, max(0, (abs(speed) - slowSpeed) / (fastSpeed - slowSpeed)))
         return 1.0 - (1.0 - settings.fastScale) * x
@@ -113,7 +85,7 @@ enum DurationRulerHapticScore {
 
     static func scale(for tier: DurationRulerHapticTier, speed: Double, settings: DurationRulerHapticSettings = .current) -> Double {
         switch tier {
-        case .boundary, .settle: 1.0
+        case .boundary: 1.0
         case .minute, .tenMinutes: speedScale(for: speed, settings: settings)
         }
     }
@@ -143,7 +115,7 @@ enum DurationRulerHapticScore {
     }
 }
 
-/// 普通刻度限频：整数档位、边界和落位不受限，避免快滑时漏掉重要刻度。
+/// 普通刻度限频：整数档位和边界不受限，避免快滑时漏掉重要刻度。
 struct DurationRulerHapticThrottle: Equatable, Sendable {
     var minimumInterval: TimeInterval = DurationRulerHapticScore.minimumTickInterval
     private var lastTickTime: TimeInterval = -.infinity
@@ -157,7 +129,7 @@ struct DurationRulerHapticThrottle: Equatable, Sendable {
         case .tenMinutes:
             lastTickTime = time
             return true
-        case .boundary, .settle:
+        case .boundary:
             return true
         }
     }
@@ -191,7 +163,7 @@ final class DurationRulerHapticPlayer: DurationRulerHapticPlaying {
     }
 
     func play(_ tier: DurationRulerHapticTier, speed: Double) {
-        let settings = DurationRulerHapticSettings.active
+        let settings = DurationRulerHapticSettings.current
         let tuning = DurationRulerHapticScore.tuning(for: tier, settings: settings)
         let events = DurationRulerHapticScore.events(for: tier, speed: speed, settings: settings)
         if !coreDisabled, let coreEngine {
