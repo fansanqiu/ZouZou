@@ -5,11 +5,11 @@ date: 2026-12-13
 
 # 首启引导的完成与系统权限无关
 
-## 2026-12-23 现行实现
+## 2026-12-26 现行实现
 
-- **第二屏「开启定位」**请求使用期间的定位权限。获得定位授权后进入第三屏。拒绝或受限时停在第二屏并提示前往系统设置。[首启引导](../../ZouZou/Features/Onboarding/OnboardingView.swift)
-- **第三屏「开启返程提醒」**先保存引导完成标记，再请求通知权限。根视图根据完成标记显示主界面。通知允许或拒绝均可进入主界面。[引导测试](../../ZouZouTests/Features/Onboarding/OnboardingTests.swift)
-- **隐藏地图的到点提醒**在已授权时排定本机通知。通知权限尚未决定时，用户可从说明卡发起请求。系统已拒绝时继续提供界面内提醒，本机通知需在系统设置中授权。此条更新下文的再次询问约定。[到点提醒调度](../../ZouZou/Features/Navigation/HiddenMap/HiddenMapNotifications.swift)
+- **单屏欢迎「打开地图」**：首启引导精简为 1 屏，只做情绪铺垫，点主按钮即保存引导完成标记并切到主界面，不再在引导阶段请求定位或通知权限。[首启引导](../../ZouZou/Features/Onboarding/OnboardingView.swift) · [引导测试](../../ZouZouTests/Features/Onboarding/OnboardingTests.swift)
+- **定位权限按需触发**：首次点「去这里」或「回到原位」时由主界面触发使用期间定位授权；权限被拒或受限时在地图上方提供轻量玻璃胶囊提示，不再硬阻拦进入 App。[主界面](../../ZouZou/App/ContentView.swift)
+- **隐藏地图的到点提醒**在已授权时排定本机通知。通知权限尚未决定时，用户可从说明卡发起请求。系统已拒绝时继续提供界面内提醒，本机通知需在系统设置中授权。[到点提醒调度](../../ZouZou/Features/Navigation/HiddenMap/HiddenMapNotifications.swift)
 
 ## 背景
 
