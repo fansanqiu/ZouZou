@@ -198,7 +198,6 @@ struct SweepPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var revealed = false
     @State private var isRunning = false
-    @State private var showsGatherSettings = false
 
     private let fastID = LiquidGlassSweepID.custom("sweepPreviewFast")
     private let slowID = LiquidGlassSweepID.custom("sweepPreviewSlow")
@@ -219,18 +218,6 @@ struct SweepPreviewView: View {
                 .padding(.leading, 16)
                 .disabled(isRunning)
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: cancelID)
-        }
-        .overlay(alignment: .topTrailing) {
-            Button("参数") { showsGatherSettings = true }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .padding(.top, 8)
-                .padding(.trailing, 16)
-                .disabled(isRunning)
-        }
-        .sheet(isPresented: $showsGatherSettings) {
-            SweepGatherDebugPanel()
         }
     }
 
