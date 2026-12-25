@@ -216,14 +216,11 @@ final class LiquidGlassSweepMetalRenderer: NSObject, MTKViewDelegate {
         self.holdSourceClearOfWave = holdSourceClearOfWave
         self.isLight = isLight
 
-        var configured = LiquidGlassWaveModel.Style.colorfulCenter(
+        let configured = LiquidGlassWaveModel.Style.colorfulCenter(
             viewportSize: viewportSize,
             screenCornerRadiusPt: screenCornerRadius,
             isLight: isLight
         )
-        #if DEBUG
-        SweepGatherDebugTuner.shared.apply(to: &configured.style)
-        #endif
         self.waveStyle = configured.style
         self.waveScaleK = configured.scaleK
         self.nearBlurPt = min(LiquidGlassWaveModel.nearBlurPt, configured.style.blur * 0.5)

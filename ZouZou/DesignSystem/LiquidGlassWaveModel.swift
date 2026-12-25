@@ -54,10 +54,10 @@ enum LiquidGlassWaveModel {
         var pullNearScale: Double = 0.07
         var pullFarScale: Double = 4.0
         /// 径向分布从近端过渡到远端的特征距离（pt）。
-        var pullFalloff: Double = 900.0
-        var inhale: Double = 56.0
-        var gatherGlow: Double = 0.33
-        var gatherDots: Double = 1.0
+        var pullFalloff: Double = 1700.0
+        var inhale: Double = 120.0
+        var gatherGlow: Double = 0.0
+        var gatherDots: Double = 2.0
 
         var amplitude: Double = 34.0
         var lensWidth: Double = 150.0
@@ -85,13 +85,13 @@ enum LiquidGlassWaveModel {
 
         var orientation: Double = 0.5
 
-        var particleCount: Int = 96
+        var particleCount: Int = 200
         var particleSize: Double = 1.8
-        var particleReach: Double = 420.0
-        var particleFlight: Double = 44.0
+        var particleReach: Double = 800.0
+        var particleFlight: Double = 120.0
         var particleGap: Double = 24.0
         var particleLife: Double = 3.93
-        var particleSpread: Double = 1.0
+        var particleSpread: Double = 2.0
 
         var palette: Palette = .colorful
 

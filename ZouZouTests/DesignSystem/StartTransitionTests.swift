@@ -173,14 +173,14 @@ struct StartTransitionTests {
     @Test func colorfulWaveModelMatchesDistortionWavesDefaultsAndParticleCount() {
         let (style, k) = LiquidGlassWaveModel.Style.colorfulCenter(viewportSize: CGSize(width: 393, height: 852))
         #expect(abs(k - 1.0) < 1e-6)
-        #expect(style.particleCount == 96)
+        #expect(style.particleCount == 200)
         #expect(abs(style.duration - 3.93) < 1e-6)
         #expect(style.palette.ahead == SIMD3<Double>(255, 122, 182))
         #expect(style.palette.behind == SIMD3<Double>(90, 190, 255))
         #expect(abs(style.gatherDuration - StartTransition.gatherSeconds) < 1e-9)
 
         let particles = LiquidGlassWaveModel.makeParticles(style: style)
-        #expect(particles.count == 96)
+        #expect(particles.count == 200)
 
         let src = CGRect(x: 20, y: 760, width: 353, height: 54)
         let front = LiquidGlassWaveModel.waveFront(
@@ -244,7 +244,7 @@ struct StartTransitionTests {
         )
         #expect(mid.radius < start.radius && mid.radius > startRadius)
         #expect(mid.gravity > 0 && mid.gravity < style.pull)
-        #expect(mid.glow > 0)
+        #expect(abs(mid.glow - min(0.5 * max(style.gatherGlow, 0), 1) * 0.35) < 1e-9)
         #expect(mid.time > 0 && mid.time < style.gatherDuration)
 
         let end = LiquidGlassWaveModel.gatherFront(
