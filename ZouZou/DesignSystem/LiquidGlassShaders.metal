@@ -347,7 +347,7 @@ struct SweepWaveUniforms {
     // f1: (squash, time, energy, swell)
     // f2: (width, height, gravity, glow)
     // f3: (clearRadius, rim, tilt, ringFlag)
-    // f4: (hold, launchedFlag, hairClearRadius, pad)
+    // f4: (hold, launchedFlag, hairClearRadius, chromaGravity)
     float4 f0;
     float4 f1;
     float4 f2;
@@ -462,8 +462,39 @@ static inline float3 waveSide(
     constexpr sampler samp(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = clamp(s, float2(0.5f), size - 0.5f) / size;
     float3 col = a.sample(samp, uv).rgb;
-    if (tn > 0.0f) col = mix(col, b.sample(samp, uv).rgb, tn);
-    if (tf > 0.0f) col = mix(col, c.sample(samp, uv).rgb, tf);
+    if (tn > 0.002f) col = mix(col, b.sample(samp, uv).rgb, tn);
+    if (tf > 0.002f) col = mix(col, c.sample(samp, uv).rgb, tf);
+    return col;
+}
+
+// 5-sample 连续棱镜光谱权重（总和精确为 1.0，平底色不偏色，还原 DistortionWavesKit 吸入棱镜色散）。
+constant int kWaveSpectrumSamples = 5;
+constant float3 kWaveSpectrum[kWaveSpectrumSamples] = {
+    float3(0.571f, 0.000f, 0.000f),
+    float3(0.343f, 0.206f, 0.000f),
+    float3(0.086f, 0.588f, 0.086f),
+    float3(0.000f, 0.206f, 0.343f),
+    float3(0.000f, 0.000f, 0.571f),
+};
+
+static inline float3 waveSideSpectrum(
+    texture2d<float, access::sample> a,
+    texture2d<float, access::sample> b,
+    texture2d<float, access::sample> c,
+    float2 s,
+    float2 size,
+    float tn,
+    float tf,
+    float2 split
+) {
+    if (dot(split, split) < 0.0625f) {
+        return waveSide(a, b, c, s, size, tn, tf);
+    }
+    float3 col = float3(0.0f);
+    for (int i = 0; i < kWaveSpectrumSamples; i++) {
+        float along = float(i) / float(kWaveSpectrumSamples - 1) * 2.0f - 1.0f;
+        col += waveSide(a, b, c, s + split * along, size, tn, tf) * kWaveSpectrum[i];
+    }
     return col;
 }
 
@@ -481,19 +512,20 @@ static inline float3 waveSampleSides(
     float tf,
     float tnContent,
     float tfContent,
+    float2 contentSplit,
     int sameFlag,
     bool showRevealed,
     float cover
 ) {
     float3 col = float3(0.0f);
     if (sameFlag == 1) {
-        col = waveSide(c0, c1, c2, sContent, size, tnContent, tfContent);
+        col = waveSideSpectrum(c0, c1, c2, sContent, size, tnContent, tfContent, contentSplit);
     } else {
         if (showRevealed) {
             col = waveSide(r0, r1, r2, s, size, tn, tf);
         }
         if (cover > 0.0f) {
-            col = mix(col, waveSide(c0, c1, c2, sContent, size, tnContent, tfContent), cover);
+            col = mix(col, waveSideSpectrum(c0, c1, c2, sContent, size, tnContent, tfContent, contentSplit), cover);
         }
     }
     return col;
@@ -601,15 +633,13 @@ fragment float4 sweepWaveMainFragment(
     WaveField w = waveFieldAt(p, u);
     float energy = u.f1.z;
     float gravity = u.f2.z;
+    float chromaGravity = u.f4.w;
     float held = waveHeldAt(p, u.f0.xy, u.f4.x);
 
-    // ─── The two screens, through the swell (waveLens) ───
-    float2 s = p;
-    if (u.lensFlag == 1) {
-        float uw = w.d / max(u.lensWidth * (w.d > 0.0f ? 0.85f : 1.5f), 1e-3f);
-        float lift = exp(-uw * uw);
-        float2 swollen = w.n * energy * u.amplitude * lift * held;
-        // 黑洞区域是整颗按钮的圆角矩形：只拉拽矩形之外的画面，按钮本身尺寸与位置保持不变。
+    // 黑洞区域是整颗按钮的圆角矩形：吸力形变与吸入色散共用同一份到按钮边界的距离，按钮本身保持清晰静止。
+    float holeDist = 0.0f;
+    float2 holeOutward = float2(0.0f);
+    if (u.lensFlag == 1 || gravity > 0.0005f || chromaGravity > 0.0005f || u.letGoHaze > 0.0005f) {
         float2 buttonQ = p - u.buttonRect.xy;
         float2 buttonHalf = max(u.buttonRect.zw, float2(1.0f));
         float buttonCorner = clamp(u.pullProfile.w, 1.0f, min(buttonHalf.x, buttonHalf.y));
@@ -617,12 +647,18 @@ fragment float4 sweepWaveMainFragment(
         float2 nearest = clamp(buttonQ, -innerHalf, innerHalf);
         float2 outwardVec = buttonQ - nearest;
         float outwardLen = length(outwardVec);
-        float holeDist = 0.0f;
-        float2 holeOutward = float2(0.0f);
         if (outwardLen > buttonCorner) {
             holeDist = outwardLen - buttonCorner;
             holeOutward = outwardVec / outwardLen;
         }
+    }
+
+    // ─── The two screens, through the swell (waveLens) ───
+    float2 s = p;
+    if (u.lensFlag == 1) {
+        float uw = w.d / max(u.lensWidth * (w.d > 0.0f ? 0.85f : 1.5f), 1e-3f);
+        float lift = exp(-uw * uw);
+        float2 swollen = w.n * energy * u.amplitude * lift * held;
         // 入口处收弱、远端增强：径向比例从 0 平滑过渡到 1，避免近端被猛地抽走、远端几乎不动。
         float radial = 1.0f - exp(-holeDist / max(u.pullProfile.z, 1.0f));
         float pullScale = mix(u.pullProfile.x, u.pullProfile.y, radial);
@@ -637,10 +673,20 @@ fragment float4 sweepWaveMainFragment(
     float tf = glClamp01((blurRadius - u.nearBlur) / max(u.blur - u.nearBlur, 1e-3f));
     tf = tf * tf * (3.0f - 2.0f * tf);
 
-    // Content relaxation over letGo = 240ms at wave launch so frame 0 of wave is seamless with snap!
+    // 吸入阶段 5-sample 连续棱镜色散（仅由 gravity 驱动，起波后随 gravity 在 0.22s 内平滑消退，
+    // 不带波面 swollen 色散，保持起波干净；不叠加高强度高斯模糊，让五层光谱边缘保持清晰锐利）。
     float2 sContent = s;
     float tnContent = tn;
     float tfContent = tf;
+    float gatherBlur = 0.0f;
+    float2 gatherSplit = float2(0.0f);
+    if (chromaGravity > 0.0005f && holeDist > 0.0f) {
+        float edgeRamp = smoothstep(0.0f, 12.0f, holeDist);
+        float r = max(length(w.raw), 1.0f);
+        float aberration = mix(0.78f, 0.58f, u.light);
+        // 负号指向按钮中心：暖红/琥珀落于朝向按钮的内侧，冷蓝/紫落于远离按钮的外侧。
+        gatherSplit = -holeOutward * (chromaGravity * exp(-r / 240.0f) * edgeRamp * held * aberration);
+    }
     if (u.letGoGather > 0.0005f) {
         float2 dLet = s - u.letGoOrigin;
         float distLet = length(dLet);
@@ -651,12 +697,15 @@ fragment float4 sweepWaveMainFragment(
         moveLet *= smoothstep(float2(0.0f), max(float2(1.0f), 1.25f * abs(moveLet)), roomLet);
         sContent += moveLet;
         float scaleLet = clamp(u.letGoSpan / 600.0f, 0.25f, 1.0f);
-        float gatherBlur = u.letGoHaze * 16.0f * scaleLet * nearLet * nearLet
+        gatherBlur = u.letGoHaze * 16.0f * scaleLet * nearLet * nearLet
             * smoothstep(48.0f, 48.0f + 0.22f * u.letGoSpan, distLet) * withinLet;
+    }
+    if (gatherBlur > 0.0005f) {
         float effRadius = max(blurRadius, gatherBlur);
         float gtn = glClamp01(effRadius / max(u.nearBlur, 1e-3f));
         tnContent = max(tnContent, gtn * gtn * (3.0f - 2.0f * gtn));
-        float gtf = glClamp01((effRadius - u.nearBlur) / max(max(u.blur, 16.0f) - u.nearBlur, 1e-3f));
+        float farRange = max(max(u.blur, u.nearBlur + 0.001f) - u.nearBlur, 1e-3f);
+        float gtf = glClamp01((effRadius - u.nearBlur) / farRange);
         tfContent = max(tfContent, gtf * gtf * (3.0f - 2.0f * gtf));
     }
 
@@ -673,7 +722,7 @@ fragment float4 sweepWaveMainFragment(
     float own = u.floorOwn;
     if (own < 1.0f) {
         float moved = smoothstep(0.03f, 0.4f, length(s - p));
-        own = max(own, max(moved, smoothstep(0.0f, 0.6f, blurRadius)));
+        own = max(own, max(moved, smoothstep(0.0f, 0.6f, max(blurRadius, gatherBlur))));
         float kept = u.releaseDist > 0.0f ? smoothstep(-u.releaseDist - 40.0f, -u.releaseDist, w.d) : 1.0f;
         if (u.contentFlag == 1) {
             own = max(own, max(cover, kept));
@@ -686,6 +735,7 @@ fragment float4 sweepWaveMainFragment(
         col = waveSampleSides(
             uC0, uC1, uC2, uR0, uR1, uR2,
             s, sContent, u.size, tn, tf, tnContent, tfContent,
+            gatherSplit,
             u.sameFlag, showRevealed, cover
         );
     }

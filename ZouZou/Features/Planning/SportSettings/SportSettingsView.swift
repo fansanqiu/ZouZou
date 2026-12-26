@@ -16,9 +16,6 @@ struct SportSettingsView: View {
     @State private var appearedAt = Date.distantPast
     @State private var panelWidth: CGFloat = 0
     @State private var confirmSource: CGRect?
-    #if DEBUG
-    @State private var showsSweepPreview = false
-    #endif
 
     private var horizontalInset: CGFloat { panelWidth > 0 && panelWidth <= 320 ? 16 : 20 }
 
@@ -51,21 +48,9 @@ struct SportSettingsView: View {
                 .liquidGlassSweepCancelSource(sweepCoordinator, id: LiquidGlassSweepID.settingsBackCancel)
                 .accessibilityLabel(language.string("sport.close_settings", defaultValue: "关闭运动设置", table: "Planning"))
             }
-            #if DEBUG
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("过场预览") {
-                    showsSweepPreview = true
-                }
-            }
-            #endif
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .onAppear { appearedAt = .now }
-        #if DEBUG
-        .fullScreenCover(isPresented: $showsSweepPreview) {
-            SweepPreviewView(sweepCoordinator: sweepCoordinator)
-        }
-        #endif
     }
 
     private var settingsContent: some View {
@@ -190,112 +175,3 @@ struct SportSettingsView: View {
             .accessibilityHidden(true)
     }
 }
-
-#if DEBUG
-/// 临时过场预览页（仅 Debug）：不走真实算路，反复触发运动设置「开始」后的聚拢 + 彩色波浪过场，方便调参对比。
-struct SweepPreviewView: View {
-    let sweepCoordinator: LiquidGlassSweepCoordinator?
-    @Environment(\.dismiss) private var dismiss
-    @State private var revealed = false
-    @State private var isRunning = false
-
-    private let fastID = LiquidGlassSweepID.custom("sweepPreviewFast")
-    private let slowID = LiquidGlassSweepID.custom("sweepPreviewSlow")
-    private let cancelID = LiquidGlassSweepID.custom("sweepPreviewCancel")
-
-    var body: some View {
-        ZStack {
-            background
-            controls
-        }
-        .ignoresSafeArea()
-        .overlay(alignment: .topLeading) {
-            Button("关闭") { dismiss() }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .padding(.top, 8)
-                .padding(.leading, 16)
-                .disabled(isRunning)
-                .liquidGlassSweepCancelSource(sweepCoordinator, id: cancelID)
-        }
-    }
-
-    private var background: some View {
-        ZStack {
-            LinearGradient(
-                colors: revealed
-                    ? [Color(red: 0.05, green: 0.35, blue: 0.75), Color(red: 0.10, green: 0.65, blue: 0.75)]
-                    : [Color(red: 0.85, green: 0.45, blue: 0.20), Color(red: 0.70, green: 0.25, blue: 0.50)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(spacing: 12) {
-                Image(systemName: revealed ? "location.north.line.fill" : "figure.walk")
-                    .font(.system(size: 72, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                Text(revealed ? "模拟导航页" : "模拟运动设置")
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(.white)
-                Text(revealed ? "路线、转向卡与底部面板就位后的画面" : "点击下方按钮开始过场")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.8))
-            }
-            .offset(y: -110)
-        }
-    }
-
-    private var controls: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            Text("反复播放 1.5 秒聚拢 + 3.93 秒彩色波浪")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.85))
-            startButton(id: fastID, title: "开始（快速算路）", workDelay: 0.5)
-            startButton(id: slowID, title: "开始（慢速 6 秒）", workDelay: 6)
-        }
-        .padding(.horizontal, 32)
-        .padding(.bottom, 48)
-    }
-
-    private func startButton(id: LiquidGlassSweepID, title: String, workDelay: TimeInterval) -> some View {
-        Button {
-            trigger(from: id, workDelay: workDelay)
-        } label: {
-            Text(title)
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.glassProminent)
-        .controlSize(.large)
-        .disabled(isRunning || sweepCoordinator == nil)
-        .liquidGlassSweepSource(sweepCoordinator, id: id)
-    }
-
-    private func trigger(from id: LiquidGlassSweepID, workDelay: TimeInterval) {
-        guard let sweepCoordinator, !sweepCoordinator.isRunning else { return }
-        isRunning = true
-        let started = sweepCoordinator.trigger(
-            from: id,
-            settleDelay: .zero,
-            overlayOptions: LiquidGlassSweepOverlayOptions(
-                cancelAnchorID: cancelID,
-                language: .simplifiedChinese
-            ),
-            prepareReveal: {
-                revealed.toggle()
-                try? await Task.sleep(for: .milliseconds(80))
-                return true
-            },
-            onComplete: { _ in
-                isRunning = false
-            },
-            work: {
-                try? await Task.sleep(for: .seconds(workDelay))
-                return .reveal
-            }
-        )
-        if !started { isRunning = false }
-    }
-}
-#endif

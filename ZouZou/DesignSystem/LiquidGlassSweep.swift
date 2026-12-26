@@ -307,7 +307,8 @@ final class LiquidGlassSweepCoordinator {
                     }
                     if let capture = presentation.capture,
                        let revealedImage = surface.captureRevealedWindow(matching: capture) {
-                        presentation.renderer?.setRevealedImage(revealedImage)
+                        await presentation.renderer?.setRevealedImageAsync(revealedImage)
+                        guard !Task.isCancelled, activePresentation === presentation else { return }
                     }
                     presentation.transition.navigationPresented(at: .now)
                 }
@@ -343,7 +344,7 @@ final class LiquidGlassSweepCoordinator {
                 break
             }
 
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(8))
         }
     }
 
@@ -365,6 +366,8 @@ final class LiquidGlassSweepCoordinator {
 
         if fadeOut {
             presentation.frozenAt = .now
+        } else {
+            presentation.renderer?.stopRendering()
         }
         let completion = activeCompletionHandler
         activeCancelHandler = nil

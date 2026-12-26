@@ -13,8 +13,8 @@ enum StartTransitionHapticScore {
     /// 等待算路时的保持节拍周期。
     static let holdCycleDuration: TimeInterval = 0.32
     static let reducedHoldCycleDuration: TimeInterval = 0.2
-    /// 聚拢最后一拍略早于 1.5s 到点，给起波爆发留出收口。
-    static let rampTailLead: TimeInterval = 0.08
+    /// 聚拢最后一拍略早于 1.5s 到点，给起波爆发留出利落的短促静默收口，放大爆发对比度。
+    static let rampTailLead: TimeInterval = 0.11
 
     // MARK: - 蓄力：密集轻敲逐渐加重
 
@@ -35,10 +35,10 @@ enum StartTransitionHapticScore {
         let end = duration - lead
         return (0..<count).map { index in
             let x = Double(index) / Double(count - 1)
-            // 指数分布：前段敲击密集，越到后面间隔越松，像鼓点渐强。
+            // 指数分布：前段敲击密集，越到后面间隔越松，末拍控制在 0.62 为起波满强度爆发留足反差。
             let time = end * pow(x, 1.25)
-            let intensity = 0.12 + 0.68 * pow(x, 1.5)
-            let sharpness = 0.35 + 0.35 * x
+            let intensity = 0.10 + 0.52 * pow(x, 1.5)
+            let sharpness = 0.30 + 0.32 * x
             return HapticEvent(time: time, intensity: intensity, sharpness: sharpness)
         }
     }
@@ -55,8 +55,8 @@ enum StartTransitionHapticScore {
 
     static func holdCycle(period: TimeInterval) -> [HapticEvent] {
         [
-            HapticEvent(time: 0, intensity: 0.78, sharpness: 0.62),
-            HapticEvent(time: period * 0.45, intensity: 0.52, sharpness: 0.48),
+            HapticEvent(time: 0, intensity: 0.60, sharpness: 0.56),
+            HapticEvent(time: period * 0.45, intensity: 0.40, sharpness: 0.42),
         ]
     }
 
@@ -72,12 +72,13 @@ enum StartTransitionHapticScore {
 
     private static func burst(scale: Double) -> [HapticEvent] {
         [
-            // 炸开：最重最锐的一击，叠一层短促低频余震。
-            HapticEvent(time: 0, intensity: 1.0, sharpness: 0.92),
-            HapticEvent(time: 0, intensity: 0.9, sharpness: 0.25, duration: 0.16 * scale),
+            // 炸开：满强度锐利主击 + 紧贴双连闷重击 + 满强度带持续力的低频轰鸣余震。
+            HapticEvent(time: 0, intensity: 1.0, sharpness: 0.96),
+            HapticEvent(time: 0, intensity: 1.0, sharpness: 0.22, duration: 0.22 * scale, sustained: 0.45),
+            HapticEvent(time: 0.028 * scale, intensity: 1.0, sharpness: 0.35),
             // 快速回拢：在视觉 0.24s 松手窗口内迅速收住的两拍。
-            HapticEvent(time: 0.09 * scale, intensity: 0.46, sharpness: 0.3),
-            HapticEvent(time: 0.17 * scale, intensity: 0.22, sharpness: 0.15),
+            HapticEvent(time: 0.11 * scale, intensity: 0.48, sharpness: 0.28),
+            HapticEvent(time: 0.19 * scale, intensity: 0.22, sharpness: 0.14),
         ]
     }
 

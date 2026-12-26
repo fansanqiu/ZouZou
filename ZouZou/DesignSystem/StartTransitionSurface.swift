@@ -152,19 +152,36 @@ final class StartTransitionSurfaceController {
 
     /// Captures the live underlying app window (after Navigation has mounted underneath `OverlayWindow`).
     /// Because `OverlayWindow` is a separate `UIWindow`, `window.drawHierarchy` captures only the clean Navigation screen!
+    /// 新画面仅在移动折射波带内短时可见（波后立即露出真实 3x 导航窗口），按最高 2x 采样可减少约 56% 像素开销，
+    /// 并优先走 `afterScreenUpdates: false` 避开同步 CoreAnimation 提交卡顿，未完成时再兜底 `true`。
     func captureRevealedWindow(matching initial: StartTransitionCapture) -> UIImage? {
         guard let (window, _, geometry) = currentSurface(),
               geometry == initial.geometry else { return nil }
-        return renderWindowImage(window: window, geometry: geometry, afterScreenUpdates: true)
+        let captureScale = min(geometry.scale, 2.0)
+        if let fast = renderWindowImage(
+            window: window,
+            geometry: geometry,
+            scaleOverride: captureScale,
+            afterScreenUpdates: false
+        ) {
+            return fast
+        }
+        return renderWindowImage(
+            window: window,
+            geometry: geometry,
+            scaleOverride: captureScale,
+            afterScreenUpdates: true
+        )
     }
 
     private func renderWindowImage(
         window: UIWindow,
         geometry: StartTransitionWindowGeometry,
+        scaleOverride: CGFloat? = nil,
         afterScreenUpdates: Bool = false
     ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = geometry.scale
+        format.scale = scaleOverride ?? geometry.scale
         format.opaque = true
         var complete = false
         let image = UIGraphicsImageRenderer(bounds: geometry.bounds, format: format).image { ctx in

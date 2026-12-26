@@ -51,10 +51,10 @@ enum LiquidGlassWaveModel {
         var gatherDuration: TimeInterval = StartTransition.gatherSeconds
         var pull: Double = 24.0
         /// 聚拢引力的径向分布：入口处（近端）与远端分别乘的缩放，避免近端过猛、远端几乎不动。
-        var pullNearScale: Double = 0.07
+        var pullNearScale: Double = 0.4
         var pullFarScale: Double = 4.0
         /// 径向分布从近端过渡到远端的特征距离（pt）。
-        var pullFalloff: Double = 1700.0
+        var pullFalloff: Double = 3000.0
         var inhale: Double = 120.0
         var gatherGlow: Double = 0.0
         var gatherDots: Double = 2.0

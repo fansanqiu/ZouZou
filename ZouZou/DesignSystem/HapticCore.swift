@@ -2,18 +2,26 @@ import CoreHaptics
 import Foundation
 import UIKit
 
-/// 单个触感事件：`duration == 0` 为瞬态敲击，`duration > 0` 为带衰减的连续震动。
+/// 单个触感事件：`duration == 0` 为瞬态敲击，`duration > 0` 为连续震动（`sustained` 控制衰减前的持续力度）。
 struct HapticEvent: Equatable, Sendable {
     let time: TimeInterval
     let intensity: Double
     let sharpness: Double
     let duration: TimeInterval
+    let sustained: Double
 
-    init(time: TimeInterval = 0, intensity: Double, sharpness: Double, duration: TimeInterval = 0) {
+    init(
+        time: TimeInterval = 0,
+        intensity: Double,
+        sharpness: Double,
+        duration: TimeInterval = 0,
+        sustained: Double = 0
+    ) {
         self.time = time
         self.intensity = min(1, max(0, intensity))
         self.sharpness = min(1, max(0, sharpness))
         self.duration = max(0, duration)
+        self.sustained = min(1, max(0, sustained))
     }
 }
 
@@ -97,8 +105,9 @@ final class HapticCoreEngine {
             ]
             if event.duration > 0 {
                 parameters.append(CHHapticEventParameter(parameterID: .attackTime, value: 0.004))
-                parameters.append(CHHapticEventParameter(parameterID: .decayTime, value: Float(event.duration * 0.8)))
-                parameters.append(CHHapticEventParameter(parameterID: .sustained, value: 0))
+                let decayRatio = 0.8 - 0.35 * event.sustained
+                parameters.append(CHHapticEventParameter(parameterID: .decayTime, value: Float(event.duration * decayRatio)))
+                parameters.append(CHHapticEventParameter(parameterID: .sustained, value: Float(event.sustained)))
                 return CHHapticEvent(
                     eventType: .hapticContinuous,
                     parameters: parameters,
