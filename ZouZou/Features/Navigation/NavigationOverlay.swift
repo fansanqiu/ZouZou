@@ -142,6 +142,7 @@ extension View {
 /// 回到当前位置：跟随 ↔ 全路段总览；手动拖开后点一下回到跟随。
 struct NavigationLocateButton: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let mode: NavigationCameraMachine.Mode
     let action: () -> Void
 
@@ -150,6 +151,8 @@ struct NavigationLocateButton: View {
             Image(systemName: mode.locateSymbol)
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.primary)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(.standard(reduceMotion: reduceMotion), value: mode.locateSymbol)
                 .frame(width: NavigationRoundButton.iconSize, height: NavigationRoundButton.iconSize)
         }
         .mapGlassCircleButton()
