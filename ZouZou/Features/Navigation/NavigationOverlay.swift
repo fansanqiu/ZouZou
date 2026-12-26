@@ -195,8 +195,6 @@ struct NavigationPanelContent: View {
     let finish: () -> Void
     /// 收起 / 展开由外层 sheet 档位决定，用于控制按钮区的可点状态与无障碍可见性。
     let isExpanded: Bool
-    /// 跟手展开进度（0 = 收起，1 = 展开），逐帧驱动按钮区纯渐显。
-    var expandProgress: CGFloat? = nil
     /// 读数区自然高：量出来交给外层算档位（设计 §3.1 两档取较大者）。
     var onReadingsHeight: (CGFloat) -> Void = { _ in }
     /// 按钮区自然高：「换一条」+「结束」，展开时才有。
@@ -223,20 +221,16 @@ struct NavigationPanelContent: View {
         NavigationPanelPolicy.showsRefresh(isExpanded: true, state: navigation.state)
     }
 
-    private var actionsOpacity: CGFloat {
-        let progress = expandProgress ?? (isExpanded ? 1 : 0)
-        return NavigationPanelLayout.actionsOpacity(forProgress: progress)
-    }
-
-    /// 正常字号下常驻按钮容器，随面板底边自然掀出/遮住，避免松手才插入导致闪烁；
+    /// 正常字号下常驻按钮容器且始终保持不透明，靠收起档下方的读数槽高把按钮推到收起底边之外，
+    /// 展开时随 sheet 底边自然掀出，避免对 iOS 26 液态玻璃按钮做透明度动画触发闪烁；
     /// 仅在超大字号封顶滚动且完全收起时移除，避免挤压读数滚动区。
     private var mountsActions: Bool {
-        readingsHeightLimit == nil || isExpanded || actionsOpacity > 0.001
+        readingsHeightLimit == nil || isExpanded
     }
 
     var body: some View {
         // 用柔性容器承接 sheet 当前实际高度，再把内容顶对齐叠放上去：
-        // 避免常驻的 actions 把内容撑高到 206pt 超过 92pt 收起档，导致 UIHostingController 垂直居中把三列指标顶出上沿。
+        // 避免常驻的 actions 把内容撑高超过 92pt 收起档，导致 UIHostingController 垂直居中把三列指标顶出上沿。
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
@@ -245,7 +239,6 @@ struct NavigationPanelContent: View {
 
                     if mountsActions {
                         actions
-                            .opacity(actionsOpacity)
                             .allowsHitTesting(isExpanded)
                             .accessibilityHidden(!isExpanded)
                     }
@@ -305,6 +298,8 @@ struct NavigationPanelContent: View {
             }
         } else {
             block
+                // 常规字号下用最小槽高把按钮顶边推到收起档 92pt 之下，收起态不露边，展开时自然掀出。
+                .frame(minHeight: usesRows ? nil : NavigationPanelLayout.collapsedReadingsSlotHeight, alignment: .top)
         }
     }
 
@@ -337,7 +332,7 @@ struct NavigationPanelContent: View {
         let remainingSeconds = remainingSeconds()
         return VStack(spacing: 0) {
             row(
-                title: language.navigationString("nav.panel.arrival", "到达时刻"),
+                title: language.navigationString("nav.panel.arrival", "到达"),
                 value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
                 accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
@@ -364,7 +359,7 @@ struct NavigationPanelContent: View {
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 8)
             Text(value)
-                .font(.title3.bold())
+                .font(.system(.title3, design: .rounded, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
         }
@@ -398,7 +393,7 @@ struct NavigationPanelContent: View {
         return HStack(spacing: 0) {
             stat(
                 value: NavigationPanelMetrics.arrivalText(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale),
-                title: language.navigationString("nav.panel.arrival", "到达时刻"),
+                title: language.navigationString("nav.panel.arrival", "到达"),
                 accessibility: NavigationPanelMetrics.arrivalLabel(now: now, remainingSeconds: remainingSeconds, language: language, locale: locale)
             )
             stat(
@@ -461,7 +456,7 @@ struct NavigationPanelContent: View {
     private func stat(value: String, title: String, accessibility: String) -> some View {
         VStack(alignment: .center, spacing: 2) {
             Text(value)
-                .font(.title.bold())
+                .font(.system(.title, design: .rounded, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

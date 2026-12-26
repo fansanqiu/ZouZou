@@ -781,37 +781,37 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "到达时刻"
+            "value": "到达"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "抵達時間"
+            "value": "抵達"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrival time"
+            "value": "Arrival"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "到着時刻"
+            "value": "到着"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hora de llegada"
+            "value": "Llegada"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hora de chegada"
+            "value": "Chegada"
           }
         }
       }
