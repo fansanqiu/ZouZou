@@ -12,11 +12,12 @@ struct StartTransitionHapticsTests {
         #expect(events.first!.time == 0)
         #expect(events.map(\.time) == events.map(\.time).sorted())
 
-        // 第一拍轻、最后一拍接近爆发前的最重档，强度全程单调不减。
+        // 第一拍轻、最后一拍控制在中等偏重，为起波 1.0 满强度爆发留足反差，强度全程单调不减。
         let first = events[0]
         let last = events[events.count - 1]
         #expect(first.intensity < 0.2)
-        #expect(last.intensity > 0.75)
+        #expect(last.intensity > 0.55)
+        #expect(last.intensity < 0.70)
         #expect(zip(events, events.dropFirst()).allSatisfy { pair in
             pair.0.intensity <= pair.1.intensity
         })
@@ -60,11 +61,14 @@ struct StartTransitionHapticsTests {
         let events = StartTransitionHapticScore.burst()
         let burstAtZero = events.filter { $0.time == 0 }
         #expect(burstAtZero.contains { $0.intensity == 1.0 && $0.duration == 0 })
-        #expect(burstAtZero.contains { $0.duration > 0 })
+        #expect(burstAtZero.contains { $0.intensity == 1.0 && $0.duration > 0 && $0.sustained > 0 })
 
-        let recoil = events.filter { $0.time > 0 }
+        let doublePunch = events.filter { $0.time > 0 && $0.time <= 0.04 }
+        #expect(doublePunch.contains { $0.intensity == 1.0 && $0.duration == 0 })
+
+        let recoil = events.filter { $0.time > 0.04 }
         #expect(!recoil.isEmpty)
-        #expect(recoil.allSatisfy { $0.intensity < burstAtZero[0].intensity })
+        #expect(recoil.allSatisfy { $0.intensity < 1.0 })
         #expect(recoil.last!.time <= StartTransition.letGoSeconds)
         #expect(recoil.map(\.intensity) == recoil.map(\.intensity).sorted(by: >))
     }
@@ -102,7 +106,7 @@ struct StartTransitionHapticsTests {
             StartTransitionHapticScore.impactWeight(for: $0.intensity)
         }
         #expect(weights.first == .light)
-        #expect(weights.last == .heavy)
+        #expect(weights.last == .medium)
     }
 
     // MARK: - 协调器接入

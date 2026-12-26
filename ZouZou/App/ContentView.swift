@@ -729,7 +729,7 @@ struct ContentView: View {
         navigation.clearError()
     }
 
-    private func depart(on route: RouteCandidate) {
+    private func depart(on route: RouteCandidate, defersInitialAnnouncement: Bool = false) {
         guard let context = model.navigationContext(for: route) else { return }
         model.selectRoute(route)
         activeContext = context
@@ -737,7 +737,11 @@ struct ContentView: View {
         navigationCamera = NavigationCameraMachine()
         navigationGestureEnds = 0
         navigationPanel.collapse()
-        navigation.start(context: context, currentLocation: model.preciseOrigin)
+        navigation.start(
+            context: context,
+            currentLocation: model.preciseOrigin,
+            defersInitialAnnouncement: defersInitialAnnouncement
+        )
     }
 
     private func chooseDestination(_ place: Place) {
@@ -912,6 +916,9 @@ struct ContentView: View {
             // 系统按钮留在快照里随画面一同聚拢，不再叠一层自定义保留按钮。
             overlayOptions: LiquidGlassSweepOverlayOptions(
                 cancelAnchorID: LiquidGlassSweepID.settingsBackCancel,
+                onWaveStart: { _ in
+                    navigation.beginDeferredInitialAnnouncement()
+                },
                 language: planningLanguage,
                 locale: locale
             ),
@@ -927,6 +934,8 @@ struct ContentView: View {
                 case .revealed:
                     if !didMountNavigation, let route = model.selectedRoute {
                         withoutStartAnimation { depart(on: route) }
+                    } else {
+                        navigation.beginDeferredInitialAnnouncement()
                     }
                 case .cancelled:
                     break
@@ -986,14 +995,14 @@ struct ContentView: View {
         }
         await sweepCoordinator.surface.dismissPresentedSheetImmediatelyIfNeeded()
         if !isWideLayout {
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(8))
         }
 
         var mounted = false
         UIView.performWithoutAnimation {
             withoutStartAnimation {
                 if let route = model.selectedRoute {
-                    depart(on: route)
+                    depart(on: route, defersInitialAnnouncement: usesSweep)
                     mounted = navigation.isActive
                 }
             }
@@ -1007,6 +1016,10 @@ struct ContentView: View {
             if isWideLayout || (geometry.navigationPanelSettled && geometry.readingsHeight > 0 && panelVisible) {
                 break
             }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        // 给 CoreAnimation 一帧时间提交刚就位的导航面板，让随后截屏可直接命中无阻塞路径。
+        if !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(16))
         }
         return true

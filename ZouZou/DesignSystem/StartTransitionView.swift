@@ -6,10 +6,14 @@ import UIKit
 @MainActor
 @Observable
 final class StartTransitionPresentation {
-    var transition: StartTransition
+    var transition: StartTransition {
+        didSet { renderer?.syncTransition(transition, frozenAt: frozenAt) }
+    }
     var didMountNavigation = false
     var didTriggerButtonPulse = false
-    var frozenAt: Date?
+    var frozenAt: Date? {
+        didSet { renderer?.syncTransition(transition, frozenAt: frozenAt) }
+    }
 
     let capture: StartTransitionCapture?
     let renderer: LiquidGlassSweepMetalRenderer?
@@ -35,20 +39,7 @@ final class StartTransitionPresentation {
         self.onWavePulse = onWavePulse
         self.reducedMotionTitle = reducedMotionTitle
 
-        renderer?.frameProvider = { [weak self] in
-            guard let self else {
-                return StartTransition.FrameState(
-                    mode: .reducedFade,
-                    gather: 0,
-                    haze: 0,
-                    waveProgress: 0,
-                    fadeOpacity: 0,
-                    triggersButtonPulse: false
-                )
-            }
-            let now = self.frozenAt ?? .now
-            return self.transition.frame(at: now)
-        }
+        renderer?.syncTransition(transition, frozenAt: nil)
     }
 
     func triggerWavePulseIfNeeded(at now: Date) {

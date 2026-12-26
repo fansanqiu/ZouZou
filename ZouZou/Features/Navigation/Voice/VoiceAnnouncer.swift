@@ -212,22 +212,24 @@ enum SystemSpeechVoice {
         return nil
     }
 
-    /// 真机上的系统语音列表。
+    /// 真机上的系统语音列表（首次读取后缓存，避免每次播报重复跨进程枚举阻塞主线程）。
+    private static let cachedSystemEntries: [Entry] = AVSpeechSynthesisVoice.speechVoices().map { voice in
+        Entry(
+            identifier: voice.identifier,
+            language: voice.language,
+            quality: {
+                switch voice.quality {
+                case .premium: .premium
+                case .enhanced: .enhanced
+                default: .system
+                }
+            }(),
+            isSystemBundled: voice.identifier.hasPrefix("com.apple.")
+        )
+    }
+
     static func systemEntries() -> [Entry] {
-        AVSpeechSynthesisVoice.speechVoices().map { voice in
-            Entry(
-                identifier: voice.identifier,
-                language: voice.language,
-                quality: {
-                    switch voice.quality {
-                    case .premium: .premium
-                    case .enhanced: .enhanced
-                    default: .system
-                    }
-                }(),
-                isSystemBundled: voice.identifier.hasPrefix("com.apple.")
-            )
-        }
+        cachedSystemEntries
     }
 }
 

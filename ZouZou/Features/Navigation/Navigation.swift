@@ -340,6 +340,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     @ObservationIgnored var refreshGeneration = 0
     /// 每次取消或发起重算递增；旧任务结束时只在代数一致时才清理引用、写入状态。
     @ObservationIgnored private var rerouteGeneration = 0
+    /// 过场挂载导航时延后到起波后执行的开场语音与音频会话激活，避免切换瞬间阻塞主线程。
+    @ObservationIgnored private var pendingInitialAnnouncement: (() -> Void)?
+    @ObservationIgnored private var deferredAnnouncementTask: Task<Void, Never>?
 
     init(
         usesSystemServices: Bool = true,
@@ -367,7 +370,12 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
     /// 已走到的路线点下标；总览只框还没走过的那一段。
     var passedShapeIndex: Int { progressShapeIndex }
 
-    func start(context: NavigationContext, currentLocation: Coordinate?, now: Date = .now) {
+    func start(
+        context: NavigationContext,
+        currentLocation: Coordinate?,
+        now: Date = .now,
+        defersInitialAnnouncement: Bool = false
+    ) {
         guard let currentLocation else {
             failure = .locationUnavailable
             return
@@ -383,6 +391,9 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
 
         cancelReroute()
         resetRefresh()
+        deferredAnnouncementTask?.cancel()
+        deferredAnnouncementTask = nil
+        pendingInitialAnnouncement = nil
         arrivalCount = 0
         route = context.route
         origin = context.origin
@@ -420,23 +431,48 @@ final class NavigationController: NSObject, @preconcurrency CLLocationManagerDel
             locationManager.showsBackgroundLocationIndicator = true
             locationManager.startUpdatingLocation()
         }
-        do {
-            try announcer.prepareForAnnouncements()
-        } catch {
-            failure = .audioInitialization
+        let firstStep = steps.first
+        let activityForSpeech = context.activity
+        let triggerInitialAnnouncement: @MainActor () -> Void = { [weak self] in
+            guard let self, self.isActive else { return }
+            do {
+                try self.announcer.prepareForAnnouncements()
+            } catch {
+                self.failure = .audioInitialization
+            }
+            if firstStep?.kind == .syntheticStart {
+                self.speak(self.language.navigationStart(for: activityForSpeech))
+            } else if let instruction = firstStep?.maneuverInstruction {
+                self.speakManeuver(instruction)
+            } else {
+                self.speak(self.language.navigationString("nav.start", "开始导航"))
+            }
         }
-        if steps.first?.kind == .syntheticStart {
-            speak(language.navigationStart(for: context.activity))
-        } else if let instruction = steps.first?.maneuverInstruction {
-            speakManeuver(instruction)
+        if defersInitialAnnouncement {
+            pendingInitialAnnouncement = triggerInitialAnnouncement
         } else {
-            speak(language.navigationString("nav.start", "开始导航"))
+            triggerInitialAnnouncement()
         }
         NavigationLog.route(context.route.coordinates)
         rememberRoute(context.route)
     }
 
+    /// 过场起波后再触发音频会话激活与开场语音，避开遮罩切页阶段的主线程阻塞。
+    func beginDeferredInitialAnnouncement() {
+        guard let action = pendingInitialAnnouncement else { return }
+        pendingInitialAnnouncement = nil
+        deferredAnnouncementTask?.cancel()
+        deferredAnnouncementTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled, self?.isActive == true else { return }
+            action()
+        }
+    }
+
     func stop(preservingArrivalAnnouncement: Bool = false) {
+        deferredAnnouncementTask?.cancel()
+        deferredAnnouncementTask = nil
+        pendingInitialAnnouncement = nil
         cancelReroute()
         resetRefresh()
         arrivalCount = 0
