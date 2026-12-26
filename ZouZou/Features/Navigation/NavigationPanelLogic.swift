@@ -17,7 +17,7 @@ enum NavigationPanelMetrics {
         calendar.date(byAdding: .minute, value: remainingMinutes(seconds: remainingSeconds), to: now) ?? now
     }
 
-    /// 按所选语言显示到达时刻，简体中文采用 24 小时制。
+    /// 所有语言统一采用 24 小时制（HH:mm）显示到达时刻。
     static func arrivalText(
         now: Date,
         remainingSeconds: TimeInterval,
@@ -26,11 +26,6 @@ enum NavigationPanelMetrics {
         locale: Locale? = nil
     ) -> String {
         let date = arrivalDate(now: now, remainingSeconds: remainingSeconds, calendar: calendar)
-        let locale = locale ?? language.locale
-        if language != .simplifiedChinese || locale != language.locale {
-            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
-                                                   calendar: calendar, timeZone: calendar.timeZone))
-        }
         return String(format: "%02d:%02d",
                       calendar.component(.hour, from: date),
                       calendar.component(.minute, from: date))

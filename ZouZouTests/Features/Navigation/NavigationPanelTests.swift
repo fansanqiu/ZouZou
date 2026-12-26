@@ -34,6 +34,18 @@ struct NavigationPanelTests {
         ) == "00:09")
     }
 
+    @Test func arrivalUses24HourClockAcrossLanguagesAndLocales() {
+        let usLocale = Locale(identifier: "en_US")
+        #expect(NavigationPanelMetrics.arrivalText(
+            now: time(16, 55), remainingSeconds: 19 * 60, calendar: calendar,
+            language: .english, locale: usLocale
+        ) == "17:14")
+        #expect(NavigationPanelMetrics.arrivalText(
+            now: time(8, 50), remainingSeconds: 15 * 60, calendar: calendar,
+            language: .japanese, locale: usLocale
+        ) == "09:05")
+    }
+
     @Test func remainingMinutesRoundToNearestMinute() {
         #expect(NavigationPanelMetrics.remainingMinutes(seconds: 0) == 0)
         #expect(NavigationPanelMetrics.remainingMinutes(seconds: 30) == 1)
@@ -285,17 +297,17 @@ struct NavigationButtonColumnLayoutTests {
     }
 
     @Test func visibleHeightIsTheHeightOnScreen() {
-        // 交给系统的是内容高，屏幕上是它加底部安全区：92 → 126、214 → 248。
+        // 交给系统的是内容高，屏幕上是它加底部安全区：92 → 126、222 → 256。
         #expect(NavigationPanelLayout.visibleHeight(
             NavigationPanelLayout.collapsedHeight, bottomSafeArea: bottomSafeArea
         ) == CGFloat(126))
         #expect(NavigationPanelLayout.visibleHeight(
             NavigationPanelLayout.expandedHeight, bottomSafeArea: bottomSafeArea
-        ) == CGFloat(248))
+        ) == CGFloat(256))
     }
 
     @Test func obscuredBottomIsTheVisibleDetentHeightAndNeverReadsTheMovingPanel() {
-        // 地图全屏贴到屏幕底（mapTop 0、地图高 874、屏高 874）：收起 126、展开 248，和面板在不在滑无关。
+        // 地图全屏贴到屏幕底（mapTop 0、地图高 874、屏高 874）：收起 126、展开 256，和面板在不在滑无关。
         func obscured(_ detent: CGFloat) -> CGFloat {
             NavigationPanelLayout.obscuredBottom(
                 detentHeight: detent, bottomSafeArea: bottomSafeArea,
@@ -303,7 +315,7 @@ struct NavigationButtonColumnLayoutTests {
             )
         }
         #expect(obscured(NavigationPanelLayout.collapsedHeight) == 126)
-        #expect(obscured(NavigationPanelLayout.expandedHeight) == 248)
+        #expect(obscured(NavigationPanelLayout.expandedHeight) == 256)
     }
 
     @Test func obscuredBottomAccountsForAMapThatStopsShortOfTheScreenBottom() {
@@ -450,14 +462,14 @@ struct NavigationPanelGrowthTests {
                 == NavigationPanelLayout.collapsedHeight)
     }
 
-    /// 展开档在带 34pt 底部安全区的设备上扣除安全区，使「结束」按钮距浮动玻璃底边精确为 20pt（总可见高 214pt）。
+    /// 展开档在带 34pt 底部安全区的设备上扣除安全区，使「结束」按钮距浮动玻璃底边精确为 20pt（总可见高 222pt）。
     @Test func expandedDetentSubtractsBottomSafeAreaToKeepTwentyPointBottomInset() {
         let detent = NavigationPanelLayout.detentHeight(
             isExpanded: true, readingsHeight: 54, actionsHeight: 110,
             screenHeight: 874, bottomSafeArea: 34
         )
-        #expect(detent == 180)
-        #expect(NavigationPanelLayout.visibleHeight(detent, bottomSafeArea: 34) == 214)
+        #expect(detent == 188)
+        #expect(NavigationPanelLayout.visibleHeight(detent, bottomSafeArea: 34) == 222)
     }
 
     /// 屏高还量不到（第一帧）就不封顶，按内容来。
@@ -468,21 +480,12 @@ struct NavigationPanelGrowthTests {
             + NavigationPanelLayout.itemSpacing + 182)
     }
 
-    /// 跟手展开进度与按钮纯渐显透明度：收起与底部死区内完全透明，拖动中线性渐显，接近展开时完全清晰。
-    @Test func expandProgressAndActionsOpacityTrackPanelTop() {
-        #expect(NavigationPanelLayout.expandProgress(panelTop: 774, collapsedTop: 774, expandedTop: 624) == 0)
-        #expect(NavigationPanelLayout.expandProgress(panelTop: 699, collapsedTop: 774, expandedTop: 624) == 0.5)
-        #expect(NavigationPanelLayout.expandProgress(panelTop: 624, collapsedTop: 774, expandedTop: 624) == 1)
-        // 越界回弹时钳制在 0...1。
-        #expect(NavigationPanelLayout.expandProgress(panelTop: 800, collapsedTop: 774, expandedTop: 624) == 0)
-        #expect(NavigationPanelLayout.expandProgress(panelTop: 590, collapsedTop: 774, expandedTop: 624) == 1)
-
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0) == 0)
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.12) == 0)
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.485) > 0.49)
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.485) < 0.51)
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 0.85) == 1)
-        #expect(NavigationPanelLayout.actionsOpacity(forProgress: 1) == 1)
+    /// 收起档读数最小槽高刚好把按钮顶边推到收起档底边之外，收起态不露边，展开时无需透明度动画即可自然掀出。
+    @Test func collapsedReadingsSlotPushesActionsBelowCollapsedHeight() {
+        let actionsTop = NavigationPanelLayout.topPadding
+            + NavigationPanelLayout.collapsedReadingsSlotHeight
+            + NavigationPanelLayout.itemSpacing
+        #expect(actionsTop == NavigationPanelLayout.collapsedHeight)
     }
 
     /// 封顶之后读数区滚多高：档位扣掉内边距和按钮区。

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// 高度会重新测量，当前档位仍按收起或展开保留。
-struct NavigationPanelDetents {
-    enum Selection {
+struct NavigationPanelDetents: Equatable {
+    enum Selection: Equatable {
         case collapsed, expanded
     }
 
@@ -69,38 +69,70 @@ struct NavigationPanelSheet: View {
     let sweepCoordinator: LiquidGlassSweepCoordinator
 
     @Environment(\.appLanguage) private var language
+    /// 稳定的本地档位绑定：直接交给 `.presentationDetents(_:selection:)`，
+    /// 避免导航刷新重算 `body` 时重建动态 `Binding` 把旧展开档写回 `UISheetPresentationController` 打断下拉收起。
+    @State private var selectedDetent: PresentationDetent
+
+    init(
+        presentation: NavigationPanelPresentation,
+        geometry: PanelGeometry,
+        includesTurnCard: Bool,
+        navigation: NavigationController,
+        reminder: HiddenMapReminderCoordinator,
+        reminderDurationSeconds: TimeInterval,
+        finish: @escaping () -> Void,
+        sweepCoordinator: LiquidGlassSweepCoordinator
+    ) {
+        self.presentation = presentation
+        self.geometry = geometry
+        self.includesTurnCard = includesTurnCard
+        self.navigation = navigation
+        self.reminder = reminder
+        self.reminderDurationSeconds = reminderDurationSeconds
+        self.finish = finish
+        self.sweepCoordinator = sweepCoordinator
+        let initialDetents = presentation.detents(in: geometry, includesTurnCard: includesTurnCard)
+        self._selectedDetent = State(initialValue: .height(initialDetents.height(for: presentation.selection)))
+    }
 
     private var detents: NavigationPanelDetents {
         presentation.detents(in: geometry, includesTurnCard: includesTurnCard)
     }
 
-    private var detentSelection: Binding<PresentationDetent> {
-        Binding(
-            get: { .height(detents.height(for: presentation.selection)) },
-            set: { presentation.selection = detents.selection(for: $0, keeping: presentation.selection) }
-        )
-    }
-
     var body: some View {
+        let currentDetents = detents
         let isExpanded = presentation.selection == .expanded
         let cardBottom = presentation.cardLimit(in: geometry, includesTurnCard: includesTurnCard)
-        // 把逐帧读取 `navigationPanelTopWindow` 的逻辑隔离到子视图里：
-        // 避免拖动/松手收起期间 `NavigationPanelSheet.body` 逐帧重算并把旧的展开档重新写回
-        // `UISheetPresentationController`，导致下拉触发收起时偶发弹跳回展开档。
         NavigationPanelTrackedContent(
             geometry: geometry,
-            detents: detents,
-            selection: presentation.selection,
             isExpanded: isExpanded,
             cardBottom: cardBottom,
             navigation: navigation,
             finish: finish,
             sweepCoordinator: sweepCoordinator
         )
-        .presentationDetents(detents.available, selection: detentSelection)
+        .presentationDetents(currentDetents.available, selection: $selectedDetent)
         .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.enabled)
         .interactiveDismissDisabled(true)
+        .onChange(of: selectedDetent) { _, newDetent in
+            let mapped = currentDetents.selection(for: newDetent, keeping: presentation.selection)
+            if presentation.selection != mapped {
+                presentation.selection = mapped
+            }
+        }
+        .onChange(of: presentation.selection) { _, newSelection in
+            let target = PresentationDetent.height(currentDetents.height(for: newSelection))
+            if selectedDetent != target {
+                selectedDetent = target
+            }
+        }
+        .onChange(of: currentDetents) { _, newDetents in
+            let target = PresentationDetent.height(newDetents.height(for: presentation.selection))
+            if selectedDetent != target {
+                selectedDetent = target
+            }
+        }
         // 权限说明由最上面的 sheet 弹出，避免和已经显示的面板争用 UIKit 的呈现层级。
         .alert(
             language.string("hiddenMap.permission.title", defaultValue: "到点提醒需要通知权限", table: "HiddenMap"),
@@ -131,53 +163,21 @@ struct NavigationPanelSheet: View {
     }
 }
 
-/// 隔离逐帧面板顶边订阅的子视图：只驱动按钮区跟手透明度与档位校准，不触发外层 `.presentationDetents` 重算。
+/// 隔离面板顶边上报的子视图：只把 presentation layer 的实时顶边写给 `geometry`（供地图按钮列跟随与过场揭幕），
+/// 不订阅 `navigationPanelTopWindow`，避免拖动期间触发 sheet 内部或外层 `.presentationDetents` 重算。
 private struct NavigationPanelTrackedContent: View {
     let geometry: PanelGeometry
-    let detents: NavigationPanelDetents
-    let selection: NavigationPanelDetents.Selection
     let isExpanded: Bool
     let cardBottom: CGFloat?
     let navigation: NavigationController
     let finish: () -> Void
     let sweepCoordinator: LiquidGlassSweepCoordinator
 
-    /// 停稳后记录两档在窗口里的真实顶边坐标，用于逐帧算跟手进度（自动兼容 iOS 26 100pt 阈值差异）。
-    @State private var calibratedCollapsedTop: CGFloat?
-    @State private var calibratedExpandedTop: CGFloat?
-
-    private var fallbackCollapsedTop: CGFloat {
-        geometry.screenHeight - NavigationPanelLayout.visibleHeight(
-            detents.collapsedHeight, bottomSafeArea: geometry.bottomSafeInset
-        )
-    }
-
-    private var fallbackExpandedTop: CGFloat {
-        geometry.screenHeight - NavigationPanelLayout.visibleHeight(
-            detents.expandedHeight, bottomSafeArea: geometry.bottomSafeInset
-        )
-    }
-
-    private var liveExpandProgress: CGFloat {
-        guard detents.expandedHeight > detents.collapsedHeight else { return isExpanded ? 1 : 0 }
-        guard let top = geometry.navigationPanelTopWindow, top > 0, geometry.screenHeight > 0 else {
-            return isExpanded ? 1 : 0
-        }
-        let collapsedTop = calibratedCollapsedTop ?? fallbackCollapsedTop
-        let expandedTop = calibratedExpandedTop ?? fallbackExpandedTop
-        return NavigationPanelLayout.expandProgress(
-            panelTop: top,
-            collapsedTop: collapsedTop,
-            expandedTop: expandedTop
-        )
-    }
-
     var body: some View {
         NavigationPanelContent(
             navigation: navigation,
             finish: finish,
             isExpanded: isExpanded,
-            expandProgress: liveExpandProgress,
             onReadingsHeight: { geometry.store(readingsHeight: $0) },
             onActionsHeight: { geometry.store(actionsHeight: $0) },
             readingsHeightLimit: geometry.readingsLimit(
@@ -193,30 +193,10 @@ private struct NavigationPanelTrackedContent: View {
         .background(SheetTopReporter(
             onChange: { top in
                 geometry.navigationPanelTopWindow = top
-                calibrateIfSettled(top: top, settled: geometry.navigationPanelSettled)
             },
             onSettledChange: { settled in
                 geometry.navigationPanelSettled = settled
-                calibrateIfSettled(top: geometry.navigationPanelTopWindow, settled: settled)
             }
         ))
-        .onChange(of: detents.collapsedHeight) { _, _ in calibratedCollapsedTop = nil }
-        .onChange(of: detents.expandedHeight) { _, _ in calibratedExpandedTop = nil }
-        .onChange(of: geometry.screenHeight) { _, _ in
-            calibratedCollapsedTop = nil
-            calibratedExpandedTop = nil
-        }
-    }
-
-    private func calibrateIfSettled(top: CGFloat?, settled: Bool) {
-        guard settled, let top, top > 0 else { return }
-        switch selection {
-        case .collapsed:
-            if let expandedTop = calibratedExpandedTop, top <= expandedTop + 10 { return }
-            calibratedCollapsedTop = top
-        case .expanded:
-            if let collapsedTop = calibratedCollapsedTop, top >= collapsedTop - 10 { return }
-            calibratedExpandedTop = top
-        }
     }
 }

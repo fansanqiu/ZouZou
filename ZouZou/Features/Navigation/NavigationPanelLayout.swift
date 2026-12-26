@@ -1,40 +1,22 @@
 import CoreGraphics
 
-/// 导航底部原生 `.sheet` 的两个档位：收起 92（长胶囊紧凑高度）、展开 216（露出「换一条」和「结束」）。
+/// 导航底部原生 `.sheet` 的两个档位：收起 92（长胶囊紧凑高度）、展开 222（露出「换一条」和「结束」）。
 ///
 /// 交给系统的是内容高；`> 100pt` 的展开档系统会自动叠加底部安全区（34），
 /// 需要屏幕上可见高度时用 `visibleHeight(_:bottomSafeArea:)`。
 enum NavigationPanelLayout {
     /// 收起档：只露三列读数，控制在 100pt 以内保持紧凑长胶囊比例。
     static let collapsedHeight: CGFloat = 92
+    /// 常规字号下读数区的最小槽高：保证 `topPadding + slot + itemSpacing == collapsedHeight`（18 + 62 + 12 = 92），
+    /// 使按钮顶边在收起态完全落于 92pt 底边之外、绝不露边，展开时无需 opacity 动画即可自然掀出。
+    static let collapsedReadingsSlotHeight: CGFloat = collapsedHeight - topPadding - itemSpacing
     /// 展开档目标可见总高（含底部 20pt 留白，与运动设置「开始」按钮底边距一致）：
-    /// 18（上边距）+ 54（读数）+ 12（间距）+ 44（换一条）+ 12（间距）+ 54（结束）+ 20（底边距）= 214。
-    static let expandedHeight: CGFloat = 214
+    /// 18（上边距）+ 62（读数槽）+ 12（间距）+ 44（换一条）+ 12（间距）+ 54（结束）+ 20（底边距）= 222。
+    static let expandedHeight: CGFloat = 222
 
     /// 屏幕上真正占的高度：系统给的 `.height` 档位不含底部安全区。
     static func visibleHeight(_ contentHeight: CGFloat, bottomSafeArea: CGFloat) -> CGFloat {
         contentHeight + bottomSafeArea
-    }
-
-    /// 根据面板顶边在窗口中的实时位置，计算展开进度（0 = 收起，1 = 展开）。
-    static func expandProgress(
-        panelTop: CGFloat,
-        collapsedTop: CGFloat,
-        expandedTop: CGFloat
-    ) -> CGFloat {
-        let span = collapsedTop - expandedTop
-        guard span > 1 else { return 0 }
-        let raw = (collapsedTop - panelTop) / span
-        return max(0, min(1, raw))
-    }
-
-    /// 展开按钮区的纯渐显透明度：底部留 12% 死区避免收起态露出按钮上沿，到 85% 进度时完全显现。
-    static func actionsOpacity(forProgress progress: CGFloat) -> CGFloat {
-        let start: CGFloat = 0.12
-        let end: CGFloat = 0.85
-        guard end > start else { return progress >= 1 ? 1 : 0 }
-        let normalized = (progress - start) / (end - start)
-        return max(0, min(1, normalized))
     }
 
     /// 面板在地图里挡住的高度，按档位算，不读面板此刻的位置。
@@ -70,7 +52,10 @@ enum NavigationPanelLayout {
     static func naturalHeight(isExpanded: Bool, readingsHeight: CGFloat, actionsHeight: CGFloat) -> CGFloat {
         let baseline = isExpanded ? expandedHeight : collapsedHeight
         guard readingsHeight > 0 else { return baseline }
-        let content = topPadding + readingsHeight + bottomPadding
+        let effectiveReadings = isExpanded && actionsHeight > 0
+            ? max(readingsHeight, collapsedReadingsSlotHeight)
+            : readingsHeight
+        let content = topPadding + effectiveReadings + bottomPadding
         guard isExpanded, actionsHeight > 0 else { return content }
         return content + itemSpacing + actionsHeight
     }
