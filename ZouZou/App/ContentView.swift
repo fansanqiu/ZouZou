@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var activeContext: NavigationContext?
     /// 结束或到达后的小结；显示期间不弹选点面板。
     @State private var endCard: EndCardSession?
+    /// 结束导航那一刻的 `origin` 快照：若小结期间定位又更新了，点「完成」时用新位置，否则保留导航结束时的精确位置。
+    @State private var originAtNavigationFinish: Coordinate?
     /// 文案抽取的历史：只在本次运行里保存，不重复最近几条。
     @State private var endCardPicker = EndCardPicker()
     /// 导航面板分段：显示地图 / 隐藏地图。隐藏地图整屏盖住地图，只继续计时。
@@ -1042,11 +1044,13 @@ struct ContentView: View {
         model.selectRoute(route)
     }
 
-    /// 结束或到达：先记下小结（导航停止会清空这些状态），再停导航并显示小结。
+    /// 结束或到达：先记下小结与最新定位（导航停止会清空这些状态），再停导航、在全屏小结背后归位选点地图。
     private func finishNavigation(preservingArrivalAnnouncement: Bool = false) {
         guard navigation.isActive else { return }
         // 若定位已判定到达，即使点按先于 onChange 被处理，也按到达记录。
         let arrived = navigation.state == .arrived
+        let latestCoordinate = navigation.currentLocation ?? origin ?? mapCenter
+        originAtNavigationFinish = origin
         if let context = activeContext {
             let route = context.route
             // 实际走过的距离（定位累加），不是「路线长 − 剩余」：绕圈刚出发时剩余可能被算成 0。
@@ -1073,7 +1077,13 @@ struct ContentView: View {
                 Task.detached(priority: .utility) { try? HistoryStore().append(summary) }
             }
         }
+        activeContext = nil
         navigation.stop(preservingArrivalAnnouncement: preservingArrivalAnnouncement)
+        // 全屏小结盖住地图时直接清掉旧路线并把镜头对准当前位置，避免先框选旧路线再动画拉回造成图钉偏移。
+        withoutStartAnimation {
+            model.closeRoutePage()
+            if let latestCoordinate { centerTarget = PickerCameraTarget(coordinate: latestCoordinate) }
+        }
     }
 
     /// 抽文案、判断节日。
@@ -1089,13 +1099,16 @@ struct ContentView: View {
         return EndCardSession(summary: summary, line: line)
     }
 
-    /// 小结点"完成"：收起小结，回到选点页并清空已选地点，地图停在刚才的终点。
+    /// 小结点"完成"：收起小结，回到选点页；若小结期间定位有更新，将大头针同步到最新当前位置。
     private func finishSummary() {
+        let updatedOrigin = origin != originAtNavigationFinish ? origin : nil
+        originAtNavigationFinish = nil
         endCard = nil
         activeContext = nil
-        // 小结之后回到选点页：大头针回到用户现在的位置（不是刚才的终点）。
         withAnimation(motion) { model.closeRoutePage() }
-        if let coordinate = origin ?? mapCenter { centerTarget = PickerCameraTarget(coordinate: coordinate) }
+        if let coordinate = updatedOrigin ?? (centerTarget == nil ? (origin ?? mapCenter) : nil) {
+            centerTarget = PickerCameraTarget(coordinate: coordinate)
+        }
     }
 }
 

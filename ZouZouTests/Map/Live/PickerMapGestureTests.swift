@@ -201,6 +201,74 @@ struct PickerMapGestureTests {
         #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 2)
     }
 
+    private final class SafeAreaWindow: UIWindow {
+        var stubSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        override var safeAreaInsets: UIEdgeInsets { stubSafeAreaInsets }
+    }
+
+    @Test @MainActor func returningFromNavigationToHomeSnapsPinToCurrentLocationNorthUp() {
+        let window = SafeAreaWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let vc = UIViewController()
+        window.rootViewController = vc
+        window.makeKeyAndVisible()
+
+        let map = RouteMapView.LayoutMap(frame: window.bounds)
+        vc.view.addSubview(map)
+        let coordinator = RouteMapView.Coordinator()
+        coordinator.install(on: map)
+        map.delegate = coordinator
+        defer {
+            RouteMapView.dismantleUIView(map, coordinator: coordinator)
+            map.removeFromSuperview()
+            window.isHidden = true
+        }
+
+        let start = Coordinate(latitude: 31.2304, longitude: 121.4737)
+        let arrival = Coordinate(latitude: 31.2404, longitude: 121.4837)
+        let route = RouteCandidate(distanceMeters: 1_500, durationSeconds: 900, coordinates: [start, arrival])
+
+        func makeView(
+            routes: [RouteCandidate] = [],
+            origin: Coordinate? = nil,
+            destination: Coordinate? = nil,
+            showsCenterPin: Bool,
+            centerTarget: PickerCameraTarget?,
+            followsUser: Bool
+        ) -> RouteMapView {
+            RouteMapView(
+                routes: routes, selectedRouteID: routes.first?.id, origin: origin, destination: destination,
+                destinationPin: nil, showsUserLocation: false, showsCenterPin: showsCenterPin,
+                centerPinAccessibilityName: nil, centerTarget: centerTarget, pickerFocusRequest: 0,
+                followsUser: followsUser, navigationCamera: .following, navigationOverviewBox: nil,
+                plannerPage: .home, isWideLayout: false, plannerSheetHeight: showsCenterPin ? 200 : 0,
+                plannerMapInteractive: showsCenterPin, navigationObscuredTop: followsUser ? 120 : 0,
+                navigationObscuredBottom: followsUser ? 260 : 0, reduceMotion: false,
+                onUserCameraGesture: {}, onCameraMove: {}, onCameraIdle: { _ in },
+                onSelectRoute: { _ in }, onNavigationGesture: { _ in }
+            )
+        }
+
+        // 1. Home initial viewport
+        coordinator.update(makeView(showsCenterPin: true, centerTarget: PickerCameraTarget(coordinate: start), followsUser: false), on: map)
+        map.layoutIfNeeded()
+
+        // 2. Active navigation with a rotated camera
+        coordinator.update(makeView(routes: [route], origin: start, destination: arrival, showsCenterPin: false, centerTarget: PickerCameraTarget(coordinate: start), followsUser: true), on: map)
+        map.layoutIfNeeded()
+        let rotated = map.camera.copy() as! MKMapCamera
+        rotated.heading = 75
+        map.setCamera(rotated, animated: false)
+
+        // 3. End navigation directly back to picker at the latest arrival location (under full-screen end card)
+        coordinator.update(makeView(showsCenterPin: true, centerTarget: PickerCameraTarget(coordinate: arrival), followsUser: false), on: map)
+        map.layoutIfNeeded()
+
+        let anchor = PlannerMapViewport(bounds: map.bounds, safeArea: window.safeAreaInsets, isWideLayout: false).pickerAnchor
+        let landed = map.convert(MapKitCoordinates.toMap(arrival), toPointTo: map)
+        #expect(hypot(landed.x - anchor.x, landed.y - anchor.y) < 1)
+        #expect(abs(map.camera.heading) < 0.5)
+    }
+
     /// Writes the solved camera once and measures where the pin actually lands.
     @Test @MainActor func pinnedCameraPutsThePinOnTheAnchorOnAMapView() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
