@@ -45,50 +45,6 @@ jobs:
           # 永远通过——::error:: 只是注解，不改变结果。
           exit 1
 
-  require-linked-issue:
-    name: PR 必须关联 issue
-    if: github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          BODY: ${{ github.event.pull_request.body }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
-            case "$HEAD_REF" in
-              release/*) echo "发版 PR 不要求关联 issue。"; exit 0 ;;
-            esac
-          fi
-
-          # 排除 Markdown 围栏代码块、HTML 注释与缩进代码；侧栏链接不算。
-          if python3 - <<'PYCODE'
-          import os
-          import re
-          import sys
-
-          body = re.sub(r"<!--.*?(?:-->|\Z)", " ", os.environ["BODY"], flags=re.S)
-          fence = None
-          for line in body.splitlines():
-              marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
-              if fence:
-                  if marker and marker[1].startswith(fence) and not marker[2].strip():
-                      fence = None
-                  continue
-              if marker:
-                  fence = marker[1]
-                  continue
-              if re.fullmatch(r"Closes #[1-9][0-9]*", line):
-                  sys.exit(0)
-          sys.exit(1)
-          PYCODE
-          then
-            echo "已关联 issue。"
-            exit 0
-          fi
-          echo "::error::PR 正文必须有独立的 'Closes #N' 行；每个 issue 用一行，不加列表符、逗号或额外文字。"
-          exit 1
-
   version-bumped:
     name: 版本号必须前进
     if: github.event.pull_request.draft == false

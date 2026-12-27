@@ -17,16 +17,16 @@
 
 由 agent 执行 Git 操作。变更超出任务范围时先确认，需要需求方决定时用中文说明影响和选项。具体命令见 [Git 工作流](docs/agents/git-workflow.md)。仓库协作以本节为准，发现其他说明有冲突时指出差异。
 
-1. **开工。** 用 `git status --short --branch` 核对目录、分支及改动。仅在未配置 `core.hooksPath` 时运行 `git config --local core.hooksPath .githooks`。执行 `git fetch origin --prune`。`main` 是唯一干线，新任务从最新 `origin/main` 在独立工作目录开一条短分支。接手已有任务时沿用其分支，一次只由一方编辑；遇到草稿或分叉则保留现状并说明，仅在目录干净且只落后时快进。
-2. **验证。** App 代码、依赖或构建配置变更必须先在 Mac 上通过本地构建及单元测试，再开 PR（含草稿）。使用带 iOS 26 SDK 的 Xcode，先用 `xcodebuild -project ZouZou.xcodeproj -scheme ZouZou -showdestinations` 查看可用目标。以下命令以已安装的 iPhone 17 模拟器为例；按本机目标替换设备名或 ID。纯文档改动检查文档差异与链接即可。分支检查及 Actions 暂停期间的处理见 [Git 工作流](docs/agents/git-workflow.md#main-的合并门禁)。
+1. **开工。** 用 `git status --short --branch` 核对目录、分支及改动。仅在未配置 `core.hooksPath` 时运行 `git config --local core.hooksPath .githooks`。执行 `git fetch origin --prune`。`main` 是唯一干线，新任务（含无需 Issue 的小需求）从最新 `origin/main` 在独立工作目录开一条短分支。领取 Issue 前先确认无 `in-progress` 标签及关联 Open PR，认领时即刻切换标签为 `in-progress` 占位。接手已有任务时沿用其分支，一次只由一方编辑；遇到草稿或分叉则保留现状并说明，仅在目录干净且只落后时快进。
+2. **验证。** App 代码、依赖或构建配置变更必须先在 Mac 上通过本地构建及单元测试，再开 PR（含草稿）。使用带 iOS 26 SDK 的 Xcode，先用 `xcodebuild -project ZouZou.xcodeproj -scheme ZouZou -showdestinations` 查看可用目标。以下命令以已安装的 iPhone 17 模拟器为例；按本机目标替换设备名或 ID。多开 Agent 并行验证时，为各 worktree 指定独立 `-derivedDataPath` 与不同模拟器 UDID（或串行跑测试）。纯文档改动检查文档差异与链接即可。分支检查及 Actions 暂停期间的处理见 [Git 工作流](docs/agents/git-workflow.md#main-的合并门禁)。
 
    ```sh
    xcodebuild test -project ZouZou.xcodeproj -scheme ZouZou -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ZouZouTests CODE_SIGNING_ALLOWED=NO
    ```
 
 3. **提交和推送。** 按路径仅暂存本任务文件。推送前 `git fetch origin` 并用 `git merge-tree --write-tree --name-only origin/main HEAD` 检查冲突。遇到冲突时列出文件和两边改动，请需求方决定保留哪边或合并两边，再将 `origin/main` 合入任务分支并重跑适用检查。保护草稿和提交历史，禁止 `git reset --hard` 和强推。
-4. **交接。** 由有权限的任务编辑方推当前分支，AirBuild 任务由 Pluso 推自己的分支。远端提交号必须与本机一致。推送或核对失败时说明阻塞。适用的真机验收可在推送后进行，先标记「待真机验收」。
-5. **开 PR。** 创建或更新指向 `main` 的 PR，按 [PR 模板](.github/pull_request_template.md)记录分支、已推送提交号、验证对应的提交号及结果、待验证项和下一步。常规 PR 每个关联 Issue 独占一行 `Closes #N`，缺少 Issue 时先建。标题类型见 [Git 工作流](docs/agents/git-workflow.md#交付先推-git再等验收)。
+4. **交接。** 由有写权限的任务编辑方推当前分支。远端提交号必须与本机一致。推送或核对失败时说明阻塞。适用的真机验收可在推送后进行，先标记「待真机验收」。
+5. **开 PR。** 创建或更新指向 `main` 的 PR，按 [PR 模板](.github/pull_request_template.md)记录分支、已推送提交号、验证对应的提交号及结果、待验证项和下一步。有关联 Issue 时每条独占一行 `Closes #N`，无需 Issue 的小需求可直接省略。标题类型见 [Git 工作流](docs/agents/git-workflow.md#推送交接与开-pr)。
 
 ## 合并、回滚与发布
 
