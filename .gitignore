@@ -8,3 +8,4 @@ xcuserdata/
 Config/Secrets.xcconfig
 Vendor/AMap/
 .alma-snapshots
+.zouzou-install.env

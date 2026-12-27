@@ -10,6 +10,8 @@
 
 Bundle Identifier 为 `com.jinghanpeng.zouzou`。如果该标识已被其他开发者占用，请先改成自己账号下唯一的标识。
 
+在任意 worktree 内一键构建 Debug 版并安装到已配对 iPhone 的方法见 [真机快速构建与安装](docs/device-quick-install.md)。
+
 构建和单元测试命令见 [AGENTS.md](AGENTS.md#开工验证与交接)。
 
 ## 导航和历史
