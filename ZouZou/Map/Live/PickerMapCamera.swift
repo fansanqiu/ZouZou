@@ -545,7 +545,10 @@ final class PickerMapCamera: NSObject {
         appliedCenter = target
         let initial = needsInitialCamera
         needsInitialCamera = false
-        let animated = !initial && input?.reduceMotion == false
+        // Only glide with `returnCamera` when handing off a live destination pin (Sport Settings -> Home).
+        // Returning from full-screen overlays (e.g. End Card) or initial load snaps directly so no in-flight
+        // animation or residual heading leaves the pin offset from the target coordinate.
+        let animated = !initial && returnPinCoordinate != nil && input?.reduceMotion == false
         if initial || target != nil {
             isShowingDefaultViewport = target == nil
             let point = target.map { MapKitCoordinates.toMap($0.coordinate) } ?? CLLocationCoordinate2D(latitude: 0, longitude: 0)
@@ -563,6 +566,11 @@ final class PickerMapCamera: NSObject {
                     // Animated moves align/hand off the pin and report idle from regionDidChange.
                     return
                 }
+            }
+            if abs(map.camera.heading) > 0.01 {
+                let northCamera = map.camera.copy() as! MKMapCamera
+                northCamera.heading = 0
+                map.setCamera(northCamera, animated: false)
             }
             map.setRegion(MKCoordinateRegion(center: point, latitudinalMeters: height, longitudinalMeters: width), animated: false)
             align(point, toPinOn: map, animated: false)
