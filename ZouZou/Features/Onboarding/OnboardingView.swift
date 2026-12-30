@@ -200,18 +200,14 @@ struct OnboardingView: View {
             .allowsHitTesting(false)
 
             Button(action: primaryAction) {
-                HStack(spacing: 8) {
-                    Text(primaryButtonTitle)
-                        .font(.body.weight(.semibold))
-                    Image(systemName: primaryButtonIcon)
-                        .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 54)
+                Text(primaryButtonTitle)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                 .background(
                     Capsule(style: .continuous)
                         .fill(
@@ -310,14 +306,6 @@ struct OnboardingView: View {
         }
     }
 
-    private var primaryButtonIcon: String {
-        switch page {
-        case Page.plan: "location.fill"
-        case Page.free: "bell.badge.fill"
-        default: "arrow.right"
-        }
-    }
-
     // MARK: - 动作
 
     /// 主按钮动作：逐屏推进；触发定位 / 通知授权。
@@ -400,35 +388,36 @@ private struct OnboardingAtmosphereBackground: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(.systemBackground)
-
-            // 主光晕：Light 模式通透柔蓝，Dark 模式深邃电光蓝
-            RadialGradient(
-                colors: [
-                    Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.13),
-                    Color.cyan.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                    Color.clear,
-                ],
-                center: .center,
-                startRadius: 20,
-                endRadius: 340
-            )
-            .frame(width: 680, height: 680)
-            .offset(orbOffset)
-            .animation(.easeInOut(duration: 0.7), value: page)
-
-            // 次级微弱暖青色补光，增加景深层次
-            RadialGradient(
-                colors: [
-                    Color.teal.opacity(colorScheme == .dark ? 0.12 : 0.07),
-                    Color.clear,
-                ],
-                center: .bottomTrailing,
-                startRadius: 10,
-                endRadius: 280
-            )
-        }
+        Color(.systemBackground)
+            .overlay {
+                // 主光晕：Light 模式通透柔蓝，Dark 模式深邃电光蓝
+                // 固定尺寸只用于绘制，放在 overlay 里，避免撑宽引导页根视图。
+                RadialGradient(
+                    colors: [
+                        Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.13),
+                        Color.cyan.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                        Color.clear,
+                    ],
+                    center: .center,
+                    startRadius: 20,
+                    endRadius: 340
+                )
+                .frame(width: 680, height: 680)
+                .offset(orbOffset)
+                .animation(.easeInOut(duration: 0.7), value: page)
+            }
+            .overlay {
+                // 次级微弱暖青色补光，增加景深层次
+                RadialGradient(
+                    colors: [
+                        Color.teal.opacity(colorScheme == .dark ? 0.12 : 0.07),
+                        Color.clear,
+                    ],
+                    center: .bottomTrailing,
+                    startRadius: 10,
+                    endRadius: 280
+                )
+            }
     }
 }
 
