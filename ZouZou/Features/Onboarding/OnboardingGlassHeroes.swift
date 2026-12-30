@@ -1,21 +1,5 @@
 import SwiftUI
 
-// MARK: - 线条与进度统一使用的电光渐变
-
-enum GlassPalette {
-    /// 冰蓝 → 钴蓝 → 紫：用于路线、虚线轨迹、圈注与进度。
-    static let lineColors: [Color] = [
-        Color(red: 0.0, green: 0.78, blue: 1.0),
-        Color(red: 0.22, green: 0.45, blue: 1.0),
-        Color(red: 0.62, green: 0.32, blue: 1.0),
-    ]
-    static let lineGradient = LinearGradient(
-        colors: lineColors,
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-}
-
 /// 破框悬浮的玻璃胶囊徽章：单层系统玻璃，不再叠加第二层描边。
 struct GlassChip: View {
     let icon: String
@@ -38,7 +22,6 @@ struct GlassChip: View {
         .padding(.horizontal, text == nil ? 10 : 12)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule(style: .continuous))
-        .shadow(color: tint.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 10, x: 0, y: 5)
     }
 }
 
@@ -291,7 +274,7 @@ struct GlassCityMap: View {
         // 规划路线：电光渐变 + 流动虚线 + 彗星高亮
         let route = Self.route(in: l, variant: variant)
         let trimmed = route.path.trimmedPath(from: 0, to: max(0, min(1, progress)))
-        let glow = GlassPalette.lineColors[1]
+        let glow = Color.accentColor
         context.drawLayer { layer in
             layer.addFilter(.blur(radius: 4))
             layer.stroke(
@@ -302,11 +285,7 @@ struct GlassCityMap: View {
         }
         context.stroke(
             trimmed,
-            with: .linearGradient(
-                Gradient(colors: GlassPalette.lineColors),
-                startPoint: CGPoint(x: 0, y: h),
-                endPoint: CGPoint(x: w, y: 0)
-            ),
+            with: .color(Color.accentColor),
             style: StrokeStyle(lineWidth: routeWidth, lineCap: .round, lineJoin: .round)
         )
         context.stroke(
@@ -329,18 +308,18 @@ struct GlassCityMap: View {
         let pulseRadius = 9 + 20 * phase
         context.stroke(
             Path(ellipseIn: CGRect(x: start.x - pulseRadius, y: start.y - pulseRadius, width: pulseRadius * 2, height: pulseRadius * 2)),
-            with: .color(GlassPalette.lineColors[0].opacity(0.45 * (1 - phase))),
+            with: .color(Color.accentColor.opacity(0.45 * (1 - phase))),
             style: StrokeStyle(lineWidth: 2)
         )
         context.fill(Path(ellipseIn: CGRect(x: start.x - 7, y: start.y - 7, width: 14, height: 14)), with: .color(.white))
         let startCore = CGRect(x: start.x - 4, y: start.y - 4, width: 8, height: 8)
-        context.fill(Path(ellipseIn: startCore), with: .color(GlassPalette.lineColors[0]))
+        context.fill(Path(ellipseIn: startCore), with: .color(Color.accentColor))
 
         // 终点标记
         if progress > 0.9 {
             let end = route.end
             let rect = CGRect(x: end.x - 5.5, y: end.y - 5.5, width: 11, height: 11)
-            context.fill(Path(ellipseIn: rect), with: .color(GlassPalette.lineColors[2]))
+            context.fill(Path(ellipseIn: rect), with: .color(Color.accentColor))
             context.stroke(Path(ellipseIn: rect), with: .color(.white), style: StrokeStyle(lineWidth: 2))
         }
     }
@@ -469,25 +448,21 @@ struct GlassPortalHero: View {
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "figure.walk", text: "15′", colorScheme: colorScheme)
-                .rotationEffect(.degrees(-6))
                 .offset(x: -102, y: float ? -100 : -92)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "bicycle", text: "2.4 km", colorScheme: colorScheme)
-                .rotationEffect(.degrees(3))
                 .offset(x: 102, y: float ? -44 : -52)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "figure.run", text: "30′", colorScheme: colorScheme)
-                .rotationEffect(.degrees(-3))
                 .offset(x: 96, y: float ? 76 : 68)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "sparkles", text: nil, colorScheme: colorScheme)
-                .rotationEffect(.degrees(6))
                 .offset(x: -102, y: float ? 48 : 56)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
@@ -661,7 +636,7 @@ struct GlassPlannerHero: View {
                         Text("30′")
                             .font(.caption.weight(.heavy))
                             .monospacedDigit()
-                            .foregroundStyle(GlassPalette.lineGradient)
+                            .foregroundStyle(Color.accentColor)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -690,7 +665,7 @@ struct GlassPlannerHero: View {
                         .stroke(Color.primary.opacity(0.1), lineWidth: 4)
                     Circle()
                         .trim(from: 0, to: 0.72)
-                        .stroke(GlassPalette.lineGradient, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90 - time.truncatingRemainder(dividingBy: 8) * 6))
                 }
                 .padding(9)
@@ -815,7 +790,7 @@ struct GlassReminderHero: View {
                     Text("18:30")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(GlassPalette.lineGradient)
+                        .foregroundStyle(Color.accentColor)
                 }
 
                 Capsule()
@@ -827,7 +802,7 @@ struct GlassReminderHero: View {
                         Capsule()
                             .fill(Color.primary.opacity(0.12))
                         Capsule()
-                            .fill(GlassPalette.lineGradient)
+                            .fill(Color.accentColor)
                             .frame(width: max(0, proxy.size.width * barProgress))
                     }
                 }

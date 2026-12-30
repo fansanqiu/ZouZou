@@ -22,26 +22,16 @@ struct OnboardingTests {
         #expect(action == "設定を開く")
     }
 
-    /// 方案 B 的标题高亮词必须出现在标题里，否则圈注落空。
+    /// 三屏标题都为有效文案，且不以句号结尾。
     @Test(arguments: AppLanguage.allCases)
-    func titleAccentAppearsInTitle(_ language: AppLanguage) {
-        let pairs: [(String, String)] = [
-            (
-                language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding"),
-                language.string("onboarding.intro.title.accent", defaultValue: "", table: "Onboarding")
-            ),
-            (
-                language.string("onboarding.plan.title", defaultValue: "", table: "Onboarding"),
-                language.string("onboarding.plan.title.accent", defaultValue: "", table: "Onboarding")
-            ),
-            (
-                language.string("onboarding.free.title", defaultValue: "", table: "Onboarding"),
-                language.string("onboarding.free.title.accent", defaultValue: "", table: "Onboarding")
-            ),
+    func titlesDoNotEndWithPeriod(_ language: AppLanguage) {
+        let titles: [String] = [
+            language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding"),
+            language.string("onboarding.plan.title", defaultValue: "", table: "Onboarding"),
+            language.string("onboarding.free.title", defaultValue: "", table: "Onboarding"),
         ]
-        for (title, accent) in pairs {
-            #expect(!accent.isEmpty)
-            #expect(title.contains(accent))
+        for title in titles {
+            #expect(!title.isEmpty)
             #expect(!title.hasSuffix(".") && !title.hasSuffix("。") && !title.hasSuffix("．"))
         }
     }
@@ -56,22 +46,22 @@ struct OnboardingTests {
         #expect(OnboardingVariant.resolve("unknown") == .glass)
     }
 
-    /// 标题 token 保留原文，高亮词合并成单个不可拆分 token。
-    @Test func titleTokensKeepTextAndMergeHighlight() {
-        let tokens = OnboardingTitleLayout.tokens(title: "想走就走，路线帮你算好", highlight: "算好")
-        #expect(tokens.map(\.text).joined() == "想走就走，路线帮你算好")
-        #expect(tokens.filter(\.isHighlight).map(\.text) == ["算好"])
-
-        let english = OnboardingTitleLayout.tokens(title: "Say when, we’ll plan the route", highlight: "plan the route")
-        #expect(english.map(\.text).joined() == "Say when, we’ll plan the route")
-        #expect(english.filter(\.isHighlight).map(\.text) == ["plan the route"])
+    /// 标题 token 保留原文。
+    @Test func titleTokensJoinBackToTitle() {
+        #expect(
+            OnboardingTitleLayout.tokens(title: "想走就走，路线帮你算好").map(\.text).joined()
+                == "想走就走，路线帮你算好"
+        )
+        #expect(
+            OnboardingTitleLayout.tokens(title: "Say when, we’ll plan the route").map(\.text).joined()
+                == "Say when, we’ll plan the route"
+        )
     }
 
     /// 含逗号的标题优先在逗号后断成两行。
     @Test func titleLayoutBreaksAfterComma() {
         let layout = OnboardingTitleLayout.layout(
             title: "放心走，到点喊你回家",
-            highlight: "回家",
             maxWidth: 338,
             baseFontSize: 46
         )

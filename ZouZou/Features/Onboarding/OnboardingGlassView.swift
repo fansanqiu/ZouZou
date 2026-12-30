@@ -131,7 +131,7 @@ struct OnboardingGlassView: View {
                     Capsule(style: .continuous)
                         .fill(
                             index == page
-                                ? AnyShapeStyle(GlassPalette.lineGradient)
+                                ? AnyShapeStyle(Color.accentColor)
                                 : AnyShapeStyle(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14))
                         )
                         .frame(width: index == page ? 26 : 8, height: 7)
@@ -160,10 +160,8 @@ struct OnboardingGlassView: View {
 
             GlassTitle(
                 title: title,
-                highlight: titleAccent,
                 language: language,
-                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
-                reduceMotion: reduceMotion
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
             )
 
             GlassRouteDivider(page: currentPage, colorScheme: colorScheme, reduceMotion: reduceMotion)
@@ -205,8 +203,6 @@ struct OnboardingGlassView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule(style: .continuous))
-        .rotationEffect(.degrees(page == 1 ? -3 : (page == 2 ? 2.5 : -2)))
-        .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.2), radius: 8, x: 0, y: 4)
     }
 
     @ViewBuilder
@@ -288,14 +284,6 @@ struct OnboardingGlassView: View {
         case Page.plan: localized("onboarding.plan.title", "想走就走，路线帮你算好")
         case Page.free: localized("onboarding.free.title", "放心走，到点喊你回家")
         default: localized("onboarding.intro.title", "出发，不用等有空")
-        }
-    }
-
-    private var titleAccent: String {
-        switch page {
-        case Page.plan: localized("onboarding.plan.title.accent", "算好")
-        case Page.free: localized("onboarding.free.title.accent", "回家")
-        default: localized("onboarding.intro.title.accent", "出发")
         }
     }
 
@@ -397,7 +385,6 @@ struct OnboardingGlassView: View {
 enum OnboardingTitleLayout {
     struct Token: Equatable {
         var text: String
-        var isHighlight: Bool
     }
 
     private static func isIdeographic(_ character: Character) -> Bool {
@@ -411,28 +398,21 @@ enum OnboardingTitleLayout {
         }
     }
 
-    static func tokens(title: String, highlight: String) -> [Token] {
+    static func tokens(title: String) -> [Token] {
         let characters = Array(title)
-        var highlightRange: Range<Int>?
-        if !highlight.isEmpty, let found = title.range(of: highlight) {
-            let start = title.distance(from: title.startIndex, to: found.lowerBound)
-            let end = title.distance(from: title.startIndex, to: found.upperBound)
-            highlightRange = start..<end
-        }
-
-        var raw: [(range: Range<Int>, text: String)] = []
+        var raw: [String] = []
         var index = 0
         while index < characters.count {
             let character = characters[index]
             if character.isWhitespace {
-                if let previous = raw.last {
-                    raw[raw.count - 1] = (previous.range.lowerBound..<(index + 1), String(characters[previous.range.lowerBound...index]))
+                if let last = raw.last {
+                    raw[raw.count - 1] = last + String(character)
                 } else {
-                    raw.append((index..<(index + 1), String(character)))
+                    raw.append(String(character))
                 }
                 index += 1
             } else if isIdeographic(character) {
-                raw.append((index..<(index + 1), String(character)))
+                raw.append(String(character))
                 index += 1
             } else {
                 var end = index
@@ -441,48 +421,16 @@ enum OnboardingTitleLayout {
                     if next.isWhitespace || isIdeographic(next) { break }
                     end += 1
                 }
-                raw.append((index..<end, String(characters[index..<end])))
+                raw.append(String(characters[index..<end]))
                 index = end
             }
         }
-
-        guard let highlightRange else {
-            return raw.map { Token(text: $0.text, isHighlight: false) }
-        }
-
-        var merged: [Token] = []
-        var cursor = 0
-        while cursor < raw.count {
-            let item = raw[cursor]
-            let overlaps = item.range.lowerBound < highlightRange.upperBound
-                && item.range.upperBound > highlightRange.lowerBound
-            if overlaps {
-                var text = item.text
-                var end = cursor + 1
-                while end < raw.count {
-                    let next = raw[end]
-                    if next.range.lowerBound < highlightRange.upperBound,
-                       next.range.upperBound > highlightRange.lowerBound {
-                        text += next.text
-                        end += 1
-                    } else {
-                        break
-                    }
-                }
-                merged.append(Token(text: text, isHighlight: true))
-                cursor = end
-            } else {
-                merged.append(Token(text: item.text, isHighlight: false))
-                cursor += 1
-            }
-        }
-        return merged
+        return raw.map { Token(text: $0) }
     }
 
-    private static func measuredWidth(of token: Token, fontSize: CGFloat, highlightPadding: CGFloat) -> CGFloat {
+    private static func measuredWidth(of token: Token, fontSize: CGFloat) -> CGFloat {
         let font = UIFont.systemFont(ofSize: fontSize, weight: .heavy)
-        let width = (token.text as NSString).size(withAttributes: [.font: font]).width
-        return width + (token.isHighlight ? highlightPadding * 2 : 0)
+        return (token.text as NSString).size(withAttributes: [.font: font]).width
     }
 
     private static func trimmed(_ tokens: [Token], leading: Bool, trailing: Bool) -> [Token] {
@@ -500,16 +448,14 @@ enum OnboardingTitleLayout {
     /// 优先在逗号/顿号后断成两行，并自动收缩字号让最长行不超宽。
     static func layout(
         title: String,
-        highlight: String,
         maxWidth: CGFloat,
         baseFontSize: CGFloat
     ) -> (fontSize: CGFloat, lines: [[Token]]) {
-        let all = tokens(title: title, highlight: highlight)
+        let all = tokens(title: title)
         guard all.count > 1 else {
             return (baseFontSize, [all])
         }
-        let highlightPadding: CGFloat = 9
-        let baseWidths = all.map { measuredWidth(of: $0, fontSize: baseFontSize, highlightPadding: highlightPadding) }
+        let baseWidths = all.map { measuredWidth(of: $0, fontSize: baseFontSize) }
         var prefix: [CGFloat] = [0]
         for width in baseWidths { prefix.append(prefix[prefix.count - 1] + width) }
         let total = prefix[prefix.count - 1]
@@ -547,12 +493,8 @@ enum OnboardingTitleLayout {
 
 private struct GlassTitle: View {
     let title: String
-    let highlight: String
     let language: AppLanguage
     let isAccessibilitySize: Bool
-    let reduceMotion: Bool
-
-    @State private var circleProgress: CGFloat = 0
 
     private var baseFontSize: CGFloat {
         switch language {
@@ -573,7 +515,6 @@ private struct GlassTitle: View {
         } else {
             let result = OnboardingTitleLayout.layout(
                 title: title,
-                highlight: highlight,
                 maxWidth: 338,
                 baseFontSize: baseFontSize
             )
@@ -581,24 +522,9 @@ private struct GlassTitle: View {
                 ForEach(Array(result.lines.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         ForEach(Array(line.enumerated()), id: \.offset) { _, token in
-                            if token.isHighlight {
-                                Text(token.text)
-                                    .font(.system(size: result.fontSize, weight: .heavy))
-                                    .tracking(-result.fontSize * 0.02)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 2)
-                                    .background {
-                                        Ellipse()
-                                            .trim(from: 0, to: reduceMotion ? 1 : circleProgress)
-                                            .stroke(GlassPalette.lineGradient, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
-                                            .rotationEffect(.degrees(-3.5))
-                                    }
-                                    .rotationEffect(.degrees(-2))
-                            } else {
-                                Text(token.text)
-                                    .font(.system(size: result.fontSize, weight: .heavy))
-                                    .tracking(-result.fontSize * 0.02)
-                            }
+                            Text(token.text)
+                                .font(.system(size: result.fontSize, weight: .heavy))
+                                .tracking(-result.fontSize * 0.02)
                         }
                     }
                 }
@@ -607,16 +533,6 @@ private struct GlassTitle: View {
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            .onAppear {
-                guard !reduceMotion else {
-                    circleProgress = 1
-                    return
-                }
-                circleProgress = 0
-                withAnimation(.easeOut(duration: 0.75).delay(0.22)) {
-                    circleProgress = 1
-                }
-            }
         }
     }
 }
@@ -644,7 +560,7 @@ private struct GlassRouteDivider: View {
                         )
                     }
                     .stroke(
-                        GlassPalette.lineGradient,
+                        Color.accentColor.opacity(0.55),
                         style: StrokeStyle(
                             lineWidth: 1.8,
                             lineCap: .round,
@@ -652,7 +568,6 @@ private struct GlassRouteDivider: View {
                             dashPhase: -CGFloat(time * 14)
                         )
                     )
-                    .opacity(0.85)
 
                     Image(systemName: page == 2 ? "bell.fill" : (page == 1 ? "location.north.fill" : "figure.walk"))
                         .font(.caption.weight(.bold))
