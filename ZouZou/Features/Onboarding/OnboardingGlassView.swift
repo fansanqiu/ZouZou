@@ -58,11 +58,6 @@ struct OnboardingGlassView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                glassTopBar
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                         glassPageContent(for: page)
@@ -100,52 +95,6 @@ struct OnboardingGlassView: View {
         }
         .onChange(of: location.authorizationStatus) { _, status in
             deniedAwareAdvance(status: status)
-        }
-    }
-
-    // MARK: - 顶部玻璃栏（品牌胶囊 + 三段进度）
-
-    private var glassTopBar: some View {
-        HStack(alignment: .center) {
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.2))
-                        .frame(width: 18, height: 18)
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 8, height: 8)
-                }
-                Text(localized("onboarding.intro.label", "走走"))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .glassEffect(.regular, in: Capsule(style: .continuous))
-
-            Spacer(minLength: 12)
-
-            HStack(spacing: 6) {
-                ForEach(0..<Page.count, id: \.self) { index in
-                    Capsule(style: .continuous)
-                        .fill(
-                            index == page
-                                ? AnyShapeStyle(Color.accentColor)
-                                : AnyShapeStyle(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14))
-                        )
-                        .frame(width: index == page ? 26 : 8, height: 7)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8),
-                            value: page
-                        )
-                }
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: Capsule(style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(page + 1) / \(Page.count)")
         }
     }
 
