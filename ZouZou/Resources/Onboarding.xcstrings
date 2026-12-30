@@ -48,37 +48,37 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "出去走走吧。"
+            "value": "出发，不用等有空"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "出去走走吧。"
+            "value": "出發，不用等有空"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let’s go outside."
+            "value": "Just head out, no need to wait"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "外に出かけよう。"
+            "value": "思いついたら、すぐ出発"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Salgamos un rato."
+            "value": "Sal sin esperar a tener tiempo"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vamos sair um pouco."
+            "value": "Saia sem esperar sobrar tempo"
           }
         }
       }
@@ -253,37 +253,37 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按你有的时间，规划一条路线。"
+            "value": "想走就走，路线帮你算好"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "按照你有的時間，規劃一條路線。"
+            "value": "想走就走，路線幫你算好"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plan a route that fits your time."
+            "value": "Say when, we’ll plan the route"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使える時間に合わせてルートを計画。"
+            "value": "行きたいとき、ルートはおまかせ"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Planea una ruta para el tiempo que tengas."
+            "value": "Dinos cuándo, te trazamos la ruta"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Planeje uma rota que caiba no seu tempo."
+            "value": "Diga o tempo, a gente traça a rota"
           }
         }
       }
@@ -458,37 +458,37 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "随便走，该回去时提醒你。"
+            "value": "放心走，到点喊你回家"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隨意走，該回去時會提醒你。"
+            "value": "放心走，到點喊你回家"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Explore freely. We’ll remind you when to head back."
+            "value": "Roam freely, we’ll call you home"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自由に散策。戻る時間になったらお知らせします。"
+            "value": "安心して散策、帰りどきはお知らせ"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Explora con libertad. Te avisaremos cuando sea hora de volver."
+            "value": "Pasea tranquilo, te avisamos cuándo volver"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Explore à vontade. Avisamos quando for hora de voltar."
+            "value": "Explore tranquilo, avisamos quando voltar"
           }
         }
       }

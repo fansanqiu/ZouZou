@@ -6,12 +6,12 @@ import Testing
 @MainActor
 struct OnboardingTests {
     @Test(arguments: [
-        (AppLanguage.simplifiedChinese, "出去走走吧。"),
-        (.traditionalChinese, "出去走走吧。"),
-        (.english, "Let’s go outside."),
-        (.japanese, "外に出かけよう。"),
-        (.spanish, "Salgamos un rato."),
-        (.brazilianPortuguese, "Vamos sair um pouco."),
+        (AppLanguage.simplifiedChinese, "出发，不用等有空"),
+        (.traditionalChinese, "出發，不用等有空"),
+        (.english, "Just head out, no need to wait"),
+        (.japanese, "思いついたら、すぐ出発"),
+        (.spanish, "Sal sin esperar a tener tiempo"),
+        (.brazilianPortuguese, "Saia sem esperar sobrar tempo"),
     ])
     func firstScreenOffersAnInvitationInTheAppLanguage(_ language: AppLanguage, _ title: String) {
         #expect(language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding") == title)
@@ -20,6 +20,54 @@ struct OnboardingTests {
     @Test func deniedLocationOffersSettingsInTheAppLanguage() {
         let action = AppLanguage.japanese.string("onboarding.location.settings", defaultValue: "", table: "Onboarding")
         #expect(action == "設定を開く")
+    }
+
+    /// 三屏标题都为有效文案，且不以句号结尾。
+    @Test(arguments: AppLanguage.allCases)
+    func titlesDoNotEndWithPeriod(_ language: AppLanguage) {
+        let titles: [String] = [
+            language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding"),
+            language.string("onboarding.plan.title", defaultValue: "", table: "Onboarding"),
+            language.string("onboarding.free.title", defaultValue: "", table: "Onboarding"),
+        ]
+        for title in titles {
+            #expect(!title.isEmpty)
+            #expect(!title.hasSuffix(".") && !title.hasSuffix("。") && !title.hasSuffix("．"))
+        }
+    }
+
+    /// 默认展示方案 B，启动参数可切回方案 A。
+    @Test func onboardingVariantDefaultsToGlassAndCanSwitchToClassic() {
+        #expect(OnboardingVariant.resolve(nil) == .glass)
+        #expect(OnboardingVariant.resolve("") == .glass)
+        #expect(OnboardingVariant.resolve("b") == .glass)
+        #expect(OnboardingVariant.resolve("A") == .classic)
+        #expect(OnboardingVariant.resolve(" classic ") == .classic)
+        #expect(OnboardingVariant.resolve("unknown") == .glass)
+    }
+
+    /// 标题 token 保留原文。
+    @Test func titleTokensJoinBackToTitle() {
+        #expect(
+            OnboardingTitleLayout.tokens(title: "想走就走，路线帮你算好").map(\.text).joined()
+                == "想走就走，路线帮你算好"
+        )
+        #expect(
+            OnboardingTitleLayout.tokens(title: "Say when, we’ll plan the route").map(\.text).joined()
+                == "Say when, we’ll plan the route"
+        )
+    }
+
+    /// 含逗号的标题优先在逗号后断成两行。
+    @Test func titleLayoutBreaksAfterComma() {
+        let layout = OnboardingTitleLayout.layout(
+            title: "放心走，到点喊你回家",
+            maxWidth: 338,
+            baseFontSize: 46
+        )
+        #expect(layout.lines.count == 2)
+        #expect(layout.lines[0].map(\.text).joined() == "放心走，")
+        #expect(layout.lines[1].map(\.text).joined() == "到点喊你回家")
     }
 
     @Test(arguments: [

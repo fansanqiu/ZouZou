@@ -26,7 +26,12 @@ private struct RootView: View {
             if onboarding.isComplete {
                 ContentView()
             } else {
-                OnboardingView(onboarding: onboarding)
+                switch OnboardingVariant.current {
+                case .classic:
+                    OnboardingView(onboarding: onboarding)
+                case .glass:
+                    OnboardingGlassView(onboarding: onboarding)
+                }
             }
         }
         .environment(\.appLanguage, language)
