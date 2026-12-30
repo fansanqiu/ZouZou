@@ -123,19 +123,6 @@ struct OnboardingGlassView: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 7)
             .glassEffect(.regular, in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [.white.opacity(0.45), .white.opacity(0.06)]
-                                : [.white.opacity(0.95), .white.opacity(0.35)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            }
 
             Spacer(minLength: 12)
 
@@ -144,13 +131,7 @@ struct OnboardingGlassView: View {
                     Capsule(style: .continuous)
                         .fill(
                             index == page
-                                ? AnyShapeStyle(
-                                    LinearGradient(
-                                        colors: [Color.accentColor, Color.cyan],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
+                                ? AnyShapeStyle(GlassPalette.lineGradient)
                                 : AnyShapeStyle(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14))
                         )
                         .frame(width: index == page ? 26 : 8, height: 7)
@@ -163,19 +144,6 @@ struct OnboardingGlassView: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [.white.opacity(0.45), .white.opacity(0.06)]
-                                : [.white.opacity(0.95), .white.opacity(0.35)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(page + 1) / \(Page.count)")
         }
@@ -237,21 +205,8 @@ struct OnboardingGlassView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule(style: .continuous))
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [.white.opacity(0.5), Color.accentColor.opacity(0.35)]
-                            : [.white.opacity(0.95), Color.accentColor.opacity(0.3)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
-        }
         .rotationEffect(.degrees(page == 1 ? -3 : (page == 2 ? 2.5 : -2)))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 8, x: 0, y: 4)
+        .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.2), radius: 8, x: 0, y: 4)
     }
 
     @ViewBuilder
@@ -284,30 +239,11 @@ struct OnboardingGlassView: View {
 
             Button(action: primaryAction) {
                 Text(primaryButtonTitle)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .background {
-                        GlassActionButtonSurface(colorScheme: colorScheme)
-                    }
-                    .overlay {
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [.white.opacity(0.55), .white.opacity(0.06)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1
-                            )
-                    }
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.18), radius: 12, x: 0, y: 6)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(GlassActionButtonStyle())
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
             .accessibilityIdentifier("onboarding-primary")
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
@@ -654,7 +590,7 @@ private struct GlassTitle: View {
                                     .background {
                                         Ellipse()
                                             .trim(from: 0, to: reduceMotion ? 1 : circleProgress)
-                                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+                                            .stroke(GlassPalette.lineGradient, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
                                             .rotationEffect(.degrees(-3.5))
                                     }
                                     .rotationEffect(.degrees(-2))
@@ -708,7 +644,7 @@ private struct GlassRouteDivider: View {
                         )
                     }
                     .stroke(
-                        Color.accentColor.opacity(0.5),
+                        GlassPalette.lineGradient,
                         style: StrokeStyle(
                             lineWidth: 1.8,
                             lineCap: .round,
@@ -716,13 +652,13 @@ private struct GlassRouteDivider: View {
                             dashPhase: -CGFloat(time * 14)
                         )
                     )
+                    .opacity(0.85)
 
                     Image(systemName: page == 2 ? "bell.fill" : (page == 1 ? "location.north.fill" : "figure.walk"))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
                         .padding(6)
                         .glassEffect(.regular, in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(colorScheme == .dark ? 0.4 : 0.9), lineWidth: 1))
                         .offset(
                             x: page == 0 ? -width * 0.16 : (page == 1 ? width * 0.08 : width * 0.24),
                             y: page == 0 ? -5 : 1
@@ -794,43 +730,6 @@ private struct DottedField: View {
 }
 
 // MARK: - 主按钮：液态玻璃表面与按压回弹
-
-private struct GlassActionButtonSurface: View {
-    let colorScheme: ColorScheme
-
-    var body: some View {
-        Capsule(style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color.accentColor,
-                        Color(red: 0.16, green: 0.42, blue: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .overlay {
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0.26), .white.opacity(0.04), .clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                    )
-            }
-    }
-}
-
-private struct GlassActionButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.955 : 1)
-            .brightness(configuration.isPressed ? 0.05 : 0)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
-    }
-}
 
 // MARK: - 翻页涟漪（按下主按钮时从底部扩散）
 

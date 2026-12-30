@@ -1,6 +1,22 @@
 import SwiftUI
 
-/// 破框悬浮的玻璃胶囊徽章。
+// MARK: - 线条与进度统一使用的电光渐变
+
+enum GlassPalette {
+    /// 冰蓝 → 钴蓝 → 紫：用于路线、虚线轨迹、圈注与进度。
+    static let lineColors: [Color] = [
+        Color(red: 0.0, green: 0.78, blue: 1.0),
+        Color(red: 0.22, green: 0.45, blue: 1.0),
+        Color(red: 0.62, green: 0.32, blue: 1.0),
+    ]
+    static let lineGradient = LinearGradient(
+        colors: lineColors,
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+}
+
+/// 破框悬浮的玻璃胶囊徽章：单层系统玻璃，不再叠加第二层描边。
 struct GlassChip: View {
     let icon: String
     var text: String?
@@ -22,18 +38,14 @@ struct GlassChip: View {
         .padding(.horizontal, text == nil ? 10 : 12)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule(style: .continuous))
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    colorScheme == .dark ? .white.opacity(0.22) : .white.opacity(0.9),
-                    lineWidth: 1
-                )
-        }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.1), radius: 10, x: 0, y: 5)
+        .shadow(color: tint.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 10, x: 0, y: 5)
     }
 }
 
-// MARK: - 共享微缩街区地图（纯 SwiftUI Canvas，带路线拖尾与脉冲）
+// MARK: - 微缩园区地图：Apple Park（Cupertino）
+// 参照 Apple Park 的真实俯瞰布局：环形主楼与中央庭院、东南角 Steve Jobs Theater、
+// 西北角游客中心、Apple Park Way 环形路，以及外围 N Tantau Ave / E Homestead Rd /
+// Apple Park Way / N Wolfe Rd 与园内水塘、树林。
 
 struct GlassCityMap: View {
     let variant: Int
@@ -59,119 +71,239 @@ struct GlassCityMap: View {
 
     private var dark: Bool { colorScheme == .dark }
 
+    private struct Layout {
+        let width: CGFloat
+        let height: CGFloat
+        let center: CGPoint
+        let radius: CGFloat
+        var loopRadius: CGFloat { radius * 1.36 }
+    }
+
+    private struct RouteGeometry {
+        let path: Path
+        let start: CGPoint
+        let end: CGPoint
+    }
+
+    // MARK: 配色
+
+    private var meadow: Color {
+        dark ? Color(red: 0.07, green: 0.15, blue: 0.13) : Color(red: 0.87, green: 0.94, blue: 0.86)
+    }
+
+    private var lawn: Color {
+        dark ? Color(red: 0.09, green: 0.20, blue: 0.16) : Color(red: 0.80, green: 0.91, blue: 0.78)
+    }
+
+    private var water: Color {
+        dark ? Color(red: 0.08, green: 0.30, blue: 0.44) : Color(red: 0.62, green: 0.85, blue: 0.95)
+    }
+
+    private var roadFill: Color {
+        dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)
+    }
+
+    private var roadLine: Color {
+        dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07)
+    }
+
+    private var roof: Color {
+        dark ? Color(white: 0.33) : Color(red: 0.955, green: 0.965, blue: 0.98)
+    }
+
+    private var roofEdge: Color {
+        dark ? Color.white.opacity(0.28) : Color(red: 0.62, green: 0.67, blue: 0.74)
+    }
+
+    private var roofShadow: Color {
+        Color(red: 0.06, green: 0.20, blue: 0.12).opacity(dark ? 0.5 : 0.26)
+    }
+
+    private var treeFill: Color {
+        dark ? Color(red: 0.16, green: 0.42, blue: 0.28) : Color(red: 0.42, green: 0.65, blue: 0.42)
+    }
+
+    private var treeHighlight: Color {
+        dark ? Color(red: 0.24, green: 0.52, blue: 0.34) : Color(red: 0.56, green: 0.76, blue: 0.50)
+    }
+
+    private var labelColor: Color {
+        dark ? Color.white.opacity(0.5) : Color(red: 0.24, green: 0.38, blue: 0.28).opacity(0.8)
+    }
+
+    private func layout(for size: CGSize) -> Layout {
+        Layout(
+            width: size.width,
+            height: size.height,
+            center: CGPoint(x: size.width * 0.50, y: size.height * 0.46),
+            radius: min(size.width, size.height) * 0.295
+        )
+    }
+
+    // MARK: 绘制
+
     private func draw(in context: inout GraphicsContext, size: CGSize, progress: CGFloat, time: TimeInterval) {
-        let w = size.width
-        let h = size.height
+        let l = layout(for: size)
+        let w = l.width
+        let h = l.height
+        let cx = l.center.x
+        let cy = l.center.y
+        let r = l.radius
 
+        // 园区草地：外圈浅绿，向内过渡到草坪
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(meadow))
         context.fill(
-            Path(CGRect(origin: .zero, size: size)),
-            with: .color(dark ? Color(white: 0.095) : Color(red: 0.93, green: 0.955, blue: 0.985))
-        )
-
-        // 河流
-        var river = Path()
-        river.move(to: CGPoint(x: -12, y: h * 0.74))
-        river.addCurve(
-            to: CGPoint(x: w + 12, y: h * 0.54),
-            control1: CGPoint(x: w * 0.30, y: h * 0.90),
-            control2: CGPoint(x: w * 0.68, y: h * 0.40)
-        )
-        context.stroke(
-            river,
-            with: .color(dark ? Color.accentColor.opacity(0.24) : Color.cyan.opacity(0.22)),
-            style: StrokeStyle(lineWidth: w * 0.13, lineCap: .round)
-        )
-        context.stroke(
-            river,
-            with: .color(.white.opacity(dark ? 0.08 : 0.4)),
-            style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
-        )
-
-        // 公园与树
-        let parks: [(CGRect, Int)] = [
-            (CGRect(x: w * 0.06, y: h * 0.12, width: w * 0.30, height: h * 0.22), 5),
-            (CGRect(x: w * 0.62, y: h * 0.66, width: w * 0.29, height: h * 0.21), 4),
-            (CGRect(x: w * 0.60, y: h * 0.07, width: w * 0.24, height: h * 0.16), 3),
-        ]
-        for (index, park) in parks.enumerated() {
-            let rect = park.0
-            context.fill(
-                Path(roundedRect: rect, cornerRadius: 12),
-                with: .color(dark ? Color.mint.opacity(0.16) : Color.mint.opacity(0.24))
+            Path(ellipseIn: CGRect(x: cx - r * 2.4, y: cy - r * 2.3, width: r * 4.8, height: r * 4.6)),
+            with: .radialGradient(
+                Gradient(colors: [lawn, meadow]),
+                center: l.center,
+                startRadius: r * 0.5,
+                endRadius: max(w, h) * 0.72
             )
-            for tree in 0..<park.1 {
-                let fx = CGFloat((tree * 37 + index * 13) % 86 + 7) / 100
-                let fy = CGFloat((tree * 59 + index * 17) % 82 + 9) / 100
-                let point = CGPoint(x: rect.minX + rect.width * fx, y: rect.minY + rect.height * fy)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: point.x - 3.2, y: point.y - 3.2, width: 6.4, height: 6.4)),
-                    with: .color(dark ? Color.green.opacity(0.4) : Color.green.opacity(0.45))
-                )
-            }
+        )
+
+        // 外围道路：N Tantau Ave（西）、E Homestead Rd（南）、Apple Park Way（北）、N Wolfe Rd（东）
+        strokeRoad(&context, from: CGPoint(x: w * 0.07, y: -2), to: CGPoint(x: w * 0.07, y: h + 2), width: 6)
+        strokeRoad(&context, from: CGPoint(x: -2, y: h * 0.90), to: CGPoint(x: w + 2, y: h * 0.895), width: 6)
+        strokeRoad(&context, from: CGPoint(x: -2, y: h * 0.065), to: CGPoint(x: w + 2, y: h * 0.05), width: 6)
+        strokeRoad(&context, from: CGPoint(x: w * 0.945, y: -2), to: CGPoint(x: w * 0.93, y: h + 2), width: 5)
+
+        // Apple Park Way 环形园区路与四向接驳
+        let loopRect = CGRect(
+            x: cx - l.loopRadius,
+            y: cy - l.loopRadius,
+            width: l.loopRadius * 2,
+            height: l.loopRadius * 2
+        )
+        let loopPath = Path(ellipseIn: loopRect)
+        context.stroke(loopPath, with: .color(roadFill), style: StrokeStyle(lineWidth: 4.5))
+        context.stroke(loopPath, with: .color(roadLine), style: StrokeStyle(lineWidth: 1, dash: [3, 6]))
+        strokeRoad(&context, from: CGPoint(x: cx, y: h * 0.055), to: CGPoint(x: cx, y: cy - l.loopRadius), width: 4)
+        strokeRoad(&context, from: CGPoint(x: cx, y: cy + l.loopRadius), to: CGPoint(x: cx, y: h * 0.897), width: 4)
+        strokeRoad(&context, from: CGPoint(x: w * 0.07, y: cy), to: CGPoint(x: cx - l.loopRadius, y: cy), width: 4)
+        strokeRoad(&context, from: CGPoint(x: cx + l.loopRadius, y: cy), to: CGPoint(x: w * 0.94, y: cy), width: 4)
+
+        // 园内水塘（东南、东北）
+        let southPond = CGPoint(x: cx + r * 0.42, y: cy + r * 1.66)
+        drawPond(&context, center: southPond, size: CGSize(width: r * 0.64, height: r * 0.26))
+        let eastPond = CGPoint(x: cx + r * 1.34, y: cy - r * 0.66)
+        drawPond(&context, center: eastPond, size: CGSize(width: r * 0.4, height: r * 0.32))
+
+        // 外围树林
+        let treeAngles: [Double] = [
+            -164, -146, -126, -104, -84, -64, -44, -26, -10, 8, 24, 40, 58, 74,
+            98, 118, 136, 156, 176, 196, 214, 232, 250, 268, 286, 304, 322, 340,
+        ]
+        for (index, degree) in treeAngles.enumerated() {
+            let radian = degree * .pi / 180
+            let factor = 1.46 + CGFloat((index * 7) % 5) * 0.085
+            let point = CGPoint(x: cx + cos(radian) * r * factor, y: cy + sin(radian) * r * factor)
+            guard point.x > w * 0.105, point.x < w * 0.905, point.y > h * 0.095, point.y < h * 0.868 else { continue }
+            guard distance(point, to: southPond) > r * 0.34, distance(point, to: eastPond) > r * 0.28 else { continue }
+            drawTree(&context, at: point, radius: 2.6 + CGFloat(index % 3) * 0.5)
         }
 
-        // 建筑街区
-        let blocks: [CGRect] = [
-            CGRect(x: w * 0.45, y: h * 0.08, width: w * 0.22, height: h * 0.18),
-            CGRect(x: w * 0.74, y: h * 0.12, width: w * 0.19, height: h * 0.24),
-            CGRect(x: w * 0.09, y: h * 0.44, width: w * 0.26, height: h * 0.18),
-            CGRect(x: w * 0.44, y: h * 0.34, width: w * 0.24, height: h * 0.16),
-            CGRect(x: w * 0.19, y: h * 0.73, width: w * 0.32, height: h * 0.17),
-            CGRect(x: w * 0.40, y: h * 0.79, width: w * 0.20, height: h * 0.14),
-        ]
-        for rect in blocks {
-            context.fill(
-                Path(roundedRect: rect, cornerRadius: 8),
-                with: .color(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-            )
-            let inner = rect.insetBy(dx: rect.width * 0.2, dy: rect.height * 0.22)
-            if inner.width > 5, inner.height > 5 {
-                context.fill(
-                    Path(roundedRect: inner, cornerRadius: 4),
-                    with: .color(dark ? Color.white.opacity(0.05) : Color.white.opacity(0.55))
-                )
-            }
+        // Apple Park 环形主楼与中央庭院
+        let outerRadius = r
+        let innerRadius = r * 0.48
+        let ring = ringPath(center: l.center, outer: outerRadius, inner: innerRadius)
+
+        // 院落草坪
+        let courtyardRect = CGRect(
+            x: cx - innerRadius,
+            y: cy - innerRadius,
+            width: innerRadius * 2,
+            height: innerRadius * 2
+        )
+        context.fill(Path(ellipseIn: courtyardRect), with: .color(lawn))
+
+        // 主楼投影（本体绿色调阴影，不用纯黑）
+        context.drawLayer { layer in
+            layer.addFilter(.blur(radius: 2.5))
+            layer.translateBy(x: 0, y: r * 0.07)
+            layer.fill(ring, with: .color(roofShadow), style: FillStyle(eoFill: true))
         }
 
-        // 道路网格
-        let roads: [(CGPoint, CGPoint, CGFloat)] = [
-            (CGPoint(x: 0, y: h * 0.30), CGPoint(x: w, y: h * 0.26), 7),
-            (CGPoint(x: 0, y: h * 0.60), CGPoint(x: w, y: h * 0.58), 6),
-            (CGPoint(x: w * 0.38, y: 0), CGPoint(x: w * 0.42, y: h), 7),
-            (CGPoint(x: w * 0.70, y: 0), CGPoint(x: w * 0.62, y: h), 6),
-            (CGPoint(x: 0, y: h * 0.45), CGPoint(x: w, y: h * 0.43), 4),
-        ]
-        for (start, end, width) in roads {
-            var road = Path()
-            road.move(to: start)
-            road.addLine(to: end)
-            context.stroke(
-                road,
-                with: .color(dark ? Color.white.opacity(0.14) : Color.white.opacity(0.96)),
-                style: StrokeStyle(lineWidth: width, lineCap: .round)
+        // 环形屋面
+        context.fill(ring, with: .color(roof), style: FillStyle(eoFill: true))
+        let outerRect = CGRect(x: cx - outerRadius, y: cy - outerRadius, width: outerRadius * 2, height: outerRadius * 2)
+        context.stroke(Path(ellipseIn: outerRect), with: .color(roofEdge), style: StrokeStyle(lineWidth: 1.2))
+        let midRadius = (outerRadius + innerRadius) * 0.5
+        let midRect = CGRect(x: cx - midRadius, y: cy - midRadius, width: midRadius * 2, height: midRadius * 2)
+        context.stroke(Path(ellipseIn: midRect), with: .color(roofEdge.opacity(0.45)), style: StrokeStyle(lineWidth: 0.8))
+        context.stroke(Path(ellipseIn: courtyardRect), with: .color(roofEdge), style: StrokeStyle(lineWidth: 1.2))
+
+        // 院落水塘与树
+        let courtyardPond = CGPoint(x: cx, y: cy + innerRadius * 0.2)
+        let courtyardPondSize = CGSize(width: innerRadius * 0.98, height: innerRadius * 0.4)
+        drawPond(&context, center: courtyardPond, size: courtyardPondSize)
+        for degree in [200.0, 232, 264, 296, 328, 18, 46, 148, 174] {
+            let radian = degree * .pi / 180
+            let point = CGPoint(
+                x: cx + cos(radian) * innerRadius * 0.72,
+                y: cy + sin(radian) * innerRadius * 0.72
             )
-            context.stroke(
-                road,
-                with: .color(dark ? Color.white.opacity(0.06) : Color.black.opacity(0.07)),
-                style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [4, 7])
+            let pondDistance = hypot(
+                (point.x - courtyardPond.x) / (courtyardPondSize.width * 0.62),
+                (point.y - courtyardPond.y) / (courtyardPondSize.height * 0.62)
             )
+            guard pondDistance > 1 else { continue }
+            drawTree(&context, at: point, radius: 2.1)
         }
 
-        // 规划路线
-        let route = Self.routePath(in: size, variant: variant)
-        let trimmed = route.trimmedPath(from: 0, to: max(0, min(1, progress)))
+        // Steve Jobs Theater（东南角圆形剧场）
+        let theaterAngle = 50.0 * .pi / 180
+        let theaterCenter = CGPoint(
+            x: cx + cos(theaterAngle) * r * 1.16,
+            y: cy + sin(theaterAngle) * r * 1.16
+        )
+        let theaterRadius = r * 0.145
+        let theaterRect = CGRect(
+            x: theaterCenter.x - theaterRadius,
+            y: theaterCenter.y - theaterRadius,
+            width: theaterRadius * 2,
+            height: theaterRadius * 2
+        )
+        context.fill(Path(ellipseIn: theaterRect), with: .color(roof))
+        context.stroke(Path(ellipseIn: theaterRect), with: .color(roofEdge), style: StrokeStyle(lineWidth: 1))
+        let theaterCore = theaterRect.insetBy(dx: theaterRadius * 0.45, dy: theaterRadius * 0.45)
+        context.fill(Path(ellipseIn: theaterCore), with: .color(dark ? Color.white.opacity(0.16) : Color.accentColor.opacity(0.24)))
+
+        // 游客中心（西北侧）
+        let visitorRect = CGRect(
+            x: cx - r * 1.3,
+            y: cy - r * 0.95,
+            width: r * 0.44,
+            height: r * 0.28
+        )
+        let visitorPath = Path(roundedRect: visitorRect, cornerRadius: 3)
+        context.fill(visitorPath, with: .color(roof))
+        context.stroke(visitorPath, with: .color(roofEdge), style: StrokeStyle(lineWidth: 1))
+
+        // 地名标注
+        let resolvedLabel = context.resolve(
+            Text("Apple Park")
+                .font(.system(size: max(7, w * 0.043), weight: .semibold))
+                .foregroundStyle(labelColor)
+        )
+        context.draw(resolvedLabel, at: CGPoint(x: cx, y: h * 0.955), anchor: .center)
+
+        // 规划路线：电光渐变 + 流动虚线 + 彗星高亮
+        let route = Self.route(in: l, variant: variant)
+        let trimmed = route.path.trimmedPath(from: 0, to: max(0, min(1, progress)))
+        let glow = GlassPalette.lineColors[1]
         context.drawLayer { layer in
             layer.addFilter(.blur(radius: 4))
             layer.stroke(
                 trimmed,
-                with: .color(Color.accentColor.opacity(dark ? 0.55 : 0.35)),
+                with: .color(glow.opacity(dark ? 0.5 : 0.3)),
                 style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round)
             )
         }
         context.stroke(
             trimmed,
             with: .linearGradient(
-                Gradient(colors: [Color.accentColor, Color.cyan]),
+                Gradient(colors: GlassPalette.lineColors),
                 startPoint: CGPoint(x: 0, y: h),
                 endPoint: CGPoint(x: w, y: 0)
             ),
@@ -184,7 +316,7 @@ struct GlassCityMap: View {
         )
         if progress > 0.98 {
             let head = CGFloat((time * 0.3).truncatingRemainder(dividingBy: 1))
-            let comet = route.trimmedPath(from: max(0, head - 0.12), to: head)
+            let comet = route.path.trimmedPath(from: max(0, head - 0.12), to: head)
             context.drawLayer { layer in
                 layer.addFilter(.blur(radius: 3))
                 layer.stroke(comet, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
@@ -192,94 +324,133 @@ struct GlassCityMap: View {
         }
 
         // 起点脉冲
-        let start = Self.routeStart(in: size, variant: variant)
+        let start = route.start
         let phase = CGFloat((time * 0.55).truncatingRemainder(dividingBy: 1))
-        let radius = 9 + 20 * phase
+        let pulseRadius = 9 + 20 * phase
         context.stroke(
-            Path(ellipseIn: CGRect(x: start.x - radius, y: start.y - radius, width: radius * 2, height: radius * 2)),
-            with: .color(Color.accentColor.opacity(0.4 * (1 - phase))),
+            Path(ellipseIn: CGRect(x: start.x - pulseRadius, y: start.y - pulseRadius, width: pulseRadius * 2, height: pulseRadius * 2)),
+            with: .color(GlassPalette.lineColors[0].opacity(0.45 * (1 - phase))),
             style: StrokeStyle(lineWidth: 2)
         )
         context.fill(Path(ellipseIn: CGRect(x: start.x - 7, y: start.y - 7, width: 14, height: 14)), with: .color(.white))
-        context.fill(Path(ellipseIn: CGRect(x: start.x - 4, y: start.y - 4, width: 8, height: 8)), with: .color(Color.accentColor))
+        let startCore = CGRect(x: start.x - 4, y: start.y - 4, width: 8, height: 8)
+        context.fill(Path(ellipseIn: startCore), with: .color(GlassPalette.lineColors[0]))
 
         // 终点标记
         if progress > 0.9 {
-            let end = Self.routeEnd(in: size, variant: variant)
+            let end = route.end
             let rect = CGRect(x: end.x - 5.5, y: end.y - 5.5, width: 11, height: 11)
-            context.fill(Path(ellipseIn: rect), with: .color(Color.accentColor))
+            context.fill(Path(ellipseIn: rect), with: .color(GlassPalette.lineColors[2]))
             context.stroke(Path(ellipseIn: rect), with: .color(.white), style: StrokeStyle(lineWidth: 2))
         }
     }
 
-    private static func routeStart(in size: CGSize, variant: Int) -> CGPoint {
-        switch variant {
-        case 1: CGPoint(x: size.width * 0.42, y: size.height * 0.66)
-        case 2: CGPoint(x: size.width * 0.24, y: size.height * 0.78)
-        default: CGPoint(x: size.width * 0.22, y: size.height * 0.76)
-        }
-    }
+    // MARK: 绘制工具
 
-    private static func routeEnd(in size: CGSize, variant: Int) -> CGPoint {
-        switch variant {
-        case 1: CGPoint(x: size.width * 0.64, y: size.height * 0.24)
-        case 2: CGPoint(x: size.width * 0.74, y: size.height * 0.22)
-        default: CGPoint(x: size.width * 0.78, y: size.height * 0.24)
-        }
-    }
-
-    private static func routePath(in size: CGSize, variant: Int) -> Path {
-        let w = size.width
-        let h = size.height
+    private func strokeRoad(_ context: inout GraphicsContext, from: CGPoint, to: CGPoint, width: CGFloat) {
         var path = Path()
-        switch variant {
-        case 1:
-            path.move(to: routeStart(in: size, variant: 1))
-            path.addCurve(
-                to: CGPoint(x: w * 0.26, y: h * 0.34),
-                control1: CGPoint(x: w * 0.20, y: h * 0.62),
-                control2: CGPoint(x: w * 0.16, y: h * 0.44)
-            )
-            path.addCurve(
-                to: routeEnd(in: size, variant: 1),
-                control1: CGPoint(x: w * 0.38, y: h * 0.18),
-                control2: CGPoint(x: w * 0.54, y: h * 0.12)
-            )
-            path.addCurve(
-                to: CGPoint(x: w * 0.74, y: h * 0.58),
-                control1: CGPoint(x: w * 0.80, y: h * 0.34),
-                control2: CGPoint(x: w * 0.84, y: h * 0.50)
-            )
-        case 2:
-            path.move(to: routeStart(in: size, variant: 2))
-            path.addCurve(
-                to: CGPoint(x: w * 0.54, y: h * 0.52),
-                control1: CGPoint(x: w * 0.18, y: h * 0.58),
-                control2: CGPoint(x: w * 0.44, y: h * 0.66)
-            )
-            path.addCurve(
-                to: routeEnd(in: size, variant: 2),
-                control1: CGPoint(x: w * 0.68, y: h * 0.38),
-                control2: CGPoint(x: w * 0.60, y: h * 0.22)
-            )
-        default:
-            path.move(to: routeStart(in: size, variant: 0))
-            path.addCurve(
-                to: CGPoint(x: w * 0.50, y: h * 0.48),
-                control1: CGPoint(x: w * 0.42, y: h * 0.78),
-                control2: CGPoint(x: w * 0.36, y: h * 0.52)
-            )
-            path.addCurve(
-                to: routeEnd(in: size, variant: 0),
-                control1: CGPoint(x: w * 0.66, y: h * 0.44),
-                control2: CGPoint(x: w * 0.58, y: h * 0.24)
-            )
+        path.move(to: from)
+        path.addLine(to: to)
+        context.stroke(path, with: .color(roadFill), style: StrokeStyle(lineWidth: width, lineCap: .round))
+        context.stroke(path, with: .color(roadLine), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [4, 6]))
+    }
+
+    private func drawPond(_ context: inout GraphicsContext, center: CGPoint, size: CGSize) {
+        let rect = CGRect(
+            x: center.x - size.width / 2,
+            y: center.y - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+        context.fill(Path(ellipseIn: rect), with: .color(water))
+        let inner = rect.insetBy(dx: size.width * 0.18, dy: size.height * 0.22)
+        if inner.width > 2, inner.height > 2 {
+            context.stroke(Path(ellipseIn: inner), with: .color(.white.opacity(dark ? 0.08 : 0.35)), style: StrokeStyle(lineWidth: 1))
         }
+    }
+
+    private func drawTree(_ context: inout GraphicsContext, at point: CGPoint, radius: CGFloat) {
+        let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+        context.fill(Path(ellipseIn: rect), with: .color(treeFill))
+        let inner = rect.insetBy(dx: radius * 0.44, dy: radius * 0.44)
+        context.fill(Path(ellipseIn: inner), with: .color(treeHighlight))
+    }
+
+    private func distance(_ a: CGPoint, to b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
+    }
+
+    private func ringPath(center: CGPoint, outer: CGFloat, inner: CGFloat) -> Path {
+        var path = Path()
+        path.addEllipse(in: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2))
+        path.addEllipse(in: CGRect(x: center.x - inner, y: center.y - inner, width: inner * 2, height: inner * 2))
         return path
+    }
+
+    // MARK: 路线
+
+    private static func route(in layout: Layout, variant: Int) -> RouteGeometry {
+        switch variant {
+        case 0:
+            // 屏 1：从西北侧出发，顺时针绕主楼大半圈到西南侧
+            return arcRoute(layout: layout, from: 190, to: 470)
+        case 1:
+            // 屏 2：从北侧入口出发，绕 Apple Park 近一整圈
+            return arcRoute(layout: layout, from: 255, to: 590)
+        default:
+            // 屏 3：从西南入口穿过南侧园区绕到东北果园
+            return freeRoute(layout: layout)
+        }
+    }
+
+    private static func arcRoute(layout: Layout, from: Double, to: Double) -> RouteGeometry {
+        let radius = layout.loopRadius
+        let center = layout.center
+        func point(_ degree: Double) -> CGPoint {
+            let radian = degree * .pi / 180
+            return CGPoint(x: center.x + cos(radian) * radius, y: center.y + sin(radian) * radius)
+        }
+        var path = Path()
+        let start = point(from)
+        path.move(to: start)
+        let steps = 140
+        for step in 1...steps {
+            let degree = from + (to - from) * Double(step) / Double(steps)
+            path.addLine(to: point(degree))
+        }
+        return RouteGeometry(path: path, start: start, end: point(to))
+    }
+
+    private static func freeRoute(layout: Layout) -> RouteGeometry {
+        let w = layout.width
+        let h = layout.height
+        let cx = layout.center.x
+        let cy = layout.center.y
+        let r = layout.radius
+        let start = CGPoint(x: w * 0.17, y: h * 0.845)
+        let end = CGPoint(x: cx + r * 0.35, y: cy - r * 1.55)
+        var path = Path()
+        path.move(to: start)
+        path.addCurve(
+            to: CGPoint(x: cx + r * 0.95, y: cy + r * 1.62),
+            control1: CGPoint(x: w * 0.30, y: h * 0.93),
+            control2: CGPoint(x: cx + r * 0.15, y: cy + r * 1.78)
+        )
+        path.addCurve(
+            to: CGPoint(x: cx + r * 1.42, y: cy - r * 0.48),
+            control1: CGPoint(x: w * 0.93, y: h * 0.76),
+            control2: CGPoint(x: w * 0.95, y: cy + r * 0.35)
+        )
+        path.addCurve(
+            to: end,
+            control1: CGPoint(x: cx + r * 1.42, y: cy - r * 1.12),
+            control2: CGPoint(x: cx + r * 0.95, y: cy - r * 1.55)
+        )
+        return RouteGeometry(path: path, start: start, end: end)
     }
 }
 
-// MARK: - 屏 1：玻璃舷窗里的街区 + 环绕玻璃胶囊
+// MARK: - 屏 1：玻璃舷窗里的 Apple Park + 环绕玻璃胶囊
 
 struct GlassPortalHero: View {
     let colorScheme: ColorScheme
@@ -355,10 +526,10 @@ struct GlassPortalHero: View {
                         )
                 }
                 .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16),
-                    radius: 24,
+                    color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.16),
+                    radius: 22,
                     x: 0,
-                    y: 14
+                    y: 12
                 )
 
             GlassCityMap(variant: 0, colorScheme: colorScheme, reduceMotion: reduceMotion)
@@ -427,7 +598,7 @@ struct GlassPlannerHero: View {
             }
             .frame(width: 52, height: 52)
             .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.6))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.16), radius: 12, y: 6)
+            .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.3), radius: 12, x: 0, y: 6)
             .offset(x: -98, y: float ? -88 : -96)
             .scaleEffect(appeared ? 1 : 0.5)
             .opacity(appeared ? 1 : 0)
@@ -464,7 +635,7 @@ struct GlassPlannerHero: View {
                             lineWidth: 2
                         )
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.2), radius: 26, x: 0, y: 18)
+                .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.16), radius: 22, x: 0, y: 14)
 
             VStack(spacing: 0) {
                 Capsule()
@@ -490,7 +661,7 @@ struct GlassPlannerHero: View {
                         Text("30′")
                             .font(.caption.weight(.heavy))
                             .monospacedDigit()
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(GlassPalette.lineGradient)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -519,7 +690,7 @@ struct GlassPlannerHero: View {
                         .stroke(Color.primary.opacity(0.1), lineWidth: 4)
                     Circle()
                         .trim(from: 0, to: 0.72)
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .stroke(GlassPalette.lineGradient, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90 - time.truncatingRemainder(dividingBy: 8) * 6))
                 }
                 .padding(9)
@@ -538,7 +709,7 @@ struct GlassPlannerHero: View {
         .overlay(
             Circle().strokeBorder(.white.opacity(colorScheme == .dark ? 0.28 : 0.85), lineWidth: 1.4)
         )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 14, x: 0, y: 7)
+        .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.2), radius: 14, x: 0, y: 7)
     }
 }
 
@@ -591,7 +762,7 @@ struct GlassReminderHero: View {
                     RoundedRectangle(cornerRadius: 36, style: .continuous)
                         .strokeBorder(colorScheme == .dark ? .white.opacity(0.24) : .black.opacity(0.12), lineWidth: 2)
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 22, y: 12)
+                .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.14), radius: 20, x: 0, y: 10)
 
             VStack(spacing: 0) {
                 Capsule()
@@ -633,6 +804,7 @@ struct GlassReminderHero: View {
             }
             .frame(width: 48, height: 48)
             .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.4))
+            .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.4 : 0.25), radius: 10, x: 0, y: 5)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
@@ -643,7 +815,7 @@ struct GlassReminderHero: View {
                     Text("18:30")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(GlassPalette.lineGradient)
                 }
 
                 Capsule()
@@ -655,7 +827,7 @@ struct GlassReminderHero: View {
                         Capsule()
                             .fill(Color.primary.opacity(0.12))
                         Capsule()
-                            .fill(Color.accentColor)
+                            .fill(GlassPalette.lineGradient)
                             .frame(width: max(0, proxy.size.width * barProgress))
                     }
                 }
@@ -669,20 +841,12 @@ struct GlassReminderHero: View {
         .overlay {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [.white.opacity(0.42), .white.opacity(0.08)]
-                            : [.white.opacity(0.95), Color.accentColor.opacity(0.18)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.2
+                    colorScheme == .dark ? .white.opacity(0.25) : .white.opacity(0.85),
+                    lineWidth: 1
                 )
         }
         .shadow(
-            color: colorScheme == .dark
-                ? Color.black.opacity(0.5)
-                : Color(red: 0.04, green: 0.16, blue: 0.34).opacity(0.16),
+            color: Color.accentColor.opacity(colorScheme == .dark ? 0.35 : 0.16),
             radius: 22,
             x: 0,
             y: 12
