@@ -270,9 +270,9 @@ struct OnboardingView: View {
 
     private var title: String {
         switch page {
-        case Page.plan: localized("onboarding.plan.title", "按你有的时间，规划一条路线。")
-        case Page.free: localized("onboarding.free.title", "随便走，该回去时提醒你。")
-        default: localized("onboarding.intro.title", "出去走走吧。")
+        case Page.plan: localized("onboarding.plan.title", "想走就走，路线帮你算好")
+        case Page.free: localized("onboarding.free.title", "放心走，到点喊你回家")
+        default: localized("onboarding.intro.title", "出发，不用等有空")
         }
     }
 

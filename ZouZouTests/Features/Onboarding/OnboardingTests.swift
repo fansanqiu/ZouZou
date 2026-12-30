@@ -6,12 +6,12 @@ import Testing
 @MainActor
 struct OnboardingTests {
     @Test(arguments: [
-        (AppLanguage.simplifiedChinese, "出去走走吧。"),
-        (.traditionalChinese, "出去走走吧。"),
-        (.english, "Let’s go outside."),
-        (.japanese, "外に出かけよう。"),
-        (.spanish, "Salgamos un rato."),
-        (.brazilianPortuguese, "Vamos sair um pouco."),
+        (AppLanguage.simplifiedChinese, "出发，不用等有空"),
+        (.traditionalChinese, "出發，不用等有空"),
+        (.english, "Just head out, no need to wait"),
+        (.japanese, "思いついたら、すぐ出発"),
+        (.spanish, "Sal sin esperar a tener tiempo"),
+        (.brazilianPortuguese, "Saia sem esperar sobrar tempo"),
     ])
     func firstScreenOffersAnInvitationInTheAppLanguage(_ language: AppLanguage, _ title: String) {
         #expect(language.string("onboarding.intro.title", defaultValue: "", table: "Onboarding") == title)
