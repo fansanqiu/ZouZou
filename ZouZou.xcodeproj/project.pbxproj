@@ -61,6 +61,8 @@
 		1000000000000000000000B9 /* SheetTopReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000B9 /* SheetTopReporter.swift */; };
 		14F292643470480E8C073385 /* RecenterButtonLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */; };
 		1000000000000000000000BC /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000BC /* OnboardingView.swift */; };
+		1000000000000000000002B0 /* OnboardingGlassView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002B0 /* OnboardingGlassView.swift */; };
+		1000000000000000000002B1 /* OnboardingGlassHeroes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000002B1 /* OnboardingGlassHeroes.swift */; };
 		100000000000000000000105 /* NavigationPanelLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000105 /* NavigationPanelLayout.swift */; };
 		C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */; };
 		10000000000000000000000F /* CalculatingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* CalculatingCardView.swift */; };
@@ -188,6 +190,8 @@
 		2000000000000000000000B9 /* SheetTopReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetTopReporter.swift; sourceTree = "<group>"; };
 		97E5F8031287413B9C6F5899 /* RecenterButtonLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecenterButtonLayer.swift; sourceTree = "<group>"; };
 		2000000000000000000000BC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		2000000000000000000002B0 /* OnboardingGlassView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingGlassView.swift; sourceTree = "<group>"; };
+		2000000000000000000002B1 /* OnboardingGlassHeroes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingGlassHeroes.swift; sourceTree = "<group>"; };
 		200000000000000000000105 /* NavigationPanelLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelLayout.swift; sourceTree = "<group>"; };
 		B5608F64FCBC49ED8698EB30 /* NavigationPanelPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPanelPresentation.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* CalculatingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatingCardView.swift; sourceTree = "<group>"; };
@@ -440,6 +444,8 @@
 			isa = PBXGroup;
 			children = (
 				2000000000000000000000BC /* OnboardingView.swift */,
+				2000000000000000000002B0 /* OnboardingGlassView.swift */,
+				2000000000000000000002B1 /* OnboardingGlassHeroes.swift */,
 			);
 			path = Onboarding;
 			sourceTree = "<group>";
@@ -866,6 +872,8 @@
 				1000000000000000000000B9 /* SheetTopReporter.swift in Sources */,
 				14F292643470480E8C073385 /* RecenterButtonLayer.swift in Sources */,
 				1000000000000000000000BC /* OnboardingView.swift in Sources */,
+				1000000000000000000002B0 /* OnboardingGlassView.swift in Sources */,
+				1000000000000000000002B1 /* OnboardingGlassHeroes.swift in Sources */,
 				100000000000000000000105 /* NavigationPanelLayout.swift in Sources */,
 				C9AA365C14274BFAAF08E132 /* NavigationPanelPresentation.swift in Sources */,
 				10000000000000000000000F /* CalculatingCardView.swift in Sources */,
