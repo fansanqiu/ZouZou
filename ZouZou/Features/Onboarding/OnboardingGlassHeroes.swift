@@ -231,12 +231,8 @@ struct GlassCityMap: View {
         )
         context.fill(Path(ellipseIn: courtyardRect), with: .color(lawn))
 
-        // 主楼投影（本体绿色调阴影，不用纯黑）
-        context.drawLayer { layer in
-            layer.addFilter(.blur(radius: 2.5))
-            layer.translateBy(x: 0, y: r * 0.07)
-            layer.fill(ring, with: .color(roofShadow), style: FillStyle(eoFill: true))
-        }
+        // 主楼投影（本体绿色调阴影，不用纯黑）；用偏移后的同色描边模拟投影，避免 Canvas 模糊滤镜。
+        context.fill(ring, with: .color(roofShadow), style: FillStyle(eoFill: true))
 
         // 环形屋面
         context.fill(ring, with: .color(roof), style: FillStyle(eoFill: true))
@@ -408,9 +404,8 @@ struct GlassCityMap: View {
     }
 }
 
-/// 地图动态路线层：路线绘制进度、彗星、起点脉冲与终点标记。
-/// 动画由 SwiftUI 形状插值驱动，路线几何在布局时只算一次；不再每帧用 Canvas 重绘整条路线，
-/// 也不再用模糊滤镜（Canvas blur 是此前真机卡顿的主要 GPU 开销）。
+/// 地图动态路线层：入场时路线一次性描出，之后保持静态，不运行任何循环动画。
+/// 动画只在入场时用形状插值跑一次，路线几何在布局时只算一次；不再每帧重绘，也不用模糊滤镜。
 private struct GlassCityRouteLayer: View {
     let path: Path
     let start: CGPoint
@@ -419,17 +414,13 @@ private struct GlassCityRouteLayer: View {
     let reduceMotion: Bool
     let routeWidth: CGFloat
 
-    @State private var appearedAt: Date?
     @State private var progress: CGFloat = 0
-    @State private var pulse = false
-    @State private var cometHead: CGFloat = 0
-    @State private var endVisible = false
 
     private var dark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
-            // 外发光：宽半透明描边替代逐帧模糊
+            // 外发光：宽半透明描边替代模糊
             path.trim(from: 0, to: progress)
                 .stroke(
                     Color.accentColor.opacity(dark ? 0.5 : 0.3),
@@ -443,22 +434,11 @@ private struct GlassCityRouteLayer: View {
                     style: StrokeStyle(lineWidth: routeWidth, lineCap: .round, lineJoin: .round)
                 )
 
-            // 流动虚线：只保留这一条低帧率轻量重绘，无滤镜
-            FlowingRouteDashes(path: path, appearedAt: appearedAt, reduceMotion: reduceMotion)
-
-            // 彗星高亮（入场完成后循环）
-            path.trim(from: max(0, cometHead - 0.12), to: cometHead)
-                .stroke(.white.opacity(0.25), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-            path.trim(from: max(0, cometHead - 0.12), to: cometHead)
-                .stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-
-            // 起点脉冲
-            Circle()
-                .stroke(Color.accentColor.opacity(0.45), lineWidth: 2)
-                .frame(width: 18, height: 18)
-                .scaleEffect(pulse ? 29.0 / 9.0 : 1)
-                .opacity(pulse ? 0 : 1)
-                .position(start)
+            // 静态流动虚线纹理
+            path.stroke(
+                .white.opacity(0.9),
+                style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [2, 9])
+            )
 
             // 起点圆点
             ZStack {
@@ -473,61 +453,21 @@ private struct GlassCityRouteLayer: View {
             .position(start)
 
             // 终点标记
-            if endVisible {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                    .position(end)
-                    .transition(.scale.combined(with: .opacity))
-            }
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 11, height: 11)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .position(end)
+                .opacity(progress > 0.98 ? 1 : 0)
         }
         .onAppear {
-            appearedAt = Date()
-            startAnimations()
-        }
-        .task {
-            guard !reduceMotion else { return }
-            try? await Task.sleep(for: .milliseconds(1250))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { endVisible = true }
-            withAnimation(.linear(duration: 3.3).repeatForever(autoreverses: false)) { cometHead = 1 }
-        }
-    }
-
-    private func startAnimations() {
-        guard !reduceMotion else {
-            progress = 1
-            endVisible = true
-            cometHead = 0.36
-            return
-        }
-        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 1.25).delay(0.08)) {
-            progress = 1
-        }
-        withAnimation(.linear(duration: 1.818).repeatForever(autoreverses: false)) {
-            pulse = true
-        }
-    }
-}
-
-/// 路线上的白色流动虚线：低帧率轻量重绘，只描一条虚线，不带模糊滤镜。
-private struct FlowingRouteDashes: View {
-    let path: Path
-    let appearedAt: Date?
-    let reduceMotion: Bool
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion)) { timeline in
-            let now = timeline.date
-            let elapsed = reduceMotion ? 10 : max(0, now.timeIntervalSince(appearedAt ?? now))
-            let progress = CGFloat(1 - pow(1 - min(1, elapsed / 1.25), 3))
-            let time = reduceMotion ? 1.2 : now.timeIntervalSinceReferenceDate
-            path.trimmedPath(from: 0, to: progress)
-                .stroke(
-                    .white.opacity(0.9),
-                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [2, 9], dashPhase: -CGFloat(time * 24))
-                )
+            guard !reduceMotion else {
+                progress = 1
+                return
+            }
+            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 1.25).delay(0.08)) {
+                progress = 1
+            }
         }
     }
 }
@@ -539,7 +479,6 @@ struct GlassPortalHero: View {
     let reduceMotion: Bool
 
     @State private var appeared = false
-    @State private var float = false
 
     var body: some View {
         ZStack {
@@ -551,22 +490,22 @@ struct GlassPortalHero: View {
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "figure.walk", text: "15′", colorScheme: colorScheme)
-                .offset(x: -102, y: float ? -100 : -92)
+                .offset(x: -102, y: -96)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "bicycle", text: "2.4 km", colorScheme: colorScheme)
-                .offset(x: 102, y: float ? -44 : -52)
+                .offset(x: 102, y: -48)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "figure.run", text: "30′", colorScheme: colorScheme)
-                .offset(x: 96, y: float ? 76 : 68)
+                .offset(x: 96, y: 72)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
             GlassChip(icon: "sparkles", text: nil, colorScheme: colorScheme)
-                .offset(x: -102, y: float ? 48 : 56)
+                .offset(x: -102, y: 52)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
         }
@@ -578,9 +517,6 @@ struct GlassPortalHero: View {
             }
             withAnimation(.spring(response: 0.75, dampingFraction: 0.78).delay(0.05)) {
                 appeared = true
-            }
-            withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
-                float = true
             }
         }
     }
@@ -636,8 +572,6 @@ struct GlassPlannerHero: View {
     let reduceMotion: Bool
 
     @State private var appeared = false
-    @State private var float = false
-    @State private var spin = false
 
     var body: some View {
         ZStack {
@@ -658,7 +592,7 @@ struct GlassPlannerHero: View {
 
             timeBadge
                 .rotationEffect(.degrees(4))
-                .offset(x: 88, y: float ? -92 : -100)
+                .offset(x: 88, y: -96)
                 .scaleEffect(appeared ? 1 : 0.6)
                 .opacity(appeared ? 1 : 0)
 
@@ -678,7 +612,7 @@ struct GlassPlannerHero: View {
             .frame(width: 52, height: 52)
             .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.6))
             .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.3), radius: 12, x: 0, y: 6)
-            .offset(x: -98, y: float ? -88 : -96)
+            .offset(x: -98, y: -92)
             .scaleEffect(appeared ? 1 : 0.5)
             .opacity(appeared ? 1 : 0)
         }
@@ -690,9 +624,6 @@ struct GlassPlannerHero: View {
             }
             withAnimation(.spring(response: 0.75, dampingFraction: 0.78).delay(0.05)) {
                 appeared = true
-            }
-            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
-                float = true
             }
         }
     }
@@ -762,22 +693,16 @@ struct GlassPlannerHero: View {
     private var timeBadge: some View {
         ZStack {
             Circle().fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58))
-            // 时间弧缓慢转动：交给图层旋转动画，不再用 24fps TimelineView 逐帧重绘。
+            // 静态时间弧：不再旋转，避免常驻动画。
             ZStack {
                 Circle()
                     .stroke(Color.primary.opacity(0.1), lineWidth: 4)
                 Circle()
                     .trim(from: 0, to: 0.72)
                     .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(spin ? -138 : -90))
+                    .rotationEffect(.degrees(-90))
             }
             .padding(9)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 8).repeatForever(autoreverses: false)) {
-                    spin = true
-                }
-            }
             VStack(spacing: 2) {
                 Image(systemName: "clock.fill")
                     .font(.caption.weight(.bold))

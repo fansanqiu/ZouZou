@@ -113,7 +113,7 @@ struct OnboardingGlassView: View {
                 isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
             )
 
-            GlassRouteDivider(page: currentPage, colorScheme: colorScheme, reduceMotion: reduceMotion)
+            GlassRouteDivider(page: currentPage, colorScheme: colorScheme)
                 .frame(height: 30)
                 .padding(.top, 2)
                 .padding(.bottom, 2)
@@ -491,7 +491,6 @@ private struct GlassTitle: View {
 private struct GlassRouteDivider: View {
     let page: Int
     let colorScheme: ColorScheme
-    let reduceMotion: Bool
 
     var body: some View {
         GeometryReader { proxy in
@@ -508,20 +507,11 @@ private struct GlassRouteDivider: View {
                 return path
             }()
             ZStack {
-                // 只有虚线轨迹随时间流动，玻璃图标固定不随每帧重绘。
-                // 轨迹几何在布局时算一次；15fps 足以呈现流动，同时减少每帧重绘次数。
-                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion)) { timeline in
-                    let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                    path.stroke(
-                        Color.accentColor.opacity(0.55),
-                        style: StrokeStyle(
-                            lineWidth: 1.8,
-                            lineCap: .round,
-                            dash: [5, 7],
-                            dashPhase: -CGFloat(time * 14)
-                        )
-                    )
-                }
+                // 静态虚线轨迹：不再随时间流动，避免持续重绘。
+                path.stroke(
+                    Color.accentColor.opacity(0.55),
+                    style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [5, 7])
+                )
 
                 Image(systemName: page == 2 ? "bell.fill" : (page == 1 ? "location.north.fill" : "figure.walk"))
                     .font(.caption.weight(.bold))
