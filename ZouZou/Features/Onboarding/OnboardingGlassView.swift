@@ -151,7 +151,7 @@ struct OnboardingGlassView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: Capsule(style: .continuous))
+        .fauxGlass(Capsule(style: .continuous), dark: colorScheme == .dark)
     }
 
     @ViewBuilder
@@ -524,7 +524,7 @@ private struct GlassRouteDivider: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .padding(6)
-                    .glassEffect(.regular, in: Circle())
+                    .fauxGlass(Circle(), dark: colorScheme == .dark)
                     .offset(
                         x: page == 0 ? -width * 0.16 : (page == 1 ? width * 0.08 : width * 0.24),
                         y: page == 0 ? -5 : 1

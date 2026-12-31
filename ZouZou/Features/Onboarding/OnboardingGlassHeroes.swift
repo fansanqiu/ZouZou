@@ -1,6 +1,28 @@
 import SwiftUI
 
-/// 破框悬浮的玻璃胶囊徽章：单层系统玻璃，不再叠加第二层描边。
+/// 静态拟玻璃：半透明底色 + 顶部高光 + 细描边，替代实时玻璃/材质的每帧背景模糊采样。
+/// 视觉与系统玻璃接近，但不驱动 backdrop blur（重复 float 动画下的主要卡顿源）。
+extension View {
+    @ViewBuilder
+    func fauxGlass<S: InsettableShape>(_ shape: S, dark: Bool) -> some View {
+        self
+            .background {
+                shape.fill(dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58))
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(dark ? 0.26 : 0.72), .white.opacity(0.05)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+            }
+    }
+}
+
+/// 破框悬浮的玻璃胶囊徽章：单层拟玻璃，不再叠加第二层描边（静态着色，不做实时模糊）。
 struct GlassChip: View {
     let icon: String
     var text: String?
@@ -21,7 +43,7 @@ struct GlassChip: View {
         }
         .padding(.horizontal, text == nil ? 10 : 12)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: Capsule(style: .continuous))
+        .fauxGlass(Capsule(style: .continuous), dark: colorScheme == .dark)
     }
 }
 
@@ -656,7 +678,7 @@ struct GlassPlannerHero: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58)))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(.white.opacity(colorScheme == .dark ? 0.25 : 0.7), lineWidth: 1)
@@ -673,7 +695,7 @@ struct GlassPlannerHero: View {
 
     private var timeBadge: some View {
         ZStack {
-            Circle().fill(.ultraThinMaterial)
+            Circle().fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58))
             TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
                 let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
                 ZStack {
@@ -828,7 +850,7 @@ struct GlassReminderHero: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 15)
         .frame(width: 322)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58)))
         .overlay {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(
