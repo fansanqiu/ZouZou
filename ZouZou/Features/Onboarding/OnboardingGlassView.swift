@@ -494,12 +494,13 @@ private struct GlassRouteDivider: View {
     let reduceMotion: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { timeline in
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                let height = proxy.size.height
-                let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                ZStack {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            ZStack {
+                // 只有虚线轨迹随时间流动，玻璃图标固定不随每帧重绘，降低 TimelineView 成本。
+                TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { timeline in
+                    let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
                     Path { path in
                         path.move(to: CGPoint(x: width * 0.06, y: height * 0.66))
                         path.addCurve(
@@ -517,17 +518,17 @@ private struct GlassRouteDivider: View {
                             dashPhase: -CGFloat(time * 14)
                         )
                     )
-
-                    Image(systemName: page == 2 ? "bell.fill" : (page == 1 ? "location.north.fill" : "figure.walk"))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(6)
-                        .glassEffect(.regular, in: Circle())
-                        .offset(
-                            x: page == 0 ? -width * 0.16 : (page == 1 ? width * 0.08 : width * 0.24),
-                            y: page == 0 ? -5 : 1
-                        )
                 }
+
+                Image(systemName: page == 2 ? "bell.fill" : (page == 1 ? "location.north.fill" : "figure.walk"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(6)
+                    .glassEffect(.regular, in: Circle())
+                    .offset(
+                        x: page == 0 ? -width * 0.16 : (page == 1 ? width * 0.08 : width * 0.24),
+                        y: page == 0 ? -5 : 1
+                    )
             }
         }
     }
