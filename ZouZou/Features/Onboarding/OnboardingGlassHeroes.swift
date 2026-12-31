@@ -39,14 +39,25 @@ struct GlassCityMap: View {
     @State private var appearedAt: Date?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            let now = timeline.date
-            let elapsed = reduceMotion ? 10 : max(0, now.timeIntervalSince(appearedAt ?? now))
-            let progress = CGFloat(1 - pow(1 - min(1, elapsed / 1.25), 3))
-            let time = reduceMotion ? 1.2 : now.timeIntervalSinceReferenceDate
+        ZStack {
+            // 静态底图：园区道路、楼宇、绿地、水塘——只绘制一次，不进每帧时钟。
+            // 卡顿优化：此前整幅地图包在 TimelineView 里 30fps 全量重绘，
+            // 这里把不随时间变化的底图拆出，仅动画层走时间线。
             Canvas { context, size in
                 var ctx = context
-                draw(in: &ctx, size: size, progress: progress, time: time)
+                drawBase(in: &ctx, size: size)
+            }
+
+            // 动态路线层：只有路线进度、彗星、脉冲、终点随动画重绘。
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+                let now = timeline.date
+                let elapsed = reduceMotion ? 10 : max(0, now.timeIntervalSince(appearedAt ?? now))
+                let progress = CGFloat(1 - pow(1 - min(1, elapsed / 1.25), 3))
+                let time = reduceMotion ? 1.2 : now.timeIntervalSinceReferenceDate
+                Canvas { context, size in
+                    var ctx = context
+                    drawRoute(in: &ctx, size: size, progress: progress, time: time)
+                }
             }
         }
         .onAppear { appearedAt = Date() }
@@ -125,7 +136,8 @@ struct GlassCityMap: View {
 
     // MARK: 绘制
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, progress: CGFloat, time: TimeInterval) {
+    /// 静态底图绘制：园区道路、楼宇、绿地、水塘、标注。不随时间变化，只在布局/外观变时重画。
+    private func drawBase(in context: inout GraphicsContext, size: CGSize) {
         let l = layout(for: size)
         let w = l.width
         let h = l.height
@@ -270,8 +282,12 @@ struct GlassCityMap: View {
                 .foregroundStyle(labelColor)
         )
         context.draw(resolvedLabel, at: CGPoint(x: cx, y: h * 0.955), anchor: .center)
+    }
 
-        // 规划路线：电光渐变 + 流动虚线 + 彗星高亮
+    /// 动态路线层绘制：路线进度、流动虚线、彗星、起点脉冲、终点标记。
+    /// 只有这层放进 TimelineView，每帧只重绘路线相关的小区域。
+    private func drawRoute(in context: inout GraphicsContext, size: CGSize, progress: CGFloat, time: TimeInterval) {
+        let l = layout(for: size)
         let route = Self.route(in: l, variant: variant)
         let trimmed = route.path.trimmedPath(from: 0, to: max(0, min(1, progress)))
         let glow = Color.accentColor

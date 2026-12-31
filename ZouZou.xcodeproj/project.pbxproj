@@ -1008,7 +1008,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 6U73PK5U3T;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZouZou/Info.plist;
@@ -1035,7 +1035,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = 6U73PK5U3T;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZouZou/Info.plist;
