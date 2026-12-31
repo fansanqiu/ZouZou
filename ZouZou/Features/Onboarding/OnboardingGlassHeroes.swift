@@ -58,31 +58,28 @@ struct GlassCityMap: View {
     let reduceMotion: Bool
     var routeWidth: CGFloat = 3.8
 
-    @State private var appearedAt: Date?
-
     var body: some View {
-        ZStack {
-            // 静态底图：园区道路、楼宇、绿地、水塘——只绘制一次，不进每帧时钟。
-            // 卡顿优化：此前整幅地图包在 TimelineView 里 30fps 全量重绘，
-            // 这里把不随时间变化的底图拆出，仅动画层走时间线。
-            Canvas { context, size in
-                var ctx = context
-                drawBase(in: &ctx, size: size)
-            }
-
-            // 动态路线层：只有路线进度、彗星、脉冲、终点随动画重绘。
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-                let now = timeline.date
-                let elapsed = reduceMotion ? 10 : max(0, now.timeIntervalSince(appearedAt ?? now))
-                let progress = CGFloat(1 - pow(1 - min(1, elapsed / 1.25), 3))
-                let time = reduceMotion ? 1.2 : now.timeIntervalSinceReferenceDate
+        GeometryReader { proxy in
+            let mapLayout = layout(for: proxy.size)
+            let route = Self.route(in: mapLayout, variant: variant)
+            ZStack {
+                // 静态底图：园区道路、楼宇、绿地、水塘——只绘制一次，不进每帧时钟。
                 Canvas { context, size in
                     var ctx = context
-                    drawRoute(in: &ctx, size: size, progress: progress, time: time)
+                    drawBase(in: &ctx, size: size)
                 }
+
+                // 动态路线层：路线几何在布局时算一次，动画交给 SwiftUI 形状插值。
+                GlassCityRouteLayer(
+                    path: route.path,
+                    start: route.start,
+                    end: route.end,
+                    colorScheme: colorScheme,
+                    reduceMotion: reduceMotion,
+                    routeWidth: routeWidth
+                )
             }
         }
-        .onAppear { appearedAt = Date() }
     }
 
     private var dark: Bool { colorScheme == .dark }
@@ -306,62 +303,6 @@ struct GlassCityMap: View {
         context.draw(resolvedLabel, at: CGPoint(x: cx, y: h * 0.955), anchor: .center)
     }
 
-    /// 动态路线层绘制：路线进度、流动虚线、彗星、起点脉冲、终点标记。
-    /// 只有这层放进 TimelineView，每帧只重绘路线相关的小区域。
-    private func drawRoute(in context: inout GraphicsContext, size: CGSize, progress: CGFloat, time: TimeInterval) {
-        let l = layout(for: size)
-        let route = Self.route(in: l, variant: variant)
-        let trimmed = route.path.trimmedPath(from: 0, to: max(0, min(1, progress)))
-        let glow = Color.accentColor
-        context.drawLayer { layer in
-            layer.addFilter(.blur(radius: 4))
-            layer.stroke(
-                trimmed,
-                with: .color(glow.opacity(dark ? 0.5 : 0.3)),
-                style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round)
-            )
-        }
-        context.stroke(
-            trimmed,
-            with: .color(Color.accentColor),
-            style: StrokeStyle(lineWidth: routeWidth, lineCap: .round, lineJoin: .round)
-        )
-        context.stroke(
-            trimmed,
-            with: .color(.white.opacity(0.9)),
-            style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [2, 9], dashPhase: -CGFloat(time * 24))
-        )
-        if progress > 0.98 {
-            let head = CGFloat((time * 0.3).truncatingRemainder(dividingBy: 1))
-            let comet = route.path.trimmedPath(from: max(0, head - 0.12), to: head)
-            context.drawLayer { layer in
-                layer.addFilter(.blur(radius: 3))
-                layer.stroke(comet, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-            }
-        }
-
-        // 起点脉冲
-        let start = route.start
-        let phase = CGFloat((time * 0.55).truncatingRemainder(dividingBy: 1))
-        let pulseRadius = 9 + 20 * phase
-        context.stroke(
-            Path(ellipseIn: CGRect(x: start.x - pulseRadius, y: start.y - pulseRadius, width: pulseRadius * 2, height: pulseRadius * 2)),
-            with: .color(Color.accentColor.opacity(0.45 * (1 - phase))),
-            style: StrokeStyle(lineWidth: 2)
-        )
-        context.fill(Path(ellipseIn: CGRect(x: start.x - 7, y: start.y - 7, width: 14, height: 14)), with: .color(.white))
-        let startCore = CGRect(x: start.x - 4, y: start.y - 4, width: 8, height: 8)
-        context.fill(Path(ellipseIn: startCore), with: .color(Color.accentColor))
-
-        // 终点标记
-        if progress > 0.9 {
-            let end = route.end
-            let rect = CGRect(x: end.x - 5.5, y: end.y - 5.5, width: 11, height: 11)
-            context.fill(Path(ellipseIn: rect), with: .color(Color.accentColor))
-            context.stroke(Path(ellipseIn: rect), with: .color(.white), style: StrokeStyle(lineWidth: 2))
-        }
-    }
-
     // MARK: 绘制工具
 
     private func strokeRoad(_ context: inout GraphicsContext, from: CGPoint, to: CGPoint, width: CGFloat) {
@@ -464,6 +405,130 @@ struct GlassCityMap: View {
             control2: CGPoint(x: cx + r * 0.95, y: cy - r * 1.55)
         )
         return RouteGeometry(path: path, start: start, end: end)
+    }
+}
+
+/// 地图动态路线层：路线绘制进度、彗星、起点脉冲与终点标记。
+/// 动画由 SwiftUI 形状插值驱动，路线几何在布局时只算一次；不再每帧用 Canvas 重绘整条路线，
+/// 也不再用模糊滤镜（Canvas blur 是此前真机卡顿的主要 GPU 开销）。
+private struct GlassCityRouteLayer: View {
+    let path: Path
+    let start: CGPoint
+    let end: CGPoint
+    let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    let routeWidth: CGFloat
+
+    @State private var appearedAt: Date?
+    @State private var progress: CGFloat = 0
+    @State private var pulse = false
+    @State private var cometHead: CGFloat = 0
+    @State private var endVisible = false
+
+    private var dark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        ZStack {
+            // 外发光：宽半透明描边替代逐帧模糊
+            path.trim(from: 0, to: progress)
+                .stroke(
+                    Color.accentColor.opacity(dark ? 0.5 : 0.3),
+                    style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round)
+                )
+
+            // 主线
+            path.trim(from: 0, to: progress)
+                .stroke(
+                    Color.accentColor,
+                    style: StrokeStyle(lineWidth: routeWidth, lineCap: .round, lineJoin: .round)
+                )
+
+            // 流动虚线：只保留这一条低帧率轻量重绘，无滤镜
+            FlowingRouteDashes(path: path, appearedAt: appearedAt, reduceMotion: reduceMotion)
+
+            // 彗星高亮（入场完成后循环）
+            path.trim(from: max(0, cometHead - 0.12), to: cometHead)
+                .stroke(.white.opacity(0.25), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+            path.trim(from: max(0, cometHead - 0.12), to: cometHead)
+                .stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+
+            // 起点脉冲
+            Circle()
+                .stroke(Color.accentColor.opacity(0.45), lineWidth: 2)
+                .frame(width: 18, height: 18)
+                .scaleEffect(pulse ? 29.0 / 9.0 : 1)
+                .opacity(pulse ? 0 : 1)
+                .position(start)
+
+            // 起点圆点
+            ZStack {
+                Circle()
+                    .fill(.white)
+                    .frame(width: 14, height: 14)
+                    .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 8, height: 8)
+            }
+            .position(start)
+
+            // 终点标记
+            if endVisible {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 11, height: 11)
+                    .overlay(Circle().stroke(.white, lineWidth: 2))
+                    .position(end)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .onAppear {
+            appearedAt = Date()
+            startAnimations()
+        }
+        .task {
+            guard !reduceMotion else { return }
+            try? await Task.sleep(for: .milliseconds(1250))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.3)) { endVisible = true }
+            withAnimation(.linear(duration: 3.3).repeatForever(autoreverses: false)) { cometHead = 1 }
+        }
+    }
+
+    private func startAnimations() {
+        guard !reduceMotion else {
+            progress = 1
+            endVisible = true
+            cometHead = 0.36
+            return
+        }
+        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 1.25).delay(0.08)) {
+            progress = 1
+        }
+        withAnimation(.linear(duration: 1.818).repeatForever(autoreverses: false)) {
+            pulse = true
+        }
+    }
+}
+
+/// 路线上的白色流动虚线：低帧率轻量重绘，只描一条虚线，不带模糊滤镜。
+private struct FlowingRouteDashes: View {
+    let path: Path
+    let appearedAt: Date?
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion)) { timeline in
+            let now = timeline.date
+            let elapsed = reduceMotion ? 10 : max(0, now.timeIntervalSince(appearedAt ?? now))
+            let progress = CGFloat(1 - pow(1 - min(1, elapsed / 1.25), 3))
+            let time = reduceMotion ? 1.2 : now.timeIntervalSinceReferenceDate
+            path.trimmedPath(from: 0, to: progress)
+                .stroke(
+                    .white.opacity(0.9),
+                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [2, 9], dashPhase: -CGFloat(time * 24))
+                )
+        }
     }
 }
 
@@ -572,6 +637,7 @@ struct GlassPlannerHero: View {
 
     @State private var appeared = false
     @State private var float = false
+    @State private var spin = false
 
     var body: some View {
         ZStack {
@@ -696,17 +762,21 @@ struct GlassPlannerHero: View {
     private var timeBadge: some View {
         ZStack {
             Circle().fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.58))
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
-                let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle()
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 4)
-                    Circle()
-                        .trim(from: 0, to: 0.72)
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90 - time.truncatingRemainder(dividingBy: 8) * 6))
+            // 时间弧缓慢转动：交给图层旋转动画，不再用 24fps TimelineView 逐帧重绘。
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.1), lineWidth: 4)
+                Circle()
+                    .trim(from: 0, to: 0.72)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(spin ? -138 : -90))
+            }
+            .padding(9)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 8).repeatForever(autoreverses: false)) {
+                    spin = true
                 }
-                .padding(9)
             }
             VStack(spacing: 2) {
                 Image(systemName: "clock.fill")

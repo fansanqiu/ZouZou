@@ -497,19 +497,22 @@ private struct GlassRouteDivider: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let height = proxy.size.height
+            let path = {
+                var path = Path()
+                path.move(to: CGPoint(x: width * 0.06, y: height * 0.66))
+                path.addCurve(
+                    to: CGPoint(x: width * 0.94, y: height * 0.36),
+                    control1: CGPoint(x: width * 0.36, y: height * 0.04),
+                    control2: CGPoint(x: width * 0.64, y: height * 1.12)
+                )
+                return path
+            }()
             ZStack {
-                // 只有虚线轨迹随时间流动，玻璃图标固定不随每帧重绘，降低 TimelineView 成本。
-                TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { timeline in
+                // 只有虚线轨迹随时间流动，玻璃图标固定不随每帧重绘。
+                // 轨迹几何在布局时算一次；15fps 足以呈现流动，同时减少每帧重绘次数。
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion)) { timeline in
                     let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                    Path { path in
-                        path.move(to: CGPoint(x: width * 0.06, y: height * 0.66))
-                        path.addCurve(
-                            to: CGPoint(x: width * 0.94, y: height * 0.36),
-                            control1: CGPoint(x: width * 0.36, y: height * 0.04),
-                            control2: CGPoint(x: width * 0.64, y: height * 1.12)
-                        )
-                    }
-                    .stroke(
+                    path.stroke(
                         Color.accentColor.opacity(0.55),
                         style: StrokeStyle(
                             lineWidth: 1.8,
